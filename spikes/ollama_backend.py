@@ -801,10 +801,12 @@ class OllamaAdapter:
                     'Patch role differs from the authorized task')
             body['system'] = task['instruction']
             from spikes.markdown_patch import NUM_PREDICT
+            if role.revision == 'task-output-roadmap-additions-v1':
+                from spikes.roadmap_additions import NUM_PREDICT
             body['options'] = {'num_predict': NUM_PREDICT, 'temperature': 0}
             if role.revision in {'task-output-markdown-patch-v3', 'task-output-roadmap-additions-v1'}:
                 from spikes.markdown_patch import MarkdownPatchError, context_window
-                window = context_window(body['prompt'], body['system'])
+                window = context_window(body['prompt'], body['system'], output_tokens=NUM_PREDICT)
                 if window is None:
                     raise MarkdownPatchError('Vybraný rozsah je pro model příliš velký (odhad přes 128k tokenů). '
                                              'Vyberte menší kapitolu nebo místo vložení. Nic nebylo odesláno.')

@@ -6,7 +6,8 @@ SPDX-License-Identifier: MPL-2.0
 # Veřejný katalog reuse
 
 Strukturované doplnění roadmapy **adaptuje** detekci `roadmap_append_context`
-pro české formulace a blokový průchod. **Reuse:** autorizovaný Markdown
+pro české formulace a blokový průchod i tvorbu hlavního seznamu úkolů
+ze zdroje v režimu celého dokumentu lokální Ollamy. **Reuse:** autorizovaný Markdown
 Context Manifest v2, registr rolí, kanonický `markdown_patch`, validátor grafu,
 náhled a potvrzený nativní writer. Aplikace serializuje typy a odsazení nových
 položek z uzavřených modelových dat. **Reject:** odhadování typů v neplatném

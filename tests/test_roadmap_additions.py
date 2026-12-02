@@ -56,9 +56,13 @@ class AdditionTests(unittest.TestCase):
 
     def test_czech_addition_requests_and_multiple_explicitly_typed_parents(self):
         for text in ['doplnit do seznamu úkolů úkoly pro analýzu a implementaci sw agenta',
-                     'doplň seznam úkolů o úkoly pro návrh', 'vytvoř nové úkoly', 'add tasks']:
+                     'doplň seznam úkolů o úkoly pro návrh', 'vytvoř nové úkoly', 'add tasks',
+                     'z dodaného vstupního souboru vytvoř hlavní seznam úkolů projektu',
+                     'z dodaného vstupního souboru vytvoř roadmapu projektu',
+                     'vytvoř roadmapu, hlavní seznam úkolů projektu', 'create project task list']:
             self.assertTrue(requests_new_tasks(text))
-        for text in ['uprav existující úkol','přesuň úkoly','zkontroluj seznam úkolů']:
+        for text in ['uprav existující úkol','přesuň úkoly','zkontroluj seznam úkolů',
+                     'nevytvářej roadmapu', 'vysvětli, jak vytvořit roadmapu']:
             self.assertFalse(requests_new_tasks(text))
         available = parents(context(BODY,schema=SCHEMA))
         self.assertEqual(set(available), {'FTIC-M02','FTIC-M03','FTIC-B02','FTIC-B03'})
@@ -148,6 +152,8 @@ class AdditionRouteTests(unittest.TestCase):
         def transport(binding,raw):
             wire=json.loads(raw);calls.append(wire)
             self.assertEqual(wire['format']['properties']['kind']['enum'],[OUTPUT])
+            self.assertEqual(32768,wire['options']['num_predict'])
+            self.assertGreaterEqual(wire['options']['num_ctx'],32768+512)
             self.assertIn('The application renders Markdown',wire['system'])
             value=proposal();value['additions'][0]['tasks'][0]['depends_on']=['FTIC-T02-03']
             return dict(model=binding.model,response=json.dumps(value))
@@ -163,3 +169,55 @@ class AdditionRouteTests(unittest.TestCase):
         original=next(n for n in graph['nodes'] if n['id']=='FTIC-T02-03')
         self.assertTrue(original['checked']);self.assertEqual(original['status'],'completed')
         self.assertEqual(original['status_mode'],'in progress')
+
+    def test_full_replacement_from_source_uses_typed_tasks_and_native_confirmation(self):
+        target=self.seed()
+        detail='Ověřit obnovu po restartu a zachovat fyzické ovládání.'
+        source=self.create_document('# Etapa 0\n- [ ] '+detail+'\n')
+        service,request,calls=self.generate(target,content=
+            'z dodaného vstupního souboru vytvoř hlavní seznam úkolů projektu, '
+            'do úkolů zapiš všechny podrobnosti ze zdrojového souboru')
+        request['task_plan']['edit_format']='full'
+        request['selected_artifact_ids'].append(source)
+        def transport(binding,raw):
+            wire=json.loads(raw);calls.append(wire)
+            self.assertEqual(wire['format']['properties']['kind']['enum'],[OUTPUT])
+            self.assertIn(detail,wire['prompt'])
+            self.assertIn('concrete tasks',wire['system'])
+            value=proposal();value['additions'][0]['tasks'][0]['description']=detail
+            return dict(model=binding.model,response=json.dumps(value),done_reason='stop')
+        service.adapter_factory=lambda runs:OllamaAdapter(runs,transport=transport)
+        before=self.git.head();routed=service.task_route(request)
+        self.assertEqual('artifact-draft',routed['outcome']['kind'])
+        self.assertEqual(before,self.git.head())
+        preview=service.task_preview_file_edit(dict(project_id=ENTITY,task_id=request['task_id']))
+        self.assertIn(detail,preview['body'])
+        result=service.task_confirm_file_edit(self.confirmation(preview))
+        self.assertEqual('completed',result['state']);self.assertEqual(len(calls),1)
+        files=self.git.snapshot(self.git.head())
+        graph=project_task_graph(files,validate_snapshot(files),ENTITY,self.git.head())
+        self.assertEqual('ready',graph['status'])
+        task=next(n for n in graph['nodes'] if n['id']=='AGENT-ANALYSIS')
+        self.assertEqual('task',task['type']);self.assertIn(detail,task['description'])
+        self.assertEqual('FTIC-B02',task['parent_id'])
+
+    def test_full_creation_rejects_prose_collision_and_truncation_before_preparing_proposal(self):
+        target=self.seed()
+        for failure in ('prose','duplicate','length','dependency'):
+            with self.subTest(failure=failure):
+                service,request,calls=self.generate(target,content='z podkladu vytvoř roadmapu projektu')
+                request['task_plan']['edit_format']='full'
+                def transport(binding,raw):
+                    calls.append(json.loads(raw));value=proposal()
+                    if failure=='prose':
+                        value=dict(schema_version=1,kind='artifact-draft',artifact_kind='document',
+                                   title='Plán',content=BODY+'\n- [ ] Úkol bez ID\n')
+                    elif failure=='duplicate':value['additions'][0]['tasks'][0]['id']='FTIC-T02-03'
+                    elif failure=='dependency':value['additions'][0]['tasks'][0]['depends_on']=['UNKNOWN-TASK']
+                    return dict(model=binding.model,response=json.dumps(value),
+                                done_reason='length' if failure=='length' else 'stop')
+                service.adapter_factory=lambda runs:OllamaAdapter(runs,transport=transport)
+                before=self.git.head()
+                with self.assertRaises(ValueError):service.task_route(request)
+                self.assertEqual(before,self.git.head());self.assertEqual(1,len(calls))
+                self.assertEqual([],service.task_outcomes(project_id=ENTITY))

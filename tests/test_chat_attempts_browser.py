@@ -13,7 +13,10 @@ class ChatAttemptBrowserTests(UiFlowCase):
     def test_explicit_privacy_override_keeps_inputs_and_saves_only_after_review(self):
         self.privacy_roadmap_flow(override=True)
 
-    def privacy_roadmap_flow(self, *, override=False):
+    def test_full_source_roadmap_request_reaches_review_and_native_save(self):
+        self.privacy_roadmap_flow(override=True, edit_format='full')
+
+    def privacy_roadmap_flow(self, *, override=False, edit_format='blocks'):
         from spikes.artifacts import Artifacts
         from spikes.projects import Projects
         from spikes.markdown_documents import main_todo_id
@@ -39,11 +42,12 @@ class ChatAttemptBrowserTests(UiFlowCase):
                 dict(id='AGENT-IMPL',title='Implementovat agenta',description='',depends_on=[])])])
         page = self.start(answers=[proposal])
         self.open_project_chat(); page.fill('#task-output-kind', 'file-edit')
-        page.fill('#task-edit-target', target); page.fill('#task-edit-format', 'blocks')
-        page.wait_js('taskFileEditScopeKey!==null', 'Markdown scope loaded')
+        page.fill('#task-edit-target', target); page.fill('#task-edit-format', edit_format)
+        if edit_format=='blocks':page.wait_js('taskFileEditScopeKey!==null', 'Markdown scope loaded')
         page.evaluate("document.querySelector('#task-source-artifacts').checked=true;"
             "document.querySelectorAll('#task-artifact-list input').forEach(i=>i.checked=true)")
         prompt = 'doplň seznam úkolů o úkoly pro návrh a implementaci sw agenta pro správu sw a nastavení uzlu sítě'
+        if edit_format=='full':prompt='z dodaného vstupního souboru vytvoř hlavní seznam úkolů projektu'
         before = git.head(); self.submit_prompt(prompt)
         page.wait_js("!document.querySelector('#chat-edit-privacy').hidden", 'specific privacy conflict')
         self.assertIn('Důvěrné', page.text('#chat-edit-privacy'))

@@ -234,7 +234,18 @@ service.task_confirm_file_edit(json.loads(sys.argv[3]),checkpoint=stop)
         original = '- [ ] [TASK-A] A\n- [ ] [TASK-B] B\n  - depends_on: TASK-A\n'
         Artifacts(self.node_path).save(dict(project_id=ENTITY, artifact_id=target, base_head=self.git.head(),
             title='Roadmap', body=original, new=True), str(uuid4()))
-        service, request, _ = self.generate(target); service.task_route(request)
+        service, request, _ = self.generate(target)
+        before = self.git.head()
+        with self.assertRaisesRegex(ValueError, 'Replacement leaves an invalid roadmap'):
+            service.task_route(request)
+        self.assertEqual([], service.task_outcomes(project_id=ENTITY))
+        self.assertEqual(before, self.git.head())
+        # A valid generated proposal must still reject an invalid manual preview.
+        service, request, _ = self.generate(target)
+        service.adapter_factory = lambda runs: OllamaAdapter(runs, transport=lambda binding, raw: dict(
+            model=binding.model, response=json.dumps(dict(schema_version=1, kind='artifact-draft',
+                artifact_kind='document', title='Roadmap', content=original))))
+        service.task_route(request)
         bad = original.replace('[TASK-A] A', '[TASK-A] A\n  - depends_on: TASK-B')
         before = self.git.head()
         with self.assertRaises(ValueError): self.preview(service, request, bad)

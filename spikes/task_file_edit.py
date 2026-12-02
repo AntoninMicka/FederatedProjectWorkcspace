@@ -75,6 +75,19 @@ def target_document(service, project_id, target, base_head, *, privacy=None, cur
     return doc, files, entities
 
 
+def validate_replacement_proposal(service, request, replacement):
+    doc, files, entities = target_document(service, request['project_id'], request['task_plan']['target_artifact_id'],
+                                         request['expected_head'], current=False)
+    before = project_task_graph(files, entities, request['project_id'], request['expected_head'])
+    files[doc['path']] = body(replacement).encode()
+    graph = project_task_graph(files, validate_snapshot(files), request['project_id'], request['expected_head'])
+    require(graph['status'] in {'ready', 'missing'},
+            'Replacement leaves an invalid roadmap: ' + graph.get('error', ''))
+    if request.get('roadmap_additions'):
+        from spikes.roadmap_additions import preserve_existing
+        preserve_existing(before, graph)
+
+
 def validate_patch_proposal(service, request, outcome):
     from spikes.document_patch import apply_patch
     doc, files, _ = target_document(service, request['project_id'], request['task_plan']['target_artifact_id'],

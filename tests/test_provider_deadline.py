@@ -99,7 +99,7 @@ class ProviderDeadlineTests(unittest.TestCase):
         control.started = 0
         self.addCleanup(control.close)
         now[0] = 19
-        self.assertEqual(control.remaining(), 1)
+        self.assertEqual(control.remaining(), 31)
         control.extend(); self.assertEqual(control.remaining(), 81)
         now[0] = 100
         with self.assertRaises(TimeoutError): control.remaining()

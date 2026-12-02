@@ -12,12 +12,15 @@ dokud není ověřený HTTPS pin a síťová hranice.
 ## Výstupní rozpočty
 
 Ollama používá pro blokové Markdown operace a přesné dokumentové patche
-výstupní limit 16 384 tokenů (dříve 4 096); kontrola závislostí používá
+výstupní limit 16 384 tokenů (dříve 4 096); strukturované doplnění seznamu
+úkolů má 32 768 tokenů. Kontrola závislostí používá
 8 192 tokenů (dříve 2 048). Hodnoty platí pro Ollama adaptér včetně
 explicitně připojeného LAN bindingu. Kontextové okno pro blokové operace
 a závislosti rezervuje odpovídající výstup a 512 tokenů navíc; horní hranice
 128k zůstává stejná, takže velký vstup může vyžadovat menší vybraný rozsah.
-Časové limity ani nastavení ostatních providerů tato změna neupravuje.
+Streamovaná explicitní úloha Ollamy má výchozí čas 15 minut, s nabídkou
+prodloužení po 3 minutách až na 30 minut celkem. Ostatní provideři
+si zachovávají své nastavení.
 
 Změna **adaptuje** stávající request builder a výpočet kontextového okna;
 nová komponenta ani externí kód nejsou potřeba. Vyšší limit je součástí
@@ -84,7 +87,7 @@ a odmítnutí useknutého návrhu.
 - [ ] U `private-network` bindingu ověřte správný TLS pin a odmítnutí
   `local-only`. Změna bindingu nebo jeho revize před dispatch se musí odmítnout.
 - [ ] U lokální explicitní úlohy ověřte po 3 minutách nabídku ukončení nebo
-  prodloužení. Bez volby skončí za 6 minut, po prodloužení nejpozději za
+  prodloužení. Bez volby skončí za 15 minut, po prodloužení nejpozději za
   30 minut od začátku dispatch. Opakování prodloužení neposouvá tuto hranici.
 - [ ] Ukončení přeruší příjem bez vytvoření částečného návrhu a bez nového
   providerového požadavku. Creator/opponent workflow a starší celistvá API
