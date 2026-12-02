@@ -47,7 +47,7 @@ class ChatAttemptBrowserTests(UiFlowCase):
         page.evaluate("document.querySelector('#task-source-artifacts').checked=true;"
             "document.querySelectorAll('#task-artifact-list input').forEach(i=>i.checked=true)")
         prompt = 'doplň seznam úkolů o úkoly pro návrh a implementaci sw agenta pro správu sw a nastavení uzlu sítě'
-        if edit_format=='full':prompt='z dodaného vstupního souboru vytvoř hlavní seznam úkolů projektu'
+        if edit_format=='full':prompt='sestav hlavní seznam úkolů podle dodaného seznamu, včetně všech podrobností'
         before = git.head(); self.submit_prompt(prompt)
         page.wait_js("!document.querySelector('#chat-edit-privacy').hidden", 'specific privacy conflict')
         self.assertIn('Důvěrné', page.text('#chat-edit-privacy'))

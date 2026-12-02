@@ -59,6 +59,8 @@ class AdditionTests(unittest.TestCase):
                      'doplň seznam úkolů o úkoly pro návrh', 'vytvoř nové úkoly', 'add tasks',
                      'z dodaného vstupního souboru vytvoř hlavní seznam úkolů projektu',
                      'z dodaného vstupního souboru vytvoř roadmapu projektu',
+                     'sestav hlavní seznam úkolů podle dodaného seznamu, včetně všech podrobností',
+                     'sestavit hlavní seznam úkolů', 'build the project task list',
                      'vytvoř roadmapu, hlavní seznam úkolů projektu', 'create project task list']:
             self.assertTrue(requests_new_tasks(text))
         for text in ['uprav existující úkol','přesuň úkoly','zkontroluj seznam úkolů',
@@ -147,7 +149,7 @@ class AdditionRouteTests(unittest.TestCase):
 
     def test_real_route_schema_manifest_preview_and_confirm_keep_original_tasks(self):
         target=self.seed()
-        service,request,calls=self.generate(target,content='doplnit do seznamu úkolů úkoly pro analýzu a implementaci sw agenta')
+        service,request,calls=self.generate(target,content='sestav hlavní seznam úkolů podle dodaného seznamu, včetně všech podrobností')
         request['task_plan']['edit_format']='blocks'
         def transport(binding,raw):
             wire=json.loads(raw);calls.append(wire)

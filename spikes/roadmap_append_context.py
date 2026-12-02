@@ -19,7 +19,7 @@ def requests_new_tasks(text):
         r'(?:(?:do\s+)?(?:seznamu?|planu?|roadmap(?:u|y)?)\s+(?:ukol\w*\s+)?(?:o\s+)?)?'
         r'(?:(?:nove|novy|nova|new)\s+)?(?:ukol\w*|tasks?)\b',plain) or re.match(
         r'^\s*(?:(?:z|ze|from)\s+[^\n.!?]{1,300}?\s+)?'
-        r'(?:vytvor(?:it)?|vygeneruj|create|generate)\s+'
+        r'(?:vytvor(?:it)?|sestav(?:it)?|vygeneruj|vygenerovat|create|generate|build|assemble)\s+'
         r'(?:(?:hlavni|novou|novy|nova|main|new|the|project)\s+)*'
         r'(?:roadmap(?:u|y)?|seznam\s+ukolu|task\s+list)\b',plain))
 

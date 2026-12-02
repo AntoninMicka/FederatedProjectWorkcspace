@@ -25,6 +25,8 @@ Pro lokální Ollamu se stejný strukturovaný průchod používá i při volbě
 **Upravit vstup / Celý dokument**, pokud je cílem tato roadmapa a zadání
 požaduje vytvoření nebo doplnění úkolů. Rozpoznává také „z dodaného vstupního
 souboru vytvoř hlavní seznam úkolů projektu“ a „vytvoř roadmapu projektu“.
+Podporuje také „sestav hlavní seznam úkolů podle dodaného seznamu, včetně
+všech podrobností“, infinitiv „sestavit“ a anglické „build/assemble task list“.
 Samotný obecný dokument nebo požadavek na kontrolu či úpravu existujících
 úkolů tuto změnu režimu nespouští. Původní položky zůstávají zachované;
 sekce zdroje model rozpracuje do nových dávek a konkrétních tasků s detaily
