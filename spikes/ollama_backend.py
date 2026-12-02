@@ -788,7 +788,7 @@ class OllamaAdapter:
             task = json.loads(handoff.payload).get('task', {})
             require(task.get('role_revision') == role.revision, 'Dependency role differs from the authorized task')
             body['system'] = task['instruction']
-            window = context_window(body['prompt'], body['system'])
+            window = context_window(body['prompt'], body['system'], output_tokens=DEPENDENCY_PREDICT)
             require(window is not None, 'Kontext kontroly závislostí je pro model příliš velký; nic nebylo odesláno')
             # Explicit window: Ollama would otherwise silently drop the start of a long prompt.
             body['options'] = {'num_predict': DEPENDENCY_PREDICT, 'temperature': 0, 'num_ctx': window}
@@ -800,7 +800,8 @@ class OllamaAdapter:
             require(task.get('role_revision') == role.revision and task.get('role_id') == role.role_id,
                     'Patch role differs from the authorized task')
             body['system'] = task['instruction']
-            body['options'] = {'num_predict': 4096, 'temperature': 0}
+            from spikes.markdown_patch import NUM_PREDICT
+            body['options'] = {'num_predict': NUM_PREDICT, 'temperature': 0}
             if role.revision in {'task-output-markdown-patch-v3', 'task-output-roadmap-additions-v1'}:
                 from spikes.markdown_patch import MarkdownPatchError, context_window
                 window = context_window(body['prompt'], body['system'])
@@ -809,7 +810,7 @@ class OllamaAdapter:
                                              'Vyberte menší kapitolu nebo místo vložení. Nic nebylo odesláno.')
                 # Without num_ctx Ollama silently truncates long prompts to its server default.
                 body['options']['num_ctx'] = window
-                # Thinking tokens would consume the whole 4096-token JSON budget.
+                # Reserve the output budget for JSON rather than thinking tokens.
                 body['think'] = False
             # JSON-schema property order guides constrained generation. Sorting recursively
             # puts after before before and encourages writing a replacement without an anchor.

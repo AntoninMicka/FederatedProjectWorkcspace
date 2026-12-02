@@ -9,6 +9,26 @@ Checklist ověřuje `F-M3-OLLAMA-STREAM-01` nad explicitně uloženým Ollama
 bindingem. Použijte testovací projekt a neodesílejte citlivá data na LAN cíl,
 dokud není ověřený HTTPS pin a síťová hranice.
 
+## Výstupní rozpočty
+
+Ollama používá pro blokové Markdown operace a přesné dokumentové patche
+výstupní limit 16 384 tokenů (dříve 4 096); kontrola závislostí používá
+8 192 tokenů (dříve 2 048). Hodnoty platí pro Ollama adaptér včetně
+explicitně připojeného LAN bindingu. Kontextové okno pro blokové operace
+a závislosti rezervuje odpovídající výstup a 512 tokenů navíc; horní hranice
+128k zůstává stejná, takže velký vstup může vyžadovat menší vybraný rozsah.
+Časové limity ani nastavení ostatních providerů tato změna neupravuje.
+
+Změna **adaptuje** stávající request builder a výpočet kontextového okna;
+nová komponenta ani externí kód nejsou potřeba. Vyšší limit je součástí
+nového request digestu. Rozpracované nebo dokončené běhy se neopakují.
+Crash boundaries a recovery se nemění: původní Ollama run journal,
+validace a potvrzení návrhu zůstávají zachované. Nedokončený výstup
+(`done_reason=length`) se ani s vyšším limitem nepřijímá jako platný patch.
+Reálné dokončení delší odpovědi a paměťové nároky konkrétního modelu
+vyžadují ověření po restartu backendu; automatické testy ověřují request
+a odmítnutí useknutého návrhu.
+
 ## Běžný průchod
 
 - [ ] Ukončete případný dříve spuštěný desktop a spusťte aktuální checkout přes

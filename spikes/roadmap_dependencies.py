@@ -21,7 +21,7 @@ POLICY_V2 = 'focused-dependencies-v2'
 POLICY = 'focused-dependencies-v3'
 ROLE_REVISION = 'extractor-dependencies-v1'
 PROMPT_SCHEMA = 'fpw-roadmap-dependency-prompt-v1'
-NUM_PREDICT = 2048
+NUM_PREDICT = 8192
 SCHEMA = 'fpw-roadmap-dependency-proposal-v1'
 INSTRUCTION = '''Review ONLY the focus task in the supplied input for missing execution prerequisites.
 Return JSON only with these exact fields:

@@ -476,7 +476,8 @@ class DependencyPromptV3Tests(unittest.TestCase):
         wire = self.wire[0]
         self.assertEqual(False, wire['think'])
         self.assertEqual(0, wire['options']['temperature'])
-        self.assertGreater(wire['options']['num_ctx'], 4096)
+        self.assertEqual(8192, wire['options']['num_predict'])
+        self.assertGreaterEqual(wire['options']['num_ctx'], 8192 + 512)
         item = wire['format']['properties']['prerequisites']['items']['properties']
         self.assertEqual(['evidence_id', 'quote', 'prerequisite_id', 'reason'], list(item))
         self.assertNotIn('TASK-01', item['prerequisite_id']['enum'])

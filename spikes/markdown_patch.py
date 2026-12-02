@@ -31,7 +31,7 @@ ROLE_V2 = 'task-output-markdown-patch-v2'
 ROLE = 'task-output-markdown-patch-v3'
 ROLES = frozenset({ROLE_V1, ROLE_V2, ROLE})
 KIND = 'markdown-patch'
-NUM_PREDICT = 4096
+NUM_PREDICT = 16384
 MAX_FOLLOWING_LINES = 4
 _STRUCTURE = re.compile(r'^[ \t]*- (?:\[[ xX]\] \[[^\]]+\]|type:)')
 ACTIONS = ('replace', 'delete', 'insert_before', 'insert_after', 'replace_section',
@@ -625,14 +625,14 @@ def output_schema_v3(scope):
                 required=['kind', 'changes'])
 
 
-def context_window(prompt, system):
+def context_window(prompt, system, *, output_tokens=NUM_PREDICT):
     """Explicit num_ctx so Ollama never silently truncates the pinned context.
 
     Conservative estimate (2.5 UTF-8 bytes per token) plus the output budget,
     rounded up to 2048. Returns None when the request should not be sent.
     """
     estimate = -(-(len(prompt.encode()) + len(system.encode())) * 2 // 5)
-    window = -(-(estimate + NUM_PREDICT + 512) // 2048) * 2048
+    window = -(-(estimate + output_tokens + 512) // 2048) * 2048
     return window if window <= MAX_CONTEXT_WINDOW else None
 
 
