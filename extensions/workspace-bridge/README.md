@@ -29,6 +29,14 @@ Připojte lokální VS Code/VSCodium k webovému nebo desktopovému Workspace.
 Aplikace připraví VSIX v **Nastavení → IDE a editory**. Po instalaci spusťte
 **Workspace: Připojit Workspace**. Tento krok ještě nevyžaduje projekt.
 
+Od verze **0.6.2** příkaz **Workspace: Prodloužit připojení** po potvrzení
+prodlouží stejné připojení o 30 dní, i když už jeho platnost vypršela.
+Stejnou akci nabízí Workspace v **Nastavení → IDE a editory** tlačítkem
+**Prodloužit o 30 dní**. IDE si tam potvrzené prodloužení převezme při další
+synchronizaci. Nový VSIX ani nové párování nejsou součástí obnovy;
+projekty, složky a čekající zprávy zůstanou zachované. Automatický sync
+platnost sám neprodlužuje a odvolané připojení obnovit nelze.
+
 **Workspace: Nastavení projektů** vybere projekty, které chcete propagovat,
 a přiřadí jim lokální složku či `.code-workspace` a Git repozitář.
 **Workspace: Přiřadit projekt v IDE** změní cíl jednotlivého projektu.

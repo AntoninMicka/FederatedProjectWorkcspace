@@ -26,6 +26,7 @@ from spikes.projects import Projects
 from spikes.sqlite_ownership import sqlite_connection
 
 MAX_MESSAGE = 16384
+CONNECTION_PERIOD = 30 * 86400
 # Match the IDE file reader's budget and leave room in its 4 MiB HTTP response.
 MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024
 EXTENSION = Path(__file__).resolve().parent.parent / 'extensions' / 'workspace-bridge'
@@ -121,9 +122,12 @@ class IdeBridge:
         require(result.returncode == 128, 'Discovery must be outside Git')
         with self.database() as db:
             rows = list(db.execute('SELECT id,digest,record FROM connections WHERE revoked=0'))
+            connection_ids = {row['id'] for row in rows}
             rows += list(db.execute('SELECT id,digest,record FROM sessions WHERE revoked=0 AND digest IS NOT NULL'))
         for row in rows:
-            if json.loads(row['record'])['expires_at'] <= time.time():
+            # Expired connections still need to find the desktop for renewal.
+            # Discovery grants no access; every API route authenticates again.
+            if json.loads(row['record'])['expires_at'] <= time.time() and row['id'] not in connection_ids:
                 continue
             identifier = row['id']
             uuid(identifier)
@@ -431,7 +435,7 @@ class IdeBridge:
         connection_id, token = str(uuid4()), secrets.token_urlsafe(32)
         record = dict(connection_id=connection_id, name=name.strip(), origin=endpoint(origin),
                       owner=(actor or {}).get('id'), credential_ref=(actor or {}).get('credential_ref'),
-                      expires_at=int(time.time()) + 30 * 86400)
+                      expires_at=int(time.time()) + CONNECTION_PERIOD)
         with self.database() as db:
             db.execute('INSERT INTO connections(id,digest,record) VALUES (?,?,?)',
                        (connection_id, hashlib.sha256(token.encode()).hexdigest(), canonical(record)))
@@ -441,14 +445,14 @@ class IdeBridge:
         return dict(connection_id=connection_id, pairing=pairing,
                     package_base64=base64.b64encode(self.package(pairing)).decode(), filename='workspace-bridge.vsix')
 
-    def connection(self, token):
+    def connection(self, token, *, allow_expired=False):
         require(isinstance(token, str) and re.fullmatch(r'[A-Za-z0-9_-]{43}', token), 'Invalid connection credential')
         with self.database() as db:
             row = db.execute('SELECT record,revoked FROM connections WHERE digest=?',
                              (hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
         require(row and not row['revoked'], 'Workspace connection revoked or unavailable')
         record = json.loads(row['record'])
-        require(record['expires_at'] > time.time(), 'Workspace connection expired')
+        require(allow_expired or record['expires_at'] > time.time(), 'Workspace connection expired')
         self.connection_actor(record)
         return record
 
@@ -461,6 +465,51 @@ class IdeBridge:
         require(Administration.is_admin(actor) or (actor and record['owner'] == actor.get('id')),
                 'Connection belongs to another account')
         return dict(record, revoked=bool(row['revoked']))
+
+    def connection_renew(self, actor, request):
+        """Explicit lease extension, also after expiry; revocation is permanent.
+
+        The expected expiry is a compare-and-swap value. A lost response or a
+        concurrent renewal returns the already extended lease without adding
+        another month. Parent and active children commit together.
+        """
+        require(isinstance(request, dict) and set(request) == {'connection_id', 'expected_expires_at'},
+                'Invalid connection renewal')
+        expected = request['expected_expires_at']
+        require(type(expected) is int and expected > 0, 'Invalid expected expiry')
+        actor = actor or {'id': None, 'node_role': 'federation-admin'}
+        parent = self.managed_connection(actor, request['connection_id'])
+        self.connection_actor(parent)
+        with self.database() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT record,revoked FROM connections WHERE id=?',
+                             (parent['connection_id'],)).fetchone()
+            require(row and not row['revoked'], 'Workspace connection revoked')
+            record = json.loads(row['record'])
+            require(expected <= record['expires_at'], 'Connection expiry changed; refresh connection')
+            if expected == record['expires_at']:
+                record['expires_at'] = max(int(time.time()), expected) + CONNECTION_PERIOD
+                db.execute('UPDATE connections SET record=? WHERE id=?',
+                           (canonical(record), parent['connection_id']))
+                for child in list(db.execute('SELECT id,record FROM sessions WHERE revoked=0')):
+                    mapping = json.loads(child['record'])
+                    if mapping.get('connection_id') == parent['connection_id']:
+                        mapping['expires_at'] = record['expires_at']
+                        db.execute('UPDATE sessions SET record=? WHERE id=?', (canonical(mapping), child['id']))
+        # A failed publication is repairable by retry or desktop restart.
+        self.publish_endpoints()
+        return dict(connection_id=parent['connection_id'], expires_at=record['expires_at'])
+
+    def connection_renewal(self, parent, request):
+        """Expired bearer scope: lease metadata and explicit renewal only."""
+        require(isinstance(request, dict) and request.get('connection_id') == parent['connection_id'],
+                'Wrong Workspace connection')
+        actor = self.connection_actor(parent)
+        if request == {'connection_id': parent['connection_id'], 'action': 'status'}:
+            return dict(connection_id=parent['connection_id'], expires_at=parent['expires_at'])
+        require(set(request) == {'connection_id', 'action', 'expected_expires_at'}
+                and request['action'] == 'renew', 'Invalid connection renewal action')
+        return self.connection_renew(actor, {k: request[k] for k in ('connection_id', 'expected_expires_at')})
 
     def eligible_projects(self, actor):
         from spikes.workspace import PendingOperation
@@ -502,6 +551,7 @@ class IdeBridge:
                     title=record['snapshot']['project_title'], repository=record['repository'],
                     editor_workspace=record.get('editor_workspace', ''), instructions=record['instructions'],
                     export_documents=record.get('export_documents', False),
+                    expires_at=record['expires_at'],
                     revision=record['snapshot']['revision'], expected_head=record['snapshot']['commit_id'],
                     bound=record.get('bound', False)))
         return result
@@ -547,8 +597,10 @@ class IdeBridge:
             editor_workspace=request['editor_workspace'], instructions=request['instructions'], bound=False)
         with self.database() as db:
             db.execute('BEGIN IMMEDIATE')
-            live_parent = db.execute('SELECT revoked FROM connections WHERE id=?', (parent['connection_id'],)).fetchone()
+            live_parent = db.execute('SELECT record,revoked FROM connections WHERE id=?', (parent['connection_id'],)).fetchone()
             require(live_parent and not live_parent['revoked'], 'Workspace connection revoked')
+            record['expires_at'] = json.loads(live_parent['record'])['expires_at']
+            require(record['expires_at'] > time.time(), 'Workspace connection expired')
             current = [(row['id'], json.loads(row['record'])) for row in db.execute(
                 'SELECT id,record FROM sessions WHERE revoked=0')]
             current = [(id_, item) for id_, item in current if item.get('connection_id') == parent['connection_id']

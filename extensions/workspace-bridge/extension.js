@@ -118,13 +118,18 @@ async function activate(context) {
     try {await bridge.atomic(path.join(mailbox(session),'STATUS.json'),JSON.stringify({stale:true,error:error.message,
       ...(error.busy?{busy:true}:{}),failed_at:new Date().toISOString()}));} catch (_) { /* original error is reported */ }
   }
-  async function configuration() {
+  async function configuration({refreshLease = true} = {}) {
     const parent = context.globalState.get('connection');
     const key = parent || context.globalState.get('session');
     if (!key) throw new Error('Nejprve připojte Workspace.');
     const value = await context.secrets.get((parent ? 'connection:' : 'session:') + key);
     if (!value) throw new Error('Chybí přihlašovací údaje. Připojte Workspace znovu.');
-    return {...JSON.parse(value), key, legacy: !parent};
+    const config = {...JSON.parse(value), key, legacy: !parent};
+    if (parent && refreshLease) {
+      const current = await bridge.refreshConnection(config.pairing, config.ca);
+      if (current !== config.pairing) {config.pairing = current; await persist(config);}
+    }
+    return config;
   }
   async function persist(config) {
     await context.secrets.store('connection:' + config.pairing.connection_id,
@@ -257,8 +262,9 @@ async function activate(context) {
       }
     } catch (error) {
       contention = Boolean(error.busy);
-      try {const config=await configuration();for(const session of config.legacy?[config.pairing.session_id]:Object.keys(config.mappings||{}))await unavailable(session,error);}catch(reportError){output.appendLine(`Hlášení nedostupnosti do Workspace selhalo: ${reportError.message}`);}
-      status.text = error.code === 'ECONNREFUSED' ? 'Workspace: čeká na spuštění' : error.busy ? 'Workspace: zaneprázdněný · poslední známý stav' : 'Workspace: chyba spojení';
+      try {const config=await configuration({refreshLease: false});for(const session of config.legacy?[config.pairing.session_id]:Object.keys(config.mappings||{}))await unavailable(session,error);}catch(reportError){output.appendLine(`Hlášení nedostupnosti do Workspace selhalo: ${reportError.message}`);}
+      status.text = error.code === 'CONNECTION_EXPIRED' ? 'Workspace: prodloužit připojení' : error.code === 'ECONNREFUSED' ? 'Workspace: čeká na spuštění' : error.busy ? 'Workspace: zaneprázdněný · poslední známý stav' : 'Workspace: chyba spojení';
+      if (error.code === 'CONNECTION_EXPIRED') status.command = 'workspaceBridge.renew';
       output.appendLine(error.message);
       if (!quiet) vscode.window.showErrorMessage(error.message);
     } finally {
@@ -490,6 +496,28 @@ async function activate(context) {
     if (selected) { await assignProject(config, current, selected.project); await synchronize(); }
   });
   command('createProject', createProject);
+  command('renew', async () => {
+    const selected = await configuration({refreshLease: false});
+    if (selected.legacy) throw Error('Toto starší projektové propojení nepodporuje prodloužení připojení.');
+    if (await vscode.window.showWarningMessage('Prodloužit připojení „' + selected.pairing.name +
+        '“ o 30 dní? Projekty a rozpracované zprávy zůstanou zachovány.',
+        {modal: true}, 'Prodloužit') !== 'Prodloužit') return;
+    // Share sync ownership so it cannot overwrite the renewed SecretStorage
+    // record or change mappings while renewal saves it. Re-read after the prompt.
+    if (queued || running) await (queued || running);
+    running = (async () => {
+      const config = await configuration({refreshLease: false});
+      if (config.legacy || config.pairing.connection_id !== selected.pairing.connection_id)
+        throw Error('Připojení se mezitím změnilo. Spusťte prodloužení znovu.');
+      config.pairing = await bridge.connectionRenewal(config.pairing, config.ca, true);
+      await persist(config);
+      return config.pairing;
+    })().finally(() => {running = null;});
+    const pairing = await running;
+    await synchronize(true);
+    vscode.window.showInformationMessage('Připojení prodlouženo do ' +
+      new Date(pairing.expires_at * 1000).toLocaleString('cs-CZ') + '.');
+  });
   command('connect', async () => {
     let pairing;
     try { pairing = JSON.parse(await fs.readFile(path.join(context.extensionPath, 'pairing.json'), 'utf8')); }

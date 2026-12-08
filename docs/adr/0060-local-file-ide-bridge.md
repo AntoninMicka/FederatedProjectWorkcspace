@@ -62,9 +62,11 @@ odstraní. Jeden profil editoru používá jedno aktivní připojení a více ma
 přepnutí připojení odstraní starý aktivní credential, zachová soubory.
 Původní schema-v1 projektové relace i jejich zprávy/odvolání zůstávají dostupné.
 
-Token má náhodných 32 bajtů, backend ukládá jen SHA-256. Platí 30 dní a je
-odvolatelný. Schema-v2 autentizuje pouze `/v1/ide-bridge/connection/exchange`,
-schema-v1 pouze původní `/v1/ide-bridge/exchange`. Web při každém přístupu
+Token má náhodných 32 bajtů, backend ukládá jen SHA-256. Výchozí oprávnění
+k synchronizaci platí 30 dní a je odvolatelné; prodloužení vymezuje doplnění
+níže. Schema-v2 autentizuje `/v1/ide-bridge/connection/exchange` a úzce
+vymezenou obnovu expirace, schema-v1 pouze původní `/v1/ide-bridge/exchange`.
+Web při každém přístupu
 znovu kontroluje aktivní účet a credential_ref. Katalog nabízí jen aktuální
 RW projekty editora; mapování i exchange navíc ověří projektová oprávnění,
 read-only replikaci a privacy. Cizí připojení nesmí běžný člen spravovat.
@@ -81,6 +83,61 @@ První profil je lokální desktopové IDE napojené na desktop či web Workspac
 Browser-only rozšíření, Remote SSH, WSL a Codespaces nejsou podporované.
 Windows používá tentýž Node adaptér, fyzické ověření Windows je samostatná
 akceptace. Codex není hostitelem rozšíření; orchestrace a spuštění patří DEV-02/04.
+
+## Prodloužení připojení z obou stran (8. 12. 2026, rozšíření 0.6.2)
+
+Uživatel požaduje obnovu bez opakované instalace a možnost prodloužit přístup
+z Workspace i z již připojeného IDE. Dosavadní expirace vyžadovala nový VSIX,
+což směšovalo instalaci rozšíření se správou přístupu. Schema-v2 proto nově
+chápe expiraci jako konec oprávnění k běžné synchronizaci, nikoli odvolání
+uloženého credentialu. Držitel původního tokenu může výslovně prodloužit
+připojení i po expiraci. Automatická synchronizace platnost neprodlužuje.
+Definitivní zablokování zajišťuje odvolání připojení nebo účtu/credential_ref.
+Jde o výslovné rozšíření předchozího credential scope; schema-v1 se nemění.
+
+Workspace nabízí „Prodloužit o 30 dní“ vlastníkovi nebo administrátorovi přes
+`/v1/ide-bridge/connection/renew`. IDE vyžaduje potvrzený příkaz
+`Workspace: Prodloužit připojení`. Jeho token autentizuje novou úzce vymezenou
+route `/v1/ide-bridge/connection/renewal` také po expiraci: dovolí pouze čtení
+ID/data platnosti a výslovné prodloužení stejného připojení. Nedovolí katalog,
+projektová data, mapování ani jiné API. Obě cesty znovu kontrolují účet,
+credential_ref a odvolání. Běžný exchange nadále odmítá expirovaný token.
+
+Platnost se posune o 30 dní od pozdějšího z aktuální expirace a času serveru.
+`expected_expires_at` chrání opakování: pokud mezitím proběhlo prodloužení,
+vrátí se aktuální datum bez dalšího přičtení. Příští výslovné prodloužení
+musí použít tuto novou hodnotu. Zachová se connection ID, token, všechna
+session ID, snapshoty, cíle, souhlasy s exportem, zprávy a receipts.
+Odvolaná připojení ani mapování se neaktivují.
+
+Crash boundaries doplňující body 7–10 níže:
+
+1. Rodič a všechna neodvolaná projektová mapování aktualizují pouze datum
+   expirace v jediné SQLite writer transakci. Selhání uprostřed vrátí všechny
+   hodnoty. Nové mapování pod stejným writerem převezme aktuální datum rodiče.
+   Projektový Git, index a journal se nemění.
+2. Po commitu před odpovědí/discovery může přijít výpadek. Retry se stejnou
+   očekávanou expirací vrátí commitnuté datum a znovu zveřejní discovery.
+   Podepsaná lokální discovery nově zahrnuje i expirovaná neodvolaná schema-v2
+   připojení, aby šla obnovit po restartu desktopu se změněným portem.
+   Podpis/formát se nemění; discovery sama neuděluje oprávnění.
+3. IDE uloží potvrzené datum do stávajícího SecretStorage záznamu. Výpadek
+   před uložením opraví opakovaný příkaz nebo další synchronizace: ta pro
+   lokálně expirované připojení načte pouze serverové datum a převezme již
+   potvrzenou obnovu. Pokud serverová expirace trvá, sync se zastaví s odkazem
+   na příkaz prodloužení. Čtení metadat nikdy samo neposune expiraci.
+4. Schránka a čekající zprávy zůstávají na stejných cestách. Jejich následné
+   doručení a atomické přegenerování STATUS používá dosavadní recovery,
+   nikoli instalaci VSIX nebo nové párování. Chyba následného syncu není
+   důvodem vrátit již commitnuté prodloužení.
+
+Reuse/adapt: stávající `IdeBridge` SQLite writer a kontrola účtu/vlastníka,
+same-origin HTTP s vlastní bridge autorizací, podepsaná discovery,
+SecretStorage a stejný synchronizační tok. Reject: instalace jako obnova,
+nový token/mapování při každém prodloužení, automatické posouvání expirace
+a zpřístupnění projektů expirovaným credentialem. Integrační důkazy poskytují
+`tests/test_ide_connection_renewal.py` a `tests/ide_connection_renewal.cjs`;
+živé přijetí v uživatelově profilu je samostatné ověření.
 
 ## Revize, zprávy a recovery
 

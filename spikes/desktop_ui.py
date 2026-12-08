@@ -4794,9 +4794,12 @@ async function loadIdeBridge(){
  const status=document.querySelector('#ide-bridge-status'),select=document.querySelector('#ide-bridge-connection');
  try{const previous=select.value;ideBridgeState=await projectRequest('/v1/ide-bridge/connections',{});select.replaceChildren();
  const connections=document.querySelector('#ide-bridge-connections');connections.replaceChildren();
- for(const connection of ideBridgeState.connections){const option=document.createElement('option');option.value=connection.connection_id;option.textContent=connection.name+(connection.revoked?' (odvoláno)':'');select.append(option);
+ for(const connection of ideBridgeState.connections){const option=document.createElement('option');option.value=connection.connection_id;option.textContent=connection.name+(connection.revoked?' (odvoláno)':Date.now()/1000>=connection.expires_at?' (platnost vypršela)':'');select.append(option);
  const row=document.createElement('p'),label=document.createElement('span');label.textContent=`${connection.name} · ${connection.revoked?'odvoláno':Date.now()/1000>=connection.expires_at?'platnost vypršela':'připojení připraveno'}`;row.append(label);
- if(!connection.revoked){const revoke=document.createElement('button');revoke.type='button';revoke.textContent='Odvolat připojení';revoke.addEventListener('click',async()=>{try{await projectRequest('/v1/ide-bridge/connection/revoke',{connection_id:connection.connection_id});await loadIdeBridge();}catch(error){status.textContent=error.message;}});row.append(revoke);}connections.append(row);}
+ if(!connection.revoked){
+ const renew=document.createElement('button');renew.type='button';renew.dataset.action='renew';renew.textContent='Prodloužit o 30 dní';renew.addEventListener('click',async()=>{renew.disabled=true;try{const result=await projectRequest('/v1/ide-bridge/connection/renew',{connection_id:connection.connection_id,expected_expires_at:connection.expires_at});await loadIdeBridge();status.textContent='Připojení prodlouženo do '+new Date(result.expires_at*1000).toLocaleString('cs-CZ')+'. IDE převezme obnovení při další synchronizaci.';}catch(error){status.textContent=error.message;}finally{renew.disabled=false;}});row.append(renew);
+ const expiry=document.createElement('span');expiry.textContent=' · Platnost do '+new Date(connection.expires_at*1000).toLocaleString('cs-CZ')+' ';row.append(expiry);
+ const revoke=document.createElement('button');revoke.type='button';revoke.dataset.action='revoke';revoke.textContent='Odvolat připojení';revoke.addEventListener('click',async()=>{try{await projectRequest('/v1/ide-bridge/connection/revoke',{connection_id:connection.connection_id});await loadIdeBridge();}catch(error){status.textContent=error.message;}});row.append(revoke);}connections.append(row);}
  if(ideBridgeState.connections.some(item=>item.connection_id===previous))select.value=previous;
  renderIdeBridgeProjects();status.textContent=ideBridgeState.connections.length?'Vyberte připojení a nastavte projekty pro IDE.':'Zatím není připojený žádný editor.';
  }catch(error){status.textContent=error.message;}
@@ -8711,7 +8714,7 @@ class DesktopHandler(Handler):
     google_drive_callback_path = '/'
     max_body = 4 * ((MAX_FILE + 2) // 3) + 128 * 1024
     post_paths = Handler.post_paths | {'/v1/x-sources/view','/v1/x-sources/save','/v1/x-sources/close','/v1/x-sources/forget','/v1/monitoring/block-x-collect','/v1/monitoring/migration-cancel','/v1/monitoring/migration-inventory','/v1/monitoring/migration-preview','/v1/monitoring/migration-apply','/v1/monitoring/migration-resume','/v1/monitoring/block-task-run','/v1/monitoring/blocks','/v1/monitoring/legacy-delete-preview','/v1/monitoring/legacy-delete','/v1/monitoring/block-delete','/v1/monitoring/blocks-save','/v1/monitoring/pool-view','/v1/monitoring/block-configure','/v1/monitoring/block-tick','/v1/monitoring/block-release','/v1/monitoring/block-process','/v1/monitoring/block-reprocess','/v1/monitoring/block-compose','/v1/monitoring/block-publish','/v1/monitoring/workflow-save','/v1/monitoring/workflow-run','/v1/monitoring/synthesis-run','/v1/monitoring/synthesis-trace','/v1/monitoring/synthesis-freshness','/v1/monitoring/filter-preview','/v1/rss-sources/view','/v1/rss-sources/refresh','/v1/rss-sources/save','/v1/rss-sources/import-preview','/v1/rss-sources/sync-settings','/v1/rss-sources/sync','/v1/rss-sources/sync-resolve','/v1/artifacts/git/status','/v1/artifacts/git/stage','/v1/artifacts/git/preview','/v1/artifacts/git/commit','/v1/monitoring/rss-status','/v1/monitoring/rss-configure','/v1/monitoring/rss-tick','/v1/monitoring/rss-reconcile','/v1/monitoring/finding-transition','/v1/monitoring/definitions','/v1/monitoring/definition-save','/v1/monitoring/correct','/v1/monitoring/output','/v1/monitoring/view','/v1/monitoring/save','/v1/monitoring/run','/v1/monitoring/publish','/v1/monitoring/presentation','/v1/monitoring/retry','/v1/monitoring/cancel','/v1/ide-bridge/connections', '/v1/ide-bridge/connection/create',
-        '/v1/ide-bridge/connection/map', '/v1/ide-bridge/connection/revoke', '/v1/ide-bridge/connection/exchange', '/v1/ide-bridge/create', '/v1/ide-bridge/status',
+        '/v1/ide-bridge/connection/map', '/v1/ide-bridge/connection/revoke', '/v1/ide-bridge/connection/renew', '/v1/ide-bridge/connection/renewal', '/v1/ide-bridge/connection/exchange', '/v1/ide-bridge/create', '/v1/ide-bridge/status',
         '/v1/ide-bridge/revoke', '/v1/ide-bridge/review', '/v1/ide-bridge/exchange', '/v1/projects', '/v1/projects/open',
         '/v1/projects/create/preview', '/v1/projects/create/confirm',
         '/v1/projects/repair/check', '/v1/projects/repair/preview',
@@ -8812,12 +8815,13 @@ class DesktopHandler(Handler):
         return IdeBridge(projects.node_path, network=getattr(projects, 'network', False))
 
     def authorized(self, auth):
-        if self.path in {'/v1/ide-bridge/exchange', '/v1/ide-bridge/connection/exchange'}:
+        if self.path in {'/v1/ide-bridge/exchange', '/v1/ide-bridge/connection/exchange', '/v1/ide-bridge/connection/renewal'}:
             try:
                 if not auth.startswith('Bearer '):
                     return False
-                if self.path == '/v1/ide-bridge/connection/exchange':
-                    self.bridge_connection = self.ide_bridge().connection(auth[7:])
+                if self.path != '/v1/ide-bridge/exchange':
+                    self.bridge_connection = self.ide_bridge().connection(auth[7:],
+                        allow_expired=self.path == '/v1/ide-bridge/connection/renewal')
                 else:
                     self.bridge_session = self.ide_bridge().session(auth[7:])
                 return True
@@ -8872,7 +8876,7 @@ class DesktopHandler(Handler):
         try:
             # Credentials may have been revoked/expired while waiting for this
             # domain. Reload the current record before any exchange action.
-            if self.path in {'/v1/ide-bridge/exchange', '/v1/ide-bridge/connection/exchange'}:
+            if self.path in {'/v1/ide-bridge/exchange', '/v1/ide-bridge/connection/exchange', '/v1/ide-bridge/connection/renewal'}:
                 if not self.authorized(self.single('Authorization') or ''):
                     return self.send_error(401)
             service = self.ide_bridge()
@@ -8888,6 +8892,10 @@ class DesktopHandler(Handler):
                 return self.reply(200, service.review(actor, request))
             if self.path == '/v1/ide-bridge/connection/revoke' and isinstance(request, dict) and set(request) == {'connection_id'}:
                 return self.reply(200, service.connection_revoke(actor, request['connection_id']))
+            if self.path == '/v1/ide-bridge/connection/renew':
+                return self.reply(200, service.connection_renew(actor, request))
+            if self.path == '/v1/ide-bridge/connection/renewal':
+                return self.reply(200, service.connection_renewal(self.bridge_connection, request))
             if self.path == '/v1/ide-bridge/connection/exchange':
                 return self.reply(200, service.connection_exchange(self.bridge_connection, request))
             if self.path == '/v1/ide-bridge/exchange':

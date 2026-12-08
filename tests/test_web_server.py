@@ -390,9 +390,33 @@ class WebTests(unittest.TestCase):
         self.assertEqual(200, code, other)
         self.assertEqual(422, post('/v1/ide-bridge/connection/revoke',
             {'connection_id':other['connection_id']}, key)[0])
+        self.assertEqual(422, post('/v1/ide-bridge/connection/renew',
+            {'connection_id': other['connection_id'], 'expected_expires_at': other['pairing']['expires_at']}, key)[0])
+        from spikes.ide_bridge import IdeBridge
+        service = IdeBridge(self.root/'node.json', network=True)
+        renewal = '/v1/ide-bridge/connection/renewal'
+        for from_ide in [False, True]:
+            with service.database() as db:
+                row = db.execute('SELECT record FROM connections WHERE id=?', (pairing['connection_id'],)).fetchone()
+                record = json.loads(row['record']); record['expires_at'] = 100
+                db.execute('UPDATE connections SET record=? WHERE id=?', (json.dumps(record), pairing['connection_id']))
+            self.assertEqual(401, post('/v1/ide-bridge/connection/exchange', status_request, token)[0])
+            code, lease = post(renewal, status_request, token)
+            self.assertEqual(200, code, lease)
+            self.assertEqual(lease, {'connection_id': pairing['connection_id'], 'expires_at': 100})
+            request = {'connection_id': pairing['connection_id'], 'expected_expires_at': 100}
+            route, credential = '/v1/ide-bridge/connection/renew', key
+            if from_ide:
+                route, credential = renewal, token
+                request['action'] = 'renew'
+            code, renewed = post(route, request, credential)
+            self.assertEqual(200, code, renewed)
+            self.assertGreater(renewed['expires_at'], 100)
+            self.assertEqual(200, post('/v1/ide-bridge/connection/exchange', status_request, token)[0])
         state = admin({'action': 'update-user', 'expected_commit': state['commit_id'],
             'user_id': user['id'], 'active': False, 'node_role': 'member', 'memberships': {project_id:'editor'}})
         self.assertEqual(401, post('/v1/ide-bridge/connection/exchange', status_request, token)[0])
+        self.assertEqual(401, post(renewal, status_request, token)[0])
         self.assertEqual(head, self.server.projects.open(project_id)['commit_id'])
 
     def test_ide_bridge_scoped_transport_rbac_and_live_revocation(self):
