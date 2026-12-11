@@ -964,6 +964,8 @@ práva, identitu projektu ani obsah neznámého poškozeného stavu.</p>
 <div id="plan-new-root"><button id="plan-add-root" type="button" hidden>Přidat kořenovou položku</button><div id="plan-new-root-form"></div></div><div class="plan-status-legend" aria-label="Legenda stavů"><span class="plan-status-badge" data-status="completed">Dokončeno</span><span class="plan-status-badge" data-status="in progress">Probíhá</span><span class="plan-status-badge" data-status="planned">Plánováno</span><span class="plan-status-badge" data-status="resolved">Vyřešeno</span><span class="plan-status-badge" data-status="failed">Selhalo</span><span class="plan-status-badge" data-status="deferred">Odloženo</span></div><div class="plan-indicator-legend" aria-label="Legenda indikací"><span class="plan-key-blocked">Blokováno</span><span class="plan-key-critical">Kritická cesta</span><span class="plan-key-ready">Souběžně připraveno</span></div><div class="plan-layout"><div id="plan-graph" class="roadmap-graph" aria-live="polite" role="region" aria-label="Graf plánu" tabindex="0"></div><section id="plan-detail" class="roadmap-detail" aria-label="Detail vybrané položky" tabindex="0" hidden></section></div>
 </div>
 <div id="preview-panel" role="tabpanel" aria-labelledby="preview-tab" hidden>
+<div class="document-window-actions"><button id="document-new-window" type="button">Otevřít druhé okno</button></div>
+<div id="document-panes"><div id="document-primary">
 <p id="preview-status" role="status">Vyberte podklad ze seznamu vlevo.</p>
 <h2 id="preview-title"></h2>
 <div id="text-preview-controls" hidden><button id="text-preview-previous" type="button">Předchozí stránka</button><span id="text-preview-position"></span><button id="text-preview-next" type="button">Další stránka</button></div>
@@ -971,6 +973,7 @@ práva, identitu projektu ani obsah neznámého poškozeného stavu.</p>
 <div id="pdf-controls" hidden><label for="pdf-page">Stránka PDF (1–100)</label>
 <input id="pdf-page" type="number" min="1" max="100" value="1"><button id="pdf-show">Zobrazit stránku</button></div>
 <details id="preview-details" hidden><summary>Podrobnosti</summary><dl id="preview-metadata"></dl></details></div>
+<section id="document-secondary" hidden aria-label="Druhý dokument"><label>Dokument vedle <select id="document-secondary-select"></select></label><button id="document-secondary-close" type="button">Zavřít druhý panel</button><h2 id="document-secondary-title"></h2><p id="document-secondary-status" role="status"></p><div id="document-secondary-content"></div><button id="document-secondary-previous" type="button">Předchozí stránka</button><span id="document-secondary-position"></span><button id="document-secondary-next" type="button">Další stránka</button></section></div></div>
 <div id="chat-panel" role="tabpanel" aria-labelledby="chat-tab" hidden><h2>Chat</h2>
 <p id="chat-backend-status" role="status">Načítám stav lokálního backendu…</p>
 <section id="chat-delete-preview" class="deletion-preview" hidden aria-label="Náhled smazání vlákna">
@@ -1404,6 +1407,7 @@ aside h2{font-size:16px;color:white}aside p{font-size:12px;color:#aabecf}aside s
 .conflict-files-heading{display:flex;align-items:baseline;gap:16px;flex:none;flex-wrap:wrap}.conflict-files-heading h3,.conflict-files-heading p{margin:4px 0}
 #project-conflicts>.conflict-toolbar label{display:flex;align-items:center;gap:12px}#project-conflicts>.conflict-toolbar select{flex:1;min-width:0;width:auto}
 .conflict-confirmation{display:flex;align-items:center;gap:12px;flex:none}.conflict-confirmation .confirm{flex:1;padding:8px;font-size:13px}.conflict-confirmation button{flex:none}
+#document-panes{display:flex;gap:20px;align-items:flex-start}#document-primary,#document-secondary{flex:1;min-width:0;overflow:auto;max-height:75vh}#document-secondary{border-left:1px solid #bfcdc9;padding-left:16px}#document-secondary[hidden]{display:none}#document-secondary img{max-width:100%}#document-secondary pre{white-space:pre-wrap;overflow-wrap:anywhere}#document-secondary select{max-width:100%}
 #preview-status{font-size:12px}#preview-content img{max-width:100%;height:auto}#preview-content pre{white-space:pre-wrap;background:#eff3f6;padding:16px}
 #preview-content p{white-space:pre-wrap;margin:6px 0}#preview-content h1{font-size:28px}#preview-title{font-size:20px}
 #preview-metadata{overflow-wrap:anywhere}#preview-metadata dt{font-weight:600;margin-top:10px}#preview-metadata dd{margin:4px 0;white-space:pre-wrap}
@@ -2230,7 +2234,7 @@ function renderSidebarArtifacts(items){
   title.addEventListener('click',open);
   if(shared){const badge=document.createElement('span');badge.className='sidebar-shared-badge';badge.textContent='Sdílené · jen ke čtení';name.append(badge);}
   const id=document.createElement('small');id.className='sidebar-item-id sidebar-artifact-id';id.textContent=item.id;title.append(name,id);
-  const actions=[{label:'Zobrazit',run:open}];
+  const actions=[{label:'Zobrazit',run:open},...(!shared?[{label:'Zobrazit vedle',run:()=>openSecondaryDocument(item.id)}]:[]),{label:'Otevřít v novém okně',run:()=>openDocumentWindow(item.id)}];
   if(item.kind==='document'&&!shared&&!activeProject?.readOnly)actions.push(
    {label:'Upravit / přejmenovat',run:()=>openArtifactEditor(item)},
    {label:'Připravit smazání',run:()=>openArtifactEditor(item,true)});
@@ -2347,6 +2351,7 @@ function syncSidebarProjectAvailability(){
  if(!available && projectSidebarTabs.includes(sidebarTabs.find(tab=>tab.getAttribute('aria-selected')==='true')?.id))selectSidebarTab(document.querySelector('#projects-tab'));
 }
 function clearProject(){
+ closeSecondaryDocument();
  if(typeof clearMonitoring==='function')clearMonitoring();
  ++viewRequest;++chatLoadRevision;++chatSelectionRevision;
  resetProjectConflicts();
@@ -5354,6 +5359,43 @@ async function saveConflictEditor(navigate=true){
  catch(error){projectConflictStatus.textContent=error.message;projectConflictPublish.disabled=false;return false;}
 }
 projectConflictPublish.addEventListener('click',()=>{if(projectConflictConfirm.checked)saveConflictEditor();});
+// Independent read-only pane reuses the authorized snapshot preview endpoint.
+let secondaryDocumentRequest=0;
+function closeSecondaryDocument(){++secondaryDocumentRequest;document.querySelector('#document-secondary').hidden=true;document.querySelector('#document-secondary-content').replaceChildren();}
+function openDocumentWindow(id=selectedArtifact){
+ const url=new URL('/',location.href);url.hash='document?'+new URLSearchParams(activeProject?{project:activeProject.id,...(id?{artifact:id}:{})}:{});
+ window.open(url.href,'_blank','noopener,popup,width=1200,height=850');
+ if(document.body.dataset.runtime!=='desktop')previewStatus.textContent='Požadavek na nové okno byl odeslán. Pokud se neotevřelo, povolte vyskakovací okna pro Workspace.';
+}
+document.querySelector('#document-new-window').onclick=()=>openDocumentWindow();
+document.querySelector('#document-secondary-close').onclick=closeSecondaryDocument;
+document.querySelector('#document-secondary-select').onchange=event=>openSecondaryDocument(event.target.value);
+async function openSecondaryDocument(id,page=1){
+ if(!activeProject)return;
+ if(document.querySelector('#preview-panel').hidden){if(!await canLeaveWorkspaceEditors())return;showWorkspacePage(projectView);selectMainTab(document.querySelector('#preview-tab'));}
+ const project=activeProject,request=++secondaryDocumentRequest,panel=document.querySelector('#document-secondary'),content=document.querySelector('#document-secondary-content'),status=document.querySelector('#document-secondary-status'),picker=document.querySelector('#document-secondary-select');
+ picker.replaceChildren(...currentArtifacts.filter(item=>item.sharing!=='reference').map(item=>new Option(item.title,item.id,false,item.id===id)));
+ panel.hidden=false;content.replaceChildren();status.textContent='Načítám dokument…';document.querySelector('#document-secondary-title').textContent='';
+ for(const direction of ['previous','next'])document.querySelector('#document-secondary-'+direction).disabled=true;
+ try{
+  if(currentArtifacts.some(item=>item.id===id&&item.sharing==='reference'))throw new Error('Sdílený podklad otevřete v samostatném okně.');
+  const result=await projectRequest('/v1/artifacts/preview',{project_id:project.id,artifact_id:id,expected_head:project.head,page});
+  if(request!==secondaryDocumentRequest||activeProject!==project)return;
+  document.querySelector('#document-secondary-title').textContent=result.metadata.title;
+  if(result.format==='markdown')renderMarkdown(result.text,content);
+  else if(result.format==='json'){const pre=document.createElement('pre');pre.textContent=result.text;content.append(pre);}
+  else if(result.format==='image'||result.format==='pdf'){const image=document.createElement('img');image.alt=result.metadata.title;image.src=result.image;content.append(image);}
+  status.textContent=['Uložená verze · '+project.head,result.message].filter(Boolean).join(' · ');
+  document.querySelector('#document-secondary-position').textContent='Stránka '+page+(result.pages?'/'+result.pages:'');
+  const previous=document.querySelector('#document-secondary-previous'),next=document.querySelector('#document-secondary-next');previous.disabled=page<=1;next.disabled=result.format==='pdf'?Boolean(result.pages&&page>=result.pages):page>=(result.pages||1);
+  previous.onclick=()=>openSecondaryDocument(id,page-1);next.onclick=()=>openSecondaryDocument(id,page+1);
+ }catch(error){if(request===secondaryDocumentRequest)status.textContent=error.message;}
+}
+async function restoreDocumentWindow(){
+ if(!location.hash.startsWith('#document?'))return;
+ const fields=new URLSearchParams(location.hash.slice(10)),project=fields.get('project'),artifact=fields.get('artifact');
+ if(project){await openRegisteredProject(project);if(activeProject?.id===project&&artifact)await openPreview(artifact);}
+}
 async function openPreview(id,page=1){
  if(activeProject&&currentArtifacts.some(item=>item.id===id&&item.sharing==='reference'))return openSharedReference(id);
  if(!activeProject||!await canLeaveWorkspaceEditors())return;
@@ -8611,7 +8653,7 @@ document.querySelector('#image-publish').addEventListener('click',async event=>{
  }catch(error){imageStatus.textContent=error.message;eventTarget.disabled=false;}
 });
 refreshImageAdapter();
-if(window.workspaceAutoStart!==false){loadProjects();startResourceMonitoring();}
+if(window.workspaceAutoStart!==false){loadProjects().then(restoreDocumentWindow);startResourceMonitoring();}
 """
 HTML = HTML.replace('<script src="/app.js"></script>', FILE_EDIT_HTML + SHARING_HTML + '<script src="/app.js"></script>')
 HTML = HTML.replace('<script src="/app.js"></script>', RELATIONS_HTML + '<script src="/app.js"></script>')

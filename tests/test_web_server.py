@@ -1004,7 +1004,7 @@ class WebTests(unittest.TestCase):
         self.assertIn("'/v1/node-telemetry/configure'", WEB_JS)
         self.assertIn("'/v1/node-telemetry/run'", WEB_JS)
         self.assertIn("querySelector('#sidebar-create-project').hidden=!admin", WEB_JS)
-        self.assertIn('await loadProjects();if(admin)await loadBackendMetrics()', WEB_JS)
+        self.assertIn('await loadProjects();await restoreDocumentWindow();if(admin)await loadBackendMetrics()', WEB_JS)
         self.assertIn('id="workflow-tab"', WEB_HTML)
         self.assertIn('Projekt z archivu (NotebookLM notebook)', WEB_HTML)
         self.assertIn('id="notebooklm-selection"', WEB_HTML)

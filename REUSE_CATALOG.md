@@ -2006,3 +2006,9 @@ dokončený ruční výsledek zůstává v UI oddělený od aktuálnosti kontrol
 **Reject:** nový journal/stavová databáze, přeznačení neověřeného obsahu na
 aktuální, uvolnění zámků či timeoutů a opakování skutečného přenosu kvůli
 kolizi jeho předběžné kontroly. Hranice: doplnění ADR 0042 z 2026-11-27.
+
+Zobrazení dvou dokumentů a další aplikační okno **adaptují** společné
+`desktop_ui.py`, autorizovaný `/v1/artifacts/preview`, bezpečný Markdown renderer
+a stávající Qt profil/interceptor. Druhý panel má vlastní výběr a stránkování,
+nové okno vlastní projekt a editor. **Reject:** druhý backend, kopie editoru
+nebo nový způsob ukládání; souběžné zápisy nadále ověřují očekávaný HEAD.

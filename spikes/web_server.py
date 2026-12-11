@@ -89,7 +89,7 @@ document.querySelector('#login-form').addEventListener('submit',async event=>{
   document.querySelector('#model-catalog-knowledge').readOnly=!admin;
   document.querySelector('#atlascloud-backend-form').hidden=!admin;
   for(const form of document.querySelectorAll('.direct-backend-form'))form.hidden=!admin;
-  document.body.classList.add('authenticated');await loadProjects();if(admin)await loadBackendMetrics();
+  document.body.classList.add('authenticated');await loadProjects();await restoreDocumentWindow();if(admin)await loadBackendMetrics();
 }catch(error){accessKey='';document.querySelector('#login-status').textContent='Přihlášení se nezdařilo.';}
 });
 window.addEventListener('pagehide',()=>{accessKey='';});
