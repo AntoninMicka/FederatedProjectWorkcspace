@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 from copy import deepcopy
 import unittest
+import time
 from uuid import uuid4
 
 from tests import test_federation_sync as sync_fixture
@@ -18,7 +19,10 @@ class PoolSyncTests(unittest.TestCase):
     def setUp(self):
         self.f=sync_fixture.FederationSyncTests('test_initial_import_and_fast_forward_work_in_both_directions')
         self.f.setUp();self.addCleanup(self.f.doCleanups)
-        self.services=[ComposableMonitoring(Monitoring(n,Projects(n),clock=lambda:1794160000),
+        # Native sync uses the real retention clock. Anchor both simulated
+        # monitoring nodes to this test's start instead of an expiring epoch.
+        instant = time.time()
+        self.services=[ComposableMonitoring(Monitoring(n,Projects(n),clock=lambda:instant),
             fetcher=lambda *a,**kw:response()) for n in self.f.nodes]
         self.specs=blocks(self.f.nodes[0]);self.pid=self.f.project_id
         s=self.services[0];head=s.monitoring.projects.repository(self.pid).head()
