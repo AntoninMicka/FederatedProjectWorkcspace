@@ -249,7 +249,7 @@ service.task_confirm_file_edit(json.loads(sys.argv[3]),checkpoint=stop)
         self.assertEqual(['before','after'],list(properties))
         self.assertEqual(1024,properties['before']['maxLength'])
         self.assertEqual(8192,properties['after']['maxLength'])
-        self.assertEqual({'num_predict':4096,'temperature':0},wire['options'])
+        self.assertEqual({'num_predict':16384,'temperature':0},wire['options'])
         self.assertIn('Select this short before anchor FIRST',wire['system'])
         self.assertNotIn('Before\nKeep',wire['system'])
 

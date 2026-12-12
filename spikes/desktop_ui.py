@@ -964,6 +964,8 @@ práva, identitu projektu ani obsah neznámého poškozeného stavu.</p>
 <div id="plan-new-root"><button id="plan-add-root" type="button" hidden>Přidat kořenovou položku</button><div id="plan-new-root-form"></div></div><div class="plan-status-legend" aria-label="Legenda stavů"><span class="plan-status-badge" data-status="completed">Dokončeno</span><span class="plan-status-badge" data-status="in progress">Probíhá</span><span class="plan-status-badge" data-status="planned">Plánováno</span><span class="plan-status-badge" data-status="resolved">Vyřešeno</span><span class="plan-status-badge" data-status="failed">Selhalo</span><span class="plan-status-badge" data-status="deferred">Odloženo</span></div><div class="plan-indicator-legend" aria-label="Legenda indikací"><span class="plan-key-blocked">Blokováno</span><span class="plan-key-critical">Kritická cesta</span><span class="plan-key-ready">Souběžně připraveno</span></div><div class="plan-layout"><div id="plan-graph" class="roadmap-graph" aria-live="polite" role="region" aria-label="Graf plánu" tabindex="0"></div><section id="plan-detail" class="roadmap-detail" aria-label="Detail vybrané položky" tabindex="0" hidden></section></div>
 </div>
 <div id="preview-panel" role="tabpanel" aria-labelledby="preview-tab" hidden>
+<div class="document-window-actions"><button id="document-new-window" type="button">Otevřít druhé okno</button></div>
+<div id="document-panes"><div id="document-primary">
 <p id="preview-status" role="status">Vyberte podklad ze seznamu vlevo.</p>
 <h2 id="preview-title"></h2>
 <div id="text-preview-controls" hidden><button id="text-preview-previous" type="button">Předchozí stránka</button><span id="text-preview-position"></span><button id="text-preview-next" type="button">Další stránka</button></div>
@@ -971,6 +973,7 @@ práva, identitu projektu ani obsah neznámého poškozeného stavu.</p>
 <div id="pdf-controls" hidden><label for="pdf-page">Stránka PDF (1–100)</label>
 <input id="pdf-page" type="number" min="1" max="100" value="1"><button id="pdf-show">Zobrazit stránku</button></div>
 <details id="preview-details" hidden><summary>Podrobnosti</summary><dl id="preview-metadata"></dl></details></div>
+<section id="document-secondary" hidden aria-label="Druhý dokument"><label>Dokument vedle <select id="document-secondary-select"></select></label><button id="document-secondary-close" type="button">Zavřít druhý panel</button><h2 id="document-secondary-title"></h2><p id="document-secondary-status" role="status"></p><div id="document-secondary-content"></div><button id="document-secondary-previous" type="button">Předchozí stránka</button><span id="document-secondary-position"></span><button id="document-secondary-next" type="button">Další stránka</button></section></div></div>
 <div id="chat-panel" role="tabpanel" aria-labelledby="chat-tab" hidden><h2>Chat</h2>
 <p id="chat-backend-status" role="status">Načítám stav lokálního backendu…</p>
 <section id="chat-delete-preview" class="deletion-preview" hidden aria-label="Náhled smazání vlákna">
@@ -1404,6 +1407,7 @@ aside h2{font-size:16px;color:white}aside p{font-size:12px;color:#aabecf}aside s
 .conflict-files-heading{display:flex;align-items:baseline;gap:16px;flex:none;flex-wrap:wrap}.conflict-files-heading h3,.conflict-files-heading p{margin:4px 0}
 #project-conflicts>.conflict-toolbar label{display:flex;align-items:center;gap:12px}#project-conflicts>.conflict-toolbar select{flex:1;min-width:0;width:auto}
 .conflict-confirmation{display:flex;align-items:center;gap:12px;flex:none}.conflict-confirmation .confirm{flex:1;padding:8px;font-size:13px}.conflict-confirmation button{flex:none}
+#document-panes{display:flex;gap:20px;align-items:flex-start}#document-primary,#document-secondary{flex:1;min-width:0;overflow:auto;max-height:75vh}#document-secondary{border-left:1px solid #bfcdc9;padding-left:16px}#document-secondary[hidden]{display:none}#document-secondary img{max-width:100%}#document-secondary pre{white-space:pre-wrap;overflow-wrap:anywhere}#document-secondary select{max-width:100%}
 #preview-status{font-size:12px}#preview-content img{max-width:100%;height:auto}#preview-content pre{white-space:pre-wrap;background:#eff3f6;padding:16px}
 #preview-content p{white-space:pre-wrap;margin:6px 0}#preview-content h1{font-size:28px}#preview-title{font-size:20px}
 #preview-metadata{overflow-wrap:anywhere}#preview-metadata dt{font-weight:600;margin-top:10px}#preview-metadata dd{margin:4px 0;white-space:pre-wrap}
@@ -2230,7 +2234,7 @@ function renderSidebarArtifacts(items){
   title.addEventListener('click',open);
   if(shared){const badge=document.createElement('span');badge.className='sidebar-shared-badge';badge.textContent='Sdílené · jen ke čtení';name.append(badge);}
   const id=document.createElement('small');id.className='sidebar-item-id sidebar-artifact-id';id.textContent=item.id;title.append(name,id);
-  const actions=[{label:'Zobrazit',run:open}];
+  const actions=[{label:'Zobrazit',run:open},...(!shared?[{label:'Zobrazit vedle',run:()=>openSecondaryDocument(item.id)}]:[]),{label:'Otevřít v novém okně',run:()=>openDocumentWindow(item.id)}];
   if(item.kind==='document'&&!shared&&!activeProject?.readOnly)actions.push(
    {label:'Upravit / přejmenovat',run:()=>openArtifactEditor(item)},
    {label:'Připravit smazání',run:()=>openArtifactEditor(item,true)});
@@ -2347,6 +2351,7 @@ function syncSidebarProjectAvailability(){
  if(!available && projectSidebarTabs.includes(sidebarTabs.find(tab=>tab.getAttribute('aria-selected')==='true')?.id))selectSidebarTab(document.querySelector('#projects-tab'));
 }
 function clearProject(){
+ closeSecondaryDocument();
  if(typeof clearMonitoring==='function')clearMonitoring();
  ++viewRequest;++chatLoadRevision;++chatSelectionRevision;
  resetProjectConflicts();
@@ -4794,9 +4799,12 @@ async function loadIdeBridge(){
  const status=document.querySelector('#ide-bridge-status'),select=document.querySelector('#ide-bridge-connection');
  try{const previous=select.value;ideBridgeState=await projectRequest('/v1/ide-bridge/connections',{});select.replaceChildren();
  const connections=document.querySelector('#ide-bridge-connections');connections.replaceChildren();
- for(const connection of ideBridgeState.connections){const option=document.createElement('option');option.value=connection.connection_id;option.textContent=connection.name+(connection.revoked?' (odvoláno)':'');select.append(option);
+ for(const connection of ideBridgeState.connections){const option=document.createElement('option');option.value=connection.connection_id;option.textContent=connection.name+(connection.revoked?' (odvoláno)':Date.now()/1000>=connection.expires_at?' (platnost vypršela)':'');select.append(option);
  const row=document.createElement('p'),label=document.createElement('span');label.textContent=`${connection.name} · ${connection.revoked?'odvoláno':Date.now()/1000>=connection.expires_at?'platnost vypršela':'připojení připraveno'}`;row.append(label);
- if(!connection.revoked){const revoke=document.createElement('button');revoke.type='button';revoke.textContent='Odvolat připojení';revoke.addEventListener('click',async()=>{try{await projectRequest('/v1/ide-bridge/connection/revoke',{connection_id:connection.connection_id});await loadIdeBridge();}catch(error){status.textContent=error.message;}});row.append(revoke);}connections.append(row);}
+ if(!connection.revoked){
+ const renew=document.createElement('button');renew.type='button';renew.dataset.action='renew';renew.textContent='Prodloužit o 30 dní';renew.addEventListener('click',async()=>{renew.disabled=true;try{const result=await projectRequest('/v1/ide-bridge/connection/renew',{connection_id:connection.connection_id,expected_expires_at:connection.expires_at});await loadIdeBridge();status.textContent='Připojení prodlouženo do '+new Date(result.expires_at*1000).toLocaleString('cs-CZ')+'. IDE převezme obnovení při další synchronizaci.';}catch(error){status.textContent=error.message;}finally{renew.disabled=false;}});row.append(renew);
+ const expiry=document.createElement('span');expiry.textContent=' · Platnost do '+new Date(connection.expires_at*1000).toLocaleString('cs-CZ')+' ';row.append(expiry);
+ const revoke=document.createElement('button');revoke.type='button';revoke.dataset.action='revoke';revoke.textContent='Odvolat připojení';revoke.addEventListener('click',async()=>{try{await projectRequest('/v1/ide-bridge/connection/revoke',{connection_id:connection.connection_id});await loadIdeBridge();}catch(error){status.textContent=error.message;}});row.append(revoke);}connections.append(row);}
  if(ideBridgeState.connections.some(item=>item.connection_id===previous))select.value=previous;
  renderIdeBridgeProjects();status.textContent=ideBridgeState.connections.length?'Vyberte připojení a nastavte projekty pro IDE.':'Zatím není připojený žádný editor.';
  }catch(error){status.textContent=error.message;}
@@ -5351,6 +5359,43 @@ async function saveConflictEditor(navigate=true){
  catch(error){projectConflictStatus.textContent=error.message;projectConflictPublish.disabled=false;return false;}
 }
 projectConflictPublish.addEventListener('click',()=>{if(projectConflictConfirm.checked)saveConflictEditor();});
+// Independent read-only pane reuses the authorized snapshot preview endpoint.
+let secondaryDocumentRequest=0;
+function closeSecondaryDocument(){++secondaryDocumentRequest;document.querySelector('#document-secondary').hidden=true;document.querySelector('#document-secondary-content').replaceChildren();}
+function openDocumentWindow(id=selectedArtifact){
+ const url=new URL('/',location.href);url.hash='document?'+new URLSearchParams(activeProject?{project:activeProject.id,...(id?{artifact:id}:{})}:{});
+ window.open(url.href,'_blank','noopener,popup,width=1200,height=850');
+ if(document.body.dataset.runtime!=='desktop')previewStatus.textContent='Požadavek na nové okno byl odeslán. Pokud se neotevřelo, povolte vyskakovací okna pro Workspace.';
+}
+document.querySelector('#document-new-window').onclick=()=>openDocumentWindow();
+document.querySelector('#document-secondary-close').onclick=closeSecondaryDocument;
+document.querySelector('#document-secondary-select').onchange=event=>openSecondaryDocument(event.target.value);
+async function openSecondaryDocument(id,page=1){
+ if(!activeProject)return;
+ if(document.querySelector('#preview-panel').hidden){if(!await canLeaveWorkspaceEditors())return;showWorkspacePage(projectView);selectMainTab(document.querySelector('#preview-tab'));}
+ const project=activeProject,request=++secondaryDocumentRequest,panel=document.querySelector('#document-secondary'),content=document.querySelector('#document-secondary-content'),status=document.querySelector('#document-secondary-status'),picker=document.querySelector('#document-secondary-select');
+ picker.replaceChildren(...currentArtifacts.filter(item=>item.sharing!=='reference').map(item=>new Option(item.title,item.id,false,item.id===id)));
+ panel.hidden=false;content.replaceChildren();status.textContent='Načítám dokument…';document.querySelector('#document-secondary-title').textContent='';
+ for(const direction of ['previous','next'])document.querySelector('#document-secondary-'+direction).disabled=true;
+ try{
+  if(currentArtifacts.some(item=>item.id===id&&item.sharing==='reference'))throw new Error('Sdílený podklad otevřete v samostatném okně.');
+  const result=await projectRequest('/v1/artifacts/preview',{project_id:project.id,artifact_id:id,expected_head:project.head,page});
+  if(request!==secondaryDocumentRequest||activeProject!==project)return;
+  document.querySelector('#document-secondary-title').textContent=result.metadata.title;
+  if(result.format==='markdown')renderMarkdown(result.text,content);
+  else if(result.format==='json'){const pre=document.createElement('pre');pre.textContent=result.text;content.append(pre);}
+  else if(result.format==='image'||result.format==='pdf'){const image=document.createElement('img');image.alt=result.metadata.title;image.src=result.image;content.append(image);}
+  status.textContent=['Uložená verze · '+project.head,result.message].filter(Boolean).join(' · ');
+  document.querySelector('#document-secondary-position').textContent='Stránka '+page+(result.pages?'/'+result.pages:'');
+  const previous=document.querySelector('#document-secondary-previous'),next=document.querySelector('#document-secondary-next');previous.disabled=page<=1;next.disabled=result.format==='pdf'?Boolean(result.pages&&page>=result.pages):page>=(result.pages||1);
+  previous.onclick=()=>openSecondaryDocument(id,page-1);next.onclick=()=>openSecondaryDocument(id,page+1);
+ }catch(error){if(request===secondaryDocumentRequest)status.textContent=error.message;}
+}
+async function restoreDocumentWindow(){
+ if(!location.hash.startsWith('#document?'))return;
+ const fields=new URLSearchParams(location.hash.slice(10)),project=fields.get('project'),artifact=fields.get('artifact');
+ if(project){await openRegisteredProject(project);if(activeProject?.id===project&&artifact)await openPreview(artifact);}
+}
 async function openPreview(id,page=1){
  if(activeProject&&currentArtifacts.some(item=>item.id===id&&item.sharing==='reference'))return openSharedReference(id);
  if(!activeProject||!await canLeaveWorkspaceEditors())return;
@@ -8608,7 +8653,7 @@ document.querySelector('#image-publish').addEventListener('click',async event=>{
  }catch(error){imageStatus.textContent=error.message;eventTarget.disabled=false;}
 });
 refreshImageAdapter();
-if(window.workspaceAutoStart!==false){loadProjects();startResourceMonitoring();}
+if(window.workspaceAutoStart!==false){loadProjects().then(restoreDocumentWindow);startResourceMonitoring();}
 """
 HTML = HTML.replace('<script src="/app.js"></script>', FILE_EDIT_HTML + SHARING_HTML + '<script src="/app.js"></script>')
 HTML = HTML.replace('<script src="/app.js"></script>', RELATIONS_HTML + '<script src="/app.js"></script>')
@@ -8711,7 +8756,7 @@ class DesktopHandler(Handler):
     google_drive_callback_path = '/'
     max_body = 4 * ((MAX_FILE + 2) // 3) + 128 * 1024
     post_paths = Handler.post_paths | {'/v1/x-sources/view','/v1/x-sources/save','/v1/x-sources/close','/v1/x-sources/forget','/v1/monitoring/block-x-collect','/v1/monitoring/migration-cancel','/v1/monitoring/migration-inventory','/v1/monitoring/migration-preview','/v1/monitoring/migration-apply','/v1/monitoring/migration-resume','/v1/monitoring/block-task-run','/v1/monitoring/blocks','/v1/monitoring/legacy-delete-preview','/v1/monitoring/legacy-delete','/v1/monitoring/block-delete','/v1/monitoring/blocks-save','/v1/monitoring/pool-view','/v1/monitoring/block-configure','/v1/monitoring/block-tick','/v1/monitoring/block-release','/v1/monitoring/block-process','/v1/monitoring/block-reprocess','/v1/monitoring/block-compose','/v1/monitoring/block-publish','/v1/monitoring/workflow-save','/v1/monitoring/workflow-run','/v1/monitoring/synthesis-run','/v1/monitoring/synthesis-trace','/v1/monitoring/synthesis-freshness','/v1/monitoring/filter-preview','/v1/rss-sources/view','/v1/rss-sources/refresh','/v1/rss-sources/save','/v1/rss-sources/import-preview','/v1/rss-sources/sync-settings','/v1/rss-sources/sync','/v1/rss-sources/sync-resolve','/v1/artifacts/git/status','/v1/artifacts/git/stage','/v1/artifacts/git/preview','/v1/artifacts/git/commit','/v1/monitoring/rss-status','/v1/monitoring/rss-configure','/v1/monitoring/rss-tick','/v1/monitoring/rss-reconcile','/v1/monitoring/finding-transition','/v1/monitoring/definitions','/v1/monitoring/definition-save','/v1/monitoring/correct','/v1/monitoring/output','/v1/monitoring/view','/v1/monitoring/save','/v1/monitoring/run','/v1/monitoring/publish','/v1/monitoring/presentation','/v1/monitoring/retry','/v1/monitoring/cancel','/v1/ide-bridge/connections', '/v1/ide-bridge/connection/create',
-        '/v1/ide-bridge/connection/map', '/v1/ide-bridge/connection/revoke', '/v1/ide-bridge/connection/exchange', '/v1/ide-bridge/create', '/v1/ide-bridge/status',
+        '/v1/ide-bridge/connection/map', '/v1/ide-bridge/connection/revoke', '/v1/ide-bridge/connection/renew', '/v1/ide-bridge/connection/renewal', '/v1/ide-bridge/connection/exchange', '/v1/ide-bridge/create', '/v1/ide-bridge/status',
         '/v1/ide-bridge/revoke', '/v1/ide-bridge/review', '/v1/ide-bridge/exchange', '/v1/projects', '/v1/projects/open',
         '/v1/projects/create/preview', '/v1/projects/create/confirm',
         '/v1/projects/repair/check', '/v1/projects/repair/preview',
@@ -8812,12 +8857,13 @@ class DesktopHandler(Handler):
         return IdeBridge(projects.node_path, network=getattr(projects, 'network', False))
 
     def authorized(self, auth):
-        if self.path in {'/v1/ide-bridge/exchange', '/v1/ide-bridge/connection/exchange'}:
+        if self.path in {'/v1/ide-bridge/exchange', '/v1/ide-bridge/connection/exchange', '/v1/ide-bridge/connection/renewal'}:
             try:
                 if not auth.startswith('Bearer '):
                     return False
-                if self.path == '/v1/ide-bridge/connection/exchange':
-                    self.bridge_connection = self.ide_bridge().connection(auth[7:])
+                if self.path != '/v1/ide-bridge/exchange':
+                    self.bridge_connection = self.ide_bridge().connection(auth[7:],
+                        allow_expired=self.path == '/v1/ide-bridge/connection/renewal')
                 else:
                     self.bridge_session = self.ide_bridge().session(auth[7:])
                 return True
@@ -8872,7 +8918,7 @@ class DesktopHandler(Handler):
         try:
             # Credentials may have been revoked/expired while waiting for this
             # domain. Reload the current record before any exchange action.
-            if self.path in {'/v1/ide-bridge/exchange', '/v1/ide-bridge/connection/exchange'}:
+            if self.path in {'/v1/ide-bridge/exchange', '/v1/ide-bridge/connection/exchange', '/v1/ide-bridge/connection/renewal'}:
                 if not self.authorized(self.single('Authorization') or ''):
                     return self.send_error(401)
             service = self.ide_bridge()
@@ -8888,6 +8934,10 @@ class DesktopHandler(Handler):
                 return self.reply(200, service.review(actor, request))
             if self.path == '/v1/ide-bridge/connection/revoke' and isinstance(request, dict) and set(request) == {'connection_id'}:
                 return self.reply(200, service.connection_revoke(actor, request['connection_id']))
+            if self.path == '/v1/ide-bridge/connection/renew':
+                return self.reply(200, service.connection_renew(actor, request))
+            if self.path == '/v1/ide-bridge/connection/renewal':
+                return self.reply(200, service.connection_renewal(self.bridge_connection, request))
             if self.path == '/v1/ide-bridge/connection/exchange':
                 return self.reply(200, service.connection_exchange(self.bridge_connection, request))
             if self.path == '/v1/ide-bridge/exchange':

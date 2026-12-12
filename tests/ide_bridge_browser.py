@@ -42,14 +42,15 @@ def finished(value):
  elif phase==2:page.runJavaScript("(async()=>{await openSettings();document.querySelector('[data-settings-tab=\"settings-ide-tab\"]').click();})()")
  elif phase==3:page.runJavaScript("document.querySelector('#ide-bridge-name').value='Browser IDE';document.querySelector('#ide-bridge-form').requestSubmit()")
  elif phase==4:page.runJavaScript("(()=>{const row=document.querySelector('#ide-bridge-projects tbody tr');row.querySelector('input[type=checkbox]').checked=true;const inputs=row.querySelectorAll('input');inputs[1].value='/local/project.code-workspace';inputs[2].value='https://example.invalid/source.git';row.querySelector('button').click();})()")
- elif phase==5:page.runJavaScript("document.querySelector('#ide-bridge-connections button').click()")
- elif phase==6:print('Browser settings page, Workspace connection, project mapping, VSIX download and revocation OK',flush=True);app.exit(0)
+ elif phase==5:page.runJavaScript("document.querySelector('#ide-bridge-connections [data-action=renew]').click()")
+ elif phase==6:page.runJavaScript("document.querySelector('#ide-bridge-connections [data-action=revoke]').click()")
+ elif phase==7:print('Browser settings page, Workspace connection, project mapping, VSIX download, renewal and revocation OK',flush=True);app.exit(0)
 def poll():
  global ticks
  ticks+=1
  if ticks>300:
   page.runJavaScript("JSON.stringify({status:document.querySelector('#ide-bridge-status')?.textContent,sessions:document.querySelector('#ide-bridge-sessions')?.textContent,network:window.__bridgeNetwork,url:location.href})",lambda value:(print('timeout phase',phase,value,flush=True),app.exit(1)));return
- checks={0:"document.querySelector('#login-form')?'ready':'waiting'",1:"document.body.classList.contains('authenticated')&&document.querySelector('.project-card')?'ready':'waiting'",2:"!document.querySelector('#ide-bridge-panel').hidden&&activeProject===null?'ready':'waiting'",3:"document.querySelector('#ide-bridge-status').textContent.startsWith('Instalační balíček připraven')&&document.querySelector('#ide-bridge-projects tbody tr')?'ready':'waiting'",4:"document.querySelector('#ide-bridge-projects tbody').textContent.includes('Čeká na přiřazení')?'ready':'waiting'",5:"document.querySelector('#ide-bridge-connections').textContent.includes('odvoláno')?'ready':'waiting'"}
+ checks={0:"document.querySelector('#login-form')?'ready':'waiting'",1:"document.body.classList.contains('authenticated')&&document.querySelector('.project-card')?'ready':'waiting'",2:"!document.querySelector('#ide-bridge-panel').hidden&&activeProject===null?'ready':'waiting'",3:"document.querySelector('#ide-bridge-status').textContent.startsWith('Instalační balíček připraven')&&document.querySelector('#ide-bridge-projects tbody tr')?'ready':'waiting'",4:"document.querySelector('#ide-bridge-projects tbody').textContent.includes('Čeká na přiřazení')?'ready':'waiting'",5:"document.querySelector('#ide-bridge-status').textContent.startsWith('Připojení prodlouženo do')?'ready':'waiting'",6:"document.querySelector('#ide-bridge-connections').textContent.includes('odvoláno')?'ready':'waiting'"}
  page.runJavaScript(checks[phase],finished)
 timer=QTimer();timer.timeout.connect(poll);timer.start(100);view.load(QUrl(os.environ['BRIDGE_URL']));view.show();sys.exit(app.exec())
 '''

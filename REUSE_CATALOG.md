@@ -5,8 +5,17 @@ SPDX-License-Identifier: MPL-2.0
 
 # Veřejný katalog reuse
 
+Prodloužení IDE připojení z obou stran **adaptuje** stávající `IdeBridge`
+SQLite writer, kontrolu účtu/vlastníka, signed discovery, SecretStorage a
+stejný sync nad zachovanými relacemi. **Reuse:** serializovaný bridge HTTP
+owner a očekávaná expirace pro bezpečné opakování. **Reject:** přeinstalace
+jako obnova, automatické prodlužování a obcházení odvolání přístupu.
+Nový externí zdroj se nepřebírá. Scope a recovery:
+[ADR 0060](docs/adr/0060-local-file-ide-bridge.md#prodloužení-připojení-z-obou-stran-8-12-2026-rozšíření-062).
+
 Strukturované doplnění roadmapy **adaptuje** detekci `roadmap_append_context`
-pro české formulace a blokový průchod. **Reuse:** autorizovaný Markdown
+pro české formulace a blokový průchod i tvorbu hlavního seznamu úkolů
+ze zdroje v režimu celého dokumentu lokální Ollamy. **Reuse:** autorizovaný Markdown
 Context Manifest v2, registr rolí, kanonický `markdown_patch`, validátor grafu,
 náhled a potvrzený nativní writer. Aplikace serializuje typy a odsazení nových
 položek z uzavřených modelových dat. **Reject:** odhadování typů v neplatném
@@ -1997,3 +2006,9 @@ dokončený ruční výsledek zůstává v UI oddělený od aktuálnosti kontrol
 **Reject:** nový journal/stavová databáze, přeznačení neověřeného obsahu na
 aktuální, uvolnění zámků či timeoutů a opakování skutečného přenosu kvůli
 kolizi jeho předběžné kontroly. Hranice: doplnění ADR 0042 z 2026-11-27.
+
+Zobrazení dvou dokumentů a další aplikační okno **adaptují** společné
+`desktop_ui.py`, autorizovaný `/v1/artifacts/preview`, bezpečný Markdown renderer
+a stávající Qt profil/interceptor. Druhý panel má vlastní výběr a stránkování,
+nové okno vlastní projekt a editor. **Reject:** druhý backend, kopie editoru
+nebo nový způsob ukládání; souběžné zápisy nadále ověřují očekávaný HEAD.

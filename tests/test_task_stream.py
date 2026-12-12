@@ -24,12 +24,12 @@ class DeadlineTests(unittest.TestCase):
         self.control.started=0
         self.addCleanup(self.control.close)
 
-    def test_soft_is_advisory_and_default_hard_is_twice_soft(self):
-        for current in [0,10,19.999]:
+    def test_soft_is_advisory_and_default_hard_is_five_times_soft(self):
+        for current in [0,10,20,49.999]:
             self.now=current; self.control.tick()
             self.assertIsNone(self.control.reason)
-        self.assertEqual(20,self.events[-1]['hard_seconds'])
-        self.now=20;self.control.tick()
+        self.assertEqual(50,self.events[-1]['hard_seconds'])
+        self.now=50;self.control.tick()
         self.assertEqual('hard-timeout',self.control.reason)
         with self.assertRaises(ValueError):self.control.extend()
 

@@ -67,11 +67,12 @@ function readOnly(route, body) {
   return route === '/v1/ide-bridge/connection/exchange' && READ_ACTIONS.has(body?.action);
 }
 const PAIRING_VERSIONS = [1, 2];
-function validatePairing(pairing) {
+function validatePairing(pairing, allowExpired = false) {
   if (pairing && Number.isInteger(pairing.schema_version) && pairing.schema_version > Math.max(...PAIRING_VERSIONS))
     throw new Error(`Propojení vytvořil novější Workspace (schéma ${pairing.schema_version}, podporováno 1–${Math.max(...PAIRING_VERSIONS)}). Aktualizujte rozšíření.`);
   if (!pairing || !PAIRING_VERSIONS.includes(pairing.schema_version) || !/^[A-Za-z0-9_-]{43}$/.test(pairing.token)
-      || !Number.isInteger(pairing.expires_at) || pairing.expires_at * 1000 <= Date.now())
+      || !Number.isInteger(pairing.expires_at) || pairing.expires_at <= 0
+      || (!allowExpired && pairing.expires_at * 1000 <= Date.now()))
     throw new Error('Neplatné nebo expirované propojení.');
   if (pairing.schema_version === 2 && (!UUID.test(pairing.connection_id) || typeof pairing.name !== 'string'))
     throw new Error('Neplatné připojení k Workspace.');
@@ -92,8 +93,8 @@ async function repository(root, identity) {
   if (identity !== actual && identity !== remote) throw new Error('Identita repozitáře nesouhlasí s propojením.');
   return {root: actual, commit: await git(actual, 'rev-parse', 'HEAD')};
 }
-async function discover(pairing, root = path.join(os.homedir(), '.local', 'state', 'federated-workspace', 'ide-discovery')) {
-  validatePairing(pairing);
+async function discover(pairing, root = path.join(os.homedir(), '.local', 'state', 'federated-workspace', 'ide-discovery'), allowExpired = false) {
+  validatePairing(pairing, allowExpired);
   // Web/TLS connections never consult local discovery or downgrade transport.
   if (new URL(pairing.endpoint).protocol !== 'http:') return pairing;
   const id = pairing.connection_id || pairing.session_id;
@@ -124,10 +125,10 @@ async function discover(pairing, root = path.join(os.homedir(), '.local', 'state
   const url = new URL(value.endpoint);
   if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1')
     throw new Error('Obnovení spojení vyžaduje lokální Workspace.');
-  return validatePairing({...pairing, endpoint: value.endpoint});
+  return validatePairing({...pairing, endpoint: value.endpoint}, allowExpired);
 }
 async function httpRequest(pairing, route, body, ca, attempt = 0) {
-  pairing = await discover(pairing);
+  pairing = await discover(pairing, undefined, route === '/v1/ide-bridge/connection/renewal');
   const url = new URL(route, pairing.endpoint);
   const data = JSON.stringify(body);
   return new Promise((resolve, reject) => {
@@ -225,6 +226,26 @@ function queuedRequest(pairing, route, body, ca) {
 function connectionRequest(pairing, body, ca) {
   return queuedRequest(pairing, '/v1/ide-bridge/connection/exchange', {...body, connection_id: pairing.connection_id}, ca);
 }
+async function connectionRenewal(pairing, ca, renew = false) {
+  validatePairing(pairing, true);
+  if (pairing.schema_version !== 2) throw Error('Prodloužení vyžaduje připojení k Workspace (schéma 2).');
+  const body = {connection_id: pairing.connection_id, action: renew ? 'renew' : 'status',
+    ...(renew ? {expected_expires_at: pairing.expires_at} : {})};
+  const result = await queuedRequest(pairing, '/v1/ide-bridge/connection/renewal', body, ca);
+  if (result.connection_id !== pairing.connection_id || !Number.isSafeInteger(result.expires_at)
+      || result.expires_at < pairing.expires_at || (renew && result.expires_at * 1000 <= Date.now()))
+    throw Error('Neplatná odpověď při obnovení připojení.');
+  return {...pairing, expires_at: result.expires_at};
+}
+async function refreshConnection(pairing, ca) {
+  // Reading server-side lease metadata never extends access automatically.
+  if (pairing.schema_version !== 2 || pairing.expires_at * 1000 > Date.now()) return pairing;
+  const current = await connectionRenewal(pairing, ca);
+  if (current.expires_at * 1000 <= Date.now())
+    throw Object.assign(Error('Platnost připojení vypršela. Použijte Workspace: Prodloužit připojení nebo obnovu ve Workspace.'),
+      {code: 'CONNECTION_EXPIRED'});
+  return current;
+}
 function request(pairing, body, ca) {
   return pairing.connection_id ? connectionRequest(pairing, {action: 'exchange', request: body}, ca)
     : queuedRequest(pairing, '/v1/ide-bridge/exchange', body, ca);
@@ -310,4 +331,4 @@ async function sync(root, pairing, repoRoot, ca, transport = request) {
   result.rejected_messages = rejections;
   return result;
 }
-module.exports = {discover, git, ruleFiles, outsideGit, safeDirectory, read, atomic, validatePairing, repository, request, connectionRequest, sync};
+module.exports = {discover, git, ruleFiles, outsideGit, safeDirectory, read, atomic, validatePairing, repository, request, connectionRequest, connectionRenewal, refreshConnection, sync};

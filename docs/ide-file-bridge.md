@@ -26,6 +26,16 @@ s platností 30 dní. V IDE spusťte **Workspace: Připojit Workspace** a potvr�
 server a připojení. Žádný projekt ani repozitář při tom nemusíte vybrat.
 Pro soukromou CA lze vybrat certifikát; TLS ověření se nevypíná.
 
+**Prodloužení existujícího připojení (od 0.6.2):** ve Workspace použijte u
+připojení **Prodloužit o 30 dní**, nebo v IDE spusťte
+**Workspace: Prodloužit připojení** a potvrďte. Funguje i po vypršení platnosti,
+bez nového VSIX či párování. Přičte se 30 dní k pozdějšímu z původního konce
+platnosti a současného času. Projekty, složky a rozpracované zprávy zůstanou
+zachované. IDE převezme prodloužení provedené ve Workspace při příští
+synchronizaci. Automatická synchronizace sama platnost neprodlužuje;
+odvolané připojení ani deaktivovaný účet obnovit nelze.
+**Obnovit připojení a projekty** pouze znovu načte přehled.
+
 Připojení dovoluje zobrazit katalog aktuálně oprávněných projektů a výslovně
 nastavit jejich propagaci. Nezpřístupňuje obecné API ani automaticky
 neexportuje obsah všech projektů. Obsah local-only a read-only repliky se

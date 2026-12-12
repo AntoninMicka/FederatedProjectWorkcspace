@@ -154,6 +154,15 @@ def google_authorization_url(url, origin):
         return None
 
 
+def document_window_url(url, origin):
+    """Only the local application document route may create a Qt window."""
+    parsed, expected = urlsplit(url), urlsplit(origin)
+    return ((parsed.scheme, parsed.netloc, parsed.path, parsed.query) ==
+            (expected.scheme, expected.netloc, '/', '') and
+            parsed.fragment.startswith('document?') and
+            not parsed.username and not parsed.password)
+
+
 def native_action_request(url, origin):
     """Return an allowlisted one-shot action and its strictly bounded payload."""
     parsed, expected = urlsplit(url), urlsplit(origin)
@@ -237,6 +246,8 @@ def notebooklm_target_error(exc):
 def request_policy(url, initiator, method, origin):
     """Fail closed before Qt can attach credentials or contact another origin."""
     parsed = urlsplit(url)
+    if method == 'GET' and document_window_url(url, origin):
+        return 'allow'
     if parsed.username or parsed.password or parsed.fragment or parsed.query:
         return 'block'
     if f'{parsed.scheme}://{parsed.netloc}' != origin:
@@ -358,7 +369,28 @@ def main():
             self.newWindowRequested.connect(self.open_external_link)
 
         def open_external_link(self,request):
-            external=external_link_url(request.requestedUrl().toString(),request.isUserInitiated())
+            requested = request.requestedUrl().toString()
+            if request.isUserInitiated() and document_window_url(requested, server.origin):
+                child = DocumentWindow()
+                child.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+                child_view = View(child)
+                child_page = Page(profile, child_view)
+                child_view.setPage(child_page)
+                def finish_close():
+                    child.close_confirmed = True
+                    child.close()
+                child_page.windowCloseRequested.connect(finish_close)
+                child_page.settings().setAttribute(
+                    QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
+                child.setCentralWidget(child_view)
+                child.setWindowTitle('Projektový workspace · Další okno')
+                child.resize(1200, 850)
+                document_windows.append(child)
+                child.destroyed.connect(lambda: document_windows.remove(child))
+                request.openIn(child_page)
+                child.show()
+                return
+            external=external_link_url(requested,request.isUserInitiated())
             if external:QDesktopServices.openUrl(QUrl(external))
 
         def acceptNavigationRequest(self, url, kind, main_frame):
@@ -369,7 +401,21 @@ def main():
                 return False
             return main_frame and (
                 requested in {server.origin + '/', server.origin + '/presentation-screen'}
+                or document_window_url(requested, server.origin)
                 or native_action_name(requested, server.origin) is not None)
+
+    class DocumentWindow(QMainWindow):
+        """Ask the existing editor leave flow before disposing a document window."""
+        close_confirmed = False
+
+        def closeEvent(self, event):
+            if self.close_confirmed:
+                super().closeEvent(event)
+                return
+            event.ignore()
+            self.centralWidget().page().runJavaScript(
+                "Promise.resolve(canLeaveWorkspaceEditors()).then(ok=>{"
+                "if(ok)window.close();})")
 
     class View(QWebEngineView):
         closing = False
@@ -426,6 +472,7 @@ def main():
         presentation_pdf_targets = {}
         presentation_pdf_jobs = {}
         profile.downloadRequested.connect(lambda download: download.cancel())
+        document_windows = []
         view = View()
         page = Page(profile, view)
         view.setPage(page)
@@ -433,6 +480,7 @@ def main():
         for setting in ('LocalContentCanAccessFileUrls', 'LocalContentCanAccessRemoteUrls',
                         'JavascriptCanOpenWindows', 'FullScreenSupportEnabled'):
             settings.setAttribute(getattr(QWebEngineSettings.WebAttribute, setting), False)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
         window = Window()
         window.setCentralWidget(view)
         window.setWindowTitle('Projektový workspace · Zkušební verze')

@@ -89,7 +89,7 @@ document.querySelector('#login-form').addEventListener('submit',async event=>{
   document.querySelector('#model-catalog-knowledge').readOnly=!admin;
   document.querySelector('#atlascloud-backend-form').hidden=!admin;
   for(const form of document.querySelectorAll('.direct-backend-form'))form.hidden=!admin;
-  document.body.classList.add('authenticated');await loadProjects();if(admin)await loadBackendMetrics();
+  document.body.classList.add('authenticated');await loadProjects();await restoreDocumentWindow();if(admin)await loadBackendMetrics();
 }catch(error){accessKey='';document.querySelector('#login-status').textContent='Přihlášení se nezdařilo.';}
 });
 window.addEventListener('pagehide',()=>{accessKey='';});
@@ -156,7 +156,7 @@ class WebHandler(NodeManagementRoutes, DesktopHandler):
         return self.actor.get('id')
 
     def authorized(self, auth):
-        if self.path in {'/v1/ide-bridge/exchange', '/v1/ide-bridge/connection/exchange'}:
+        if self.path in {'/v1/ide-bridge/exchange', '/v1/ide-bridge/connection/exchange', '/v1/ide-bridge/connection/renewal'}:
             return DesktopHandler.authorized(self, auth)
         if hmac.compare_digest(auth.encode(), ('Bearer ' + self.server.token).encode()):
             self.actor = {'id': None, 'node_role': 'federation-admin', 'memberships': {}}
@@ -245,9 +245,9 @@ class WebHandler(NodeManagementRoutes, DesktopHandler):
                 return self.send_error(403)
             return super().dispatch(request)
         if self.path.startswith('/v1/ide-bridge/'):
-            if self.path in {'/v1/ide-bridge/exchange', '/v1/ide-bridge/connection/exchange'}:
+            if self.path in {'/v1/ide-bridge/exchange', '/v1/ide-bridge/connection/exchange', '/v1/ide-bridge/connection/renewal'}:
                 return self.dispatch_ide_bridge(request)
-            if self.path in {'/v1/ide-bridge/connections', '/v1/ide-bridge/connection/create', '/v1/ide-bridge/connection/revoke'}:
+            if self.path in {'/v1/ide-bridge/connections', '/v1/ide-bridge/connection/create', '/v1/ide-bridge/connection/revoke', '/v1/ide-bridge/connection/renew'}:
                 return self.dispatch_ide_bridge(request)
             if not isinstance(request, dict) or not self._can_write(request.get('project_id')):
                 return self.send_error(403)

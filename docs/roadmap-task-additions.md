@@ -21,8 +21,29 @@ s profilem `software-development/v1` rozpoznává aplikace také formulace
 Samotný task nemůže být rodičem dalších úkolů; takový výběr se zastaví
 před modelem s pokynem vybrat příslušného rodiče.
 
+Pro lokální Ollamu se stejný strukturovaný průchod používá i při volbě
+**Upravit vstup / Celý dokument**, pokud je cílem tato roadmapa a zadání
+požaduje vytvoření nebo doplnění úkolů. Rozpoznává také „z dodaného vstupního
+souboru vytvoř hlavní seznam úkolů projektu“ a „vytvoř roadmapu projektu“.
+Podporuje také „sestav hlavní seznam úkolů podle dodaného seznamu, včetně
+všech podrobností“, infinitiv „sestavit“ a anglické „build/assemble task list“.
+Samotný obecný dokument nebo požadavek na kontrolu či úpravu existujících
+úkolů tuto změnu režimu nespouští. Původní položky zůstávají zachované;
+sekce zdroje model rozpracuje do nových dávek a konkrétních tasků s detaily
+v jejich popisech. Aplikace nesmí počet nebo věcnou úplnost takových tasků
+odvozovat jen z validity schématu; ty zůstávají součástí review.
+
+V režimu celého dokumentu se aplikací vytvořený patch aplikuje na připnutý
+originál a nabídne jako kompletní `artifact-draft`. Před uložením návrhu
+do `TaskOutcomes` se kontroluje výsledný graf i zachování původních položek.
+Lokálně generované celé náhrady se také kontrolují před uložením návrhu, takže
+neplatná roadmapa nečeká s odmítnutím až na otevření náhledu. Náhled a zápis
+zůstávají ve stejném nativním full-edit průchodu, včetně ručních úprav
+a následné validace. Starší neplatné návrhy se zpětně nepřepisují.
+
 Role `task-output-roadmap-additions-v1` používá původní autorizovaný
-Markdown Context Manifest v2 a stejný modelový rozpočet. Model dostane
+Markdown Context Manifest v2 a výstupní rozpočet 32 768 tokenů, který se
+rezervuje i v kontextovém okně. Model dostane
 uzavřené schéma `roadmap-additions`: rodiče z množiny skutečně viditelných
 milníků a dávek, nové stabilní ID, názvy, jednořádkové popisy a závislosti.
 Pod milníkem vznikne nová dávka s tasky; pod existující dávkou vzniknou

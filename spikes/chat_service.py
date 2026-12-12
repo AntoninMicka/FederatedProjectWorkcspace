@@ -1638,7 +1638,9 @@ class ChatService:
         from spikes.roadmap_additions import ROLE as ADDITIONS_ROLE, parents as addition_parents
         from spikes.roadmap_append_context import requests_new_tasks, build as append_context, instruction as append_instruction, SCHEMA as APPEND_SCHEMA
         additions = False
-        if block_edit and requests_new_tasks(request['content']):
+        full_roadmap_candidate = (edit_target is not None and plan.edit_format == 'full'
+                                  and choice.adapter_id == 'ollama')
+        if (block_edit or full_roadmap_candidate) and requests_new_tasks(request['content']):
             from spikes.task_graph import project_task_graph
             from spikes.markdown_patch import context as block_context
             snapshot = workspace.git.snapshot(request['expected_head'])
@@ -1648,7 +1650,7 @@ class ChatService:
             if additions:
                 require(bool(addition_parents(block_context(edit_target['body'], plan.edit_block_ids, schema=MARKDOWN_SCHEMA))),
                     'Pro doplnění úkolů vyberte milník, dávku nebo celý dokument. Samotný task nemůže mít podúkoly.')
-        patch_edit = edit_target is not None and not block_edit and (plan.edit_format == 'patch' or requires_patch(edit_target['body']))
+        patch_edit = edit_target is not None and not block_edit and not additions and (plan.edit_format == 'patch' or requires_patch(edit_target['body']))
         role_revision = MARKDOWN_ROLE if block_edit else 'task-output-file-edit-patch-v5' if patch_edit else plan.role_revision
         if additions: role_revision = ADDITIONS_ROLE
         append_projection = None
@@ -1660,7 +1662,7 @@ class ChatService:
         if additions: stored_request['roadmap_additions'] = ADDITIONS_ROLE
         if history:
             stored_request['task_history'] = history
-        if block_edit:
+        if block_edit or additions:
             snapshot = workspace.git.snapshot(request['expected_head'])
             block_projection = markdown_context(snapshot, validate_snapshot(snapshot), request['project_id'],
                 request['expected_head'], plan.target_artifact_id, request['run_id'], plan.edit_block_ids,
@@ -1685,9 +1687,9 @@ class ChatService:
         prepared = builder.prepare(manifest_id=request['manifest_id'], run_id=request['run_id'],
             authority=authority, target=binding.target(),
             project_inputs=tuple(ProjectInput(value,
-                projection=MARKDOWN_SCHEMA if block_edit and value == plan.target_artifact_id else
+                projection=MARKDOWN_SCHEMA if (block_edit or additions) and value == plan.target_artifact_id else
                     APPEND_SCHEMA if append_projection is not None and value == plan.target_artifact_id else None,
-                block_ids=plan.edit_block_ids if block_edit and value == plan.target_artifact_id else None)
+                block_ids=plan.edit_block_ids if (block_edit or additions) and value == plan.target_artifact_id else None)
                 for value in request['selected_artifact_ids']),
             public_source_inputs=public_inputs,
             relation_inputs=relation_inputs,
@@ -1751,11 +1753,13 @@ class ChatService:
             else:
                 adapter.prepare(handoff, binding, role, 'json', run_selection=run_selection)
                 response = adapter.dispatch(handoff, binding, role, 'json', run_selection=run_selection)
-            if (patch_edit or block_edit) and response.get('done_reason') == 'length':
+            if (patch_edit or block_edit or additions) and response.get('done_reason') == 'length':
                 from spikes.document_patch import PatchValidationError
                 raise PatchValidationError('patch-output-limit')
-            if block_edit:
+            if block_edit or additions:
                 from spikes.markdown_patch import MarkdownPatchError, NUM_PREDICT
+                if additions:
+                    from spikes.roadmap_additions import NUM_PREDICT
                 window = json.loads(adapter._request(handoff, binding, role, 'json', stream=control is not None,
                     run_selection=run_selection)[0])['options']['num_ctx']
                 used = response.get('prompt_eval_count')
@@ -1771,6 +1775,10 @@ class ChatService:
             if additions:
                 from spikes.roadmap_additions import materialize
                 value = materialize(value, edit_target['body'], plan.edit_block_ids)
+                if not block_edit:
+                    from spikes.markdown_patch import apply as apply_markdown
+                    value = dict(schema_version=1, kind='artifact-draft', artifact_kind='document',
+                        title=edit_target['title'], content=apply_markdown(edit_target['body'], value))
             elif block_edit and isinstance(value, dict) and value.get('kind') == 'markdown-patch':
                 from spikes.markdown_patch import complete as complete_markdown
                 value = complete_markdown(value, edit_target['body'], plan.edit_block_ids)
@@ -1810,6 +1818,9 @@ class ChatService:
                     selected_artifact_ids=request['selected_artifact_ids'],
                     node_path=self.node_path)
             outcome = AITaskOutcome.parse(value)
+            if edit_target is not None and not block_edit and not patch_edit:
+                from spikes.task_file_edit import validate_replacement_proposal
+                validate_replacement_proposal(self, stored_request, outcome.content)
             if block_edit:
                 from spikes.task_file_edit import validate_patch_proposal
                 validate_patch_proposal(self, stored_request, outcome.serialize())

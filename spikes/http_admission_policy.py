@@ -336,6 +336,8 @@ IDE_QUEUE_ROUTES = frozenset({
     '/v1/ide-bridge/connection/exchange',
     '/v1/ide-bridge/connection/map',
     '/v1/ide-bridge/connection/revoke',
+    '/v1/ide-bridge/connection/renew',
+    '/v1/ide-bridge/connection/renewal',
     '/v1/ide-bridge/connections',
     '/v1/ide-bridge/create',
     '/v1/ide-bridge/exchange',

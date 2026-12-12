@@ -35,14 +35,14 @@ class RunDeadline:
         with self.lock:
             elapsed = max(0, self.clock()-self.started) if self.started is not None else 0
             return dict(soft_seconds=self.soft, elapsed_seconds=int(elapsed),
-                        hard_seconds=self.soft*(10 if self.extended else 2),
+                        hard_seconds=self.soft*(10 if self.extended else 5),
                         extended=self.extended, stopped=self.reason)
 
     def tick(self):
         with self.lock:
             if self.started is None or self.reason or self.closed.is_set(): return
             elapsed = self.clock()-self.started
-            if elapsed >= self.soft*(10 if self.extended else 2):
+            if elapsed >= self.soft*(10 if self.extended else 5):
                 self.stop('hard-timeout')
                 return
         self.emit({'type': 'deadline', **self.snapshot()})
@@ -73,7 +73,7 @@ class RunDeadline:
     def extend(self):
         with self.lock:
             require(self.started is not None and not self.closed.is_set() and not self.reason
-                    and self.clock()-self.started < self.soft*(10 if self.extended else 2),
+                    and self.clock()-self.started < self.soft*(10 if self.extended else 5),
                     'Run deadline already expired')
             self.extended = True
         return self.snapshot()
@@ -84,7 +84,7 @@ class RunDeadline:
             if self.reason or self.closed.is_set():
                 raise TimeoutError('Run deadline stopped')
             elapsed = max(0, self.clock()-self.started) if self.started is not None else 0
-            remaining = self.soft*(10 if self.extended else 2)-elapsed
+            remaining = self.soft*(10 if self.extended else 5)-elapsed
             if remaining <= 0:
                 self.stop('hard-timeout')
                 raise TimeoutError('Run deadline exceeded')
@@ -96,7 +96,7 @@ class RunDeadline:
 
     def complete(self):
         with self.lock:
-            if self.started is not None and self.clock()-self.started >= self.soft*(10 if self.extended else 2):
+            if self.started is not None and self.clock()-self.started >= self.soft*(10 if self.extended else 5):
                 self.stop('hard-timeout')
             require(self.reason is None, 'Run stopped: '+str(self.reason))
             self.finished = True

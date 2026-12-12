@@ -95,3 +95,23 @@ Katalog zahrnuje vybrané uživatelské návody, nikoli úplný archiv ADR a
 akceptačních protokolů. Nový návod se přidává do `spikes/manuals.py`;
 stejný seznam přibalují zdrojový archiv i Debian balík. Čtení nemění
 filesystem projektu, Git, index ani journal; nevzniká nová recovery operace.
+
+## Dva dokumenty a samostatná okna
+
+V nabídce podkladu **⋮ → Zobrazit vedle** otevřete druhý čtecí panel.
+První náhled zůstává zachovaný; druhý panel má vlastní výběr podkladu,
+stránkování a zavírání. Ukazuje uloženou verzi v uvedeném projektovém commitu,
+nikoli neuložený text editoru. Sdílené reference lze otevřít v dalším okně.
+
+**⋮ → Otevřít v novém okně** otevře vybraný podklad v samostatném Workspace.
+Tlačítko **Otevřít druhé okno** je také nad náhledem. Každé okno má vlastní
+výběr projektu, dokumentu a editor; lze tedy pracovat se dvěma různými projekty.
+Qt používá další nativní okno stejné aplikace a backendu. Web požádá prohlížeč
+o nové okno (podle jeho nastavení může vzniknout karta); pokud se okno neotevře,
+povolte v prohlížeči vyskakovací okna pro Workspace. V novém webovém okně se znovu
+přihlaste. Přístupový klíč se nepřenáší v odkazu.
+
+Otevření dalšího okna nemění rozpracovaný editor původního okna. Při souběžné
+editaci téhož projektu platí stávající kontrola očekávané revize; změna
+provedená v jednom okně se do druhého automaticky nepromítá. Před další
+úpravou načtěte aktuální projekt.
