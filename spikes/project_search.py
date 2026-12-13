@@ -181,7 +181,9 @@ class ProjectSearch:
                 found = match(value_text, needle, snippet_chars)
                 if found is None:
                     continue
-                found['location']['representation'] = location_type if field == 'body' else field
+                found['location']['representation'] = (location_type if field == 'body' else
+                    'reference-metadata' if pin is None and field == 'metadata' and
+                    value_text == json.dumps(descriptor, ensure_ascii=False, sort_keys=True) else field)
                 rows.append(dict(project_id=project_id, source=source, title=meta['title'],
                                  privacy=privacy, field=field, extractor=EXTRACTOR, proof=proof, **found))
                 break  # One best field per artifact; bounded output independent of occurrence count.
@@ -224,3 +226,53 @@ class ProjectSearch:
                     complete=all(row['status'] == 'complete' for row in coverage),
                     next_cursor=(dict(snapshot=snapshot, request=request, offset=following)
                                  if following < len(rows) else None))
+
+    def open_result(self, project_id, proof, field, location, *, boundary='same-node'):
+        """Reauthorize an exact result pin and return inert text; never switch revisions."""
+        uuid(project_id)
+        require(type(proof) is dict and isinstance(field, str) and field in {'title', 'metadata', 'body'},
+                'Invalid search result')
+        require(type(location) is dict and location.keys() == {'start', 'end', 'line', 'representation'}
+                and all(type(location[k]) is int and location[k] >= 0 for k in ('start', 'end', 'line'))
+                and location['end'] >= location['start'], 'Invalid search location')
+        r = self.resolver
+        descriptor = None
+        if 'authorization' in proof:
+            require(proof.get('recipient_project_id') == project_id, 'Search recipient differs')
+            resolved = r.read(proof, boundary=boundary)
+            source = proof['source']
+        else:
+            require(proof.keys() == {'reference_id', 'reference_commit', 'source', 'source_head', 'access_revision'},
+                    'Invalid reference search proof')
+            head, value, descriptor = r.references.local(project_id, proof['reference_id'])
+            require(head == proof['reference_commit'] and value['source'] == proof['source'],
+                    'Search reference changed; search again')
+            resolved = r.references.live(value['source'], boundary=boundary,
+                                         share=value.get('share'), target=project_id)
+            require(descriptor['privacy'] != 'local-only' or boundary == 'same-node', 'Search privacy changed')
+            source = value['source']
+        body, coverage, representation = extract(resolved['raw'], source, resolved['metadata'])
+        if field == 'body':
+            require(location['representation'] == representation, 'Search representation differs')
+            text = body
+        elif field == 'title':
+            require(location['representation'] == 'title', 'Search representation differs')
+            text = resolved['metadata']['title']
+        else:
+            require(location['representation'] in {'metadata', 'reference-metadata'}, 'Search representation differs')
+            metadata = descriptor if location['representation'] == 'reference-metadata' else resolved['metadata']
+            require(metadata is not None, 'Search reference metadata unavailable')
+            text = json.dumps(metadata, ensure_ascii=False, sort_keys=True)
+        require(location['end'] <= len(text), 'Search location exceeds source')
+        if descriptor is None:
+            final = r.read(proof, boundary=boundary)
+        else:
+            require(r.references.local(project_id, proof['reference_id']) == (head, value, descriptor),
+                    'Search reference changed')
+            final = r.references.live(value['source'], boundary=boundary,
+                                      share=value.get('share'), target=project_id)
+        require(final['source_head'] == resolved['source_head'] and final['privacy'] == resolved['privacy'],
+                'Search source changed while opening')
+        return dict(project_id=project_id, source=source, title=resolved['metadata']['title'],
+                    text=text, body=body if field != 'body' else None, location=location,
+                    coverage=coverage, newer=bool(resolved['newer']))

@@ -463,7 +463,7 @@ class WebHandler(NodeManagementRoutes, DesktopHandler):
         if self.path.startswith('/v1/publication-cms/'):
             if not self.server.administration.is_admin(self.actor):
                 return self.send_error(403)
-        if self.path in {'/v1/projects/open', '/v1/artifacts/preview',
+        if self.path in {'/v1/projects/open', '/v1/projects/search', '/v1/projects/search/open', '/v1/artifacts/preview',
                          '/v1/artifacts/history/list', '/v1/artifacts/history/compare',
                          '/v1/projects/conflicts/list', '/v1/projects/conflicts/preview',
                          '/v1/artifacts/editor/open', '/v1/artifacts/editor/plan-item/open', '/v1/artifacts/editor/plan-item/delete/preview', '/v1/artifacts/delete/preview'}:

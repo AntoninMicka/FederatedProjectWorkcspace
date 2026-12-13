@@ -549,6 +549,12 @@ class ChatService:
         """
         return self.relation_resolver(project_id)
 
+    def project_search(self, project_id):
+        from spikes.project_search import ProjectSearch
+        service = ProjectSearch(self.node_path, user_id=self._identity()[1])
+        service.resolver = self.project_source_provider(project_id)
+        return service
+
     def _relation_inputs(self, request):
         values = request.get('selected_relation_inputs', [])
         require(isinstance(values, list) and len(values) <= 32, 'Select at most 32 shared inputs')

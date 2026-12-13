@@ -11,6 +11,8 @@ Unknown routes and query variants keep the conservative application domain.
 # and existing journal/CAS writers;
 # they do not replace server.projects or initialize shared server services.
 PROJECT_ROUTES = {
+    '/v1/projects/search': None,
+    '/v1/projects/search/open': None,
     '/v1/projects/open': None,
     '/v1/sources/import': 'source',
     '/v1/outputs/definitions': None,

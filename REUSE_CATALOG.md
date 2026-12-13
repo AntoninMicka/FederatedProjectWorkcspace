@@ -20,6 +20,14 @@ projekce. Adaptuje inertní HTML a PDF extrakci; zachovává limity a viditelné
 nepokrytí. Nový writer ani externí závislost nevzniká; HTTP/LLM integrace je
 další samostatný rozsah stejné dávky.
 
+PROJECT-SEARCH-01-C **adapt/reuse**: ProjectSearch a opětovná autorizace pinů,
+request-local identita/scope ChatService, společný desktop/web shell a původní
+HTTP admission. Samostatný čtecí dialog uchovává rozepsaný editor; zobrazení
+pasáže používá inertní text a Unicode offsety, nezavádí editor ani writer.
+Reject: přepnutí zdrojového projektu kvůli náhledu, klientem volená privacy
+boundary a záměna chyby hledání za prázdný výsledek. Persistentní vrstvy ani
+crash boundaries se nemění. Rozsah: kontrakt projektového hledání výše.
+
 Prodloužení IDE připojení z obou stran **adaptuje** stávající `IdeBridge`
 SQLite writer, kontrolu účtu/vlastníka, signed discovery, SecretStorage a
 stejný sync nad zachovanými relacemi. **Reuse:** serializovaný bridge HTTP

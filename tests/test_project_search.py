@@ -39,6 +39,11 @@ class ProjectSearchTests(unittest.TestCase):
         self.assertEqual(row['location']['representation'], 'body')
         self.assertEqual(row['source']['commit_id'], self.ws.git.head())
         self.assertIn('Pr\u030ci\u0301lis\u030c', row['snippet'])
+        opened = self.search.open_result(self.pid, row['proof'], row['field'], row['location'])
+        self.assertIn('Pr\u030ci\u0301lis\u030c', opened['text'])
+        self.assertEqual(opened['source'], row['source'])
+        with self.assertRaises(ValidationError):
+            self.search.open_result(str(uuid4()), row['proof'], row['field'], row['location'])
         # Uncommitted bytes cannot become search inputs.
         source = self.ws.git.root / row['source']['path']
         source.write_text('UNSAVED secret')
@@ -85,6 +90,8 @@ class ProjectSearchTests(unittest.TestCase):
         self.assertEqual(second['index_status'], 'validated-snapshot')
 
     def test_validation(self):
+        with self.assertRaises(ValidationError):
+            self.search.open_result(self.pid, {}, [], {})
         for query in ('', ' ', 'x\0y', 'x' * 257):
             with self.assertRaises(ValidationError): self.search.search(self.pid, query)
         for options in ({'limit': True}, {'limit': 101}, {'filters': {'unknown': []}},
@@ -119,10 +126,15 @@ class SharedSearchTests(unittest.TestCase):
         fixture.change_source(body='New content without the old word')
         pinned = service.search(fixture.target, 'původní', filters={'fields': ['body']})
         self.assertEqual(pinned['total'], 1)
+        opened = service.open_result(fixture.target, row['proof'], row['field'], row['location'])
+        self.assertTrue(opened['newer'])
+        self.assertIn('původní', opened['text'])
         preview = fixture.service.revoke_preview(fixture.source, fixture.share_id)
         fixture.service.revoke(preview, str(uuid4()), digest(encoded(preview)), confirm=True)
         revoked = service.search(fixture.target, 'původní', filters={'fields': ['body']})
         self.assertEqual(revoked['total'], 0)
+        with self.assertRaises(ValueError):
+            service.open_result(fixture.target, row['proof'], row['field'], row['location'])
         self.assertNotIn(fixture.source_id, str(revoked))
 
     def test_derived_direction_and_denied_recipient(self):

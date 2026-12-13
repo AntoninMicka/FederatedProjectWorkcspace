@@ -186,3 +186,50 @@ HTTP/UI, LLM nástroj a živá akceptace zůstávají dalšími úkoly dávky;
 služba sama nic neposílá modelu. Volající musí dodat autentizovaného aktéra,
 delegovaný rozsah a skutečnou hranici použití; klient nesmí volit same-node
 pro vzdálené použití.
+
+## Uživatelské hledání C — desktop a web
+
+Předání C začalo se stejnou exportní revizí a packetem jako B; výchozí repository
+HEAD je `8303fc475c4e612a814d9e59b519c836f3b4b2a0`. Následný synchronizovaný
+export `77c98b31508a740a5786008019369dd33b1e783dcd40187f11ed081d33a78a18`,
+packet `4c3bcbcb68f9f39ff980434463b5820d217e843319c8bf703866c3c945fe6a31`
+potvrzuje A/B jako completed a C jako in progress, bez blokátorů. Implementace
+[společného dialogu](../spikes/project_search_ui.py) přidává do Podkladů
+„Hledat v podkladech“. Uživatel zadá text, pole (obsah/název/metadata), druh
+a volitelný štítek. Rozsah tvoří otevřený projekt a oprávněné sdílené zdroje.
+Výsledky mají zvýrazněný úryvek, původní projekt/commit a lokaci;
+stránkování zachovává původní dotaz a filtry do nového hledání.
+
+`POST /v1/projects/search` předává přesný backendový kontrakt B;
+`POST /v1/projects/search/open` přijímá `project_id`, `proof`, `field`,
+`location`. Web vyžaduje oprávnění k příjemci a request-local identitu,
+desktop zachovává lokální identitu. Server určuje boundary (`private-network`
+na webu, `same-node` na desktopu); klient ji nesmí podstrčit. Původní politika
+webového katalogu, která nepřipouští otevření projektu obsahujícího local-only
+data, se nemění. Odvozené podklady stále filtruje resolver.
+
+Otevření výsledku znovu ověří oprávnění, přesný pin a lokaci a zobrazí inertní
+text se zvýrazněnou pasáží. Metadata reference mají samostatnou reprezentaci,
+aby offset neukazoval do jiných metadat zdroje. Aktuálnější zdroj nesmí
+přepsat nalezenou revizi; náhled zobrazí upozornění. Odvolaný či pozměněný
+pointer je odmítnut. Náhled nezmění aktivní projekt ani editor, neukládá
+draft a nevytváří nový persistentní stav. Backendová chyba/stale se zobrazuje
+odděleně od „Žádná shoda“; stav pokrytí vysvětluje nepodporované formáty,
+limity a částečnou extrakci. Obrázky se neprohledávají OCR.
+
+Původní per-project HTTP ownership zůstává konzervativní: tyto cesty
+nepřidávají novou souběžnou lane. Crash/recovery hranice B zůstávají platné.
+Zavření dialogu nebo nová generace požadavku zahodí pozdní odpověď v UI,
+nejde o serverový cancel. LLM nástroj D, širší bezpečnostní/recovery review E
+a konečná živá uživatelská akceptace F nejsou tímto úkolem dokončeny.
+
+Regresní důkazy poskytují [backendové testy](../tests/test_project_search.py),
+[HTTPS test](../tests/test_project_search_web.py) a
+[skutečné browser scénáře](../tests/test_ui_project_search_browser.py).
+Ověření tohoto řezu: 18 testů uvedených tří modulů a
+`tests.test_facelift_forms` prošlo, včetně desktopu, přihlášeného HTTPS webu,
+stránkování a zachování neuloženého dokumentu/zadání. Po posledním zpřesnění
+validace prošel znovu příslušný validátorový test; prošla také klasifikace
+produkčních HTTP rout, `node --check` společného JavaScriptu a `git diff --check`.
+Celá sada se v tomto mezikroku nespouštěla; konečná brána a lidská akceptace
+zůstávají oddělené.
