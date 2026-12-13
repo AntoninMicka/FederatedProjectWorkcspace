@@ -13,6 +13,13 @@ vektorová DB/embeddings, automatický OCR a obcházení autorizace resolverů.
 Nový externí kód ani závislost se nepřebírá. Rozsah, pokrytí formátů a recovery:
 [kontrakt projektového hledání](docs/project-search-contract.md).
 
+PROJECT-SEARCH-01-B **adapt/reuse — implementace služby**: katalog/pin/read
+ProjectRelationResolver, živé explicitní CrossReferences a původní Workspace
+rebuild indexu. Hledání používá ověřený Git snapshot bez nové persistentní
+projekce. Adaptuje inertní HTML a PDF extrakci; zachovává limity a viditelné
+nepokrytí. Nový writer ani externí závislost nevzniká; HTTP/LLM integrace je
+další samostatný rozsah stejné dávky.
+
 Prodloužení IDE připojení z obou stran **adaptuje** stávající `IdeBridge`
 SQLite writer, kontrolu účtu/vlastníka, signed discovery, SecretStorage a
 stejný sync nad zachovanými relacemi. **Reuse:** serializovaný bridge HTTP

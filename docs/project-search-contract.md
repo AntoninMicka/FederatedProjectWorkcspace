@@ -133,3 +133,56 @@ Staticky byly ověřeny uvedené implementace a jejich hranice; existující
 spuštěné výsledky. Dokumentační A nemění runtime. Implementace B–F,
 regrese extrakcí, českého textu, stránek, odvolání práv, restart/rebuild
 a živé GUI/LLM ověření zůstávají samostatným rozsahem Workspace.
+
+## Backend B — implementované čtení snapshotu
+
+Předání B: exportní revize
+`3611d21e009e373e38177adf5ea40c0c6f474ae31660ec33c314681a7d7aa899`,
+packet `2d3468f39341d01ca27693de8ad3af1866029d2a0a9ecc3dc8a8164a7880beda`,
+zdrojový HEAD `1978b33f41a35bb419cc0d09d49412e74d7362c8`.
+Výsledek je návrh k review úkolu B, nikoli akceptace celé dávky.
+
+[ProjectSearch.search](../spikes/project_search.py) je lokální služba nad
+`ProjectRelationResolver.catalog/pin/read` a živým resolverem explicitních
+referencí. Čte uložené bajty, nevytváří fulltextovou DB ani jiný writer.
+Chybějící relační index obnovuje původní Workspace; výsledek má
+`index_status=validated-snapshot`. Crash boundaries ADR 0003/0022 se nemění:
+po pádu hledání zanikne paměťový výsledek, další dotaz vše znovu validuje.
+
+Vstup: `project_id`, literální `query`, serverem určená `boundary`, volitelné
+`expected_head`, `filters`, `limit`, `snippet_chars`, `cursor`. Filtry jsou
+seznamy `project_ids` (zdrojové projekty), `kinds`, `tags` (všechny požadované)
+a `fields` (`title`, `metadata`, `body`); prázdný seznam neomezuje rozsah.
+Dotaz má nejvýše 256 bajtů UTF-8. NFC/casefold zachovává diakritiku a mapuje
+shodu zpět do původního textu; Unicode cluster má rozpočet 256 znaků.
+Offsety jsou indexy Unicode znaků Pythonu, nikoli bajty či JavaScript UTF-16.
+
+Jedna položka vrací první shodu v pořadí název, metadata, tělo. Výsledky se
+řadí podle tohoto pole, normalizovaného názvu a zdrojových ID/commitu.
+Duplicitní zdrojový pin se vrací jednou. Metadata reference se hledají také,
+ale odvozená reference nerozšiřuje grant do třetího projektu; zůstává
+`unavailable`. Počet znamená počet nalezených zdrojových pinů, ne výskytů.
+JSON s neplatnou syntaxí zůstává textově hledatelný s pokrytím `partial`.
+
+Limity: 1–100 výsledků (výchozí 20), úryvek 256–1000 znaků (výchozí 320),
+512 položek katalogu, 64 MiB vstupních bajtů, 4 MiB na extrahované tělo
+a 30 s mezi katalogem a závěrečnou validací. Překročení celkového rozpočtu
+dotaz explicitně odmítne; překročené tělo má `limit-exceeded` a metadata
+zůstávají hledatelná. Čas se kontroluje mezi operacemi, nejde o preemptivní
+deadline subprocessů; PDF helper má vlastní timeout. Nejsou zaručené
+produkční výkonové parametry velkých projektů.
+
+Kurzor váže otisk dotazu, filtrů a velikosti stránky/úryvku na snapshot,
+extraktor a zdrojové doklady. Každá stránka opakuje autorizované čtení;
+změněný snapshot/požadavek vyvolá `StaleIndex`, neposune se potichu na nová data.
+Výsledky nesou `source`, `proof`, účinnou `privacy`, `field`, `snippet`, `highlight`, lokaci
+a extraktor. Zkrácená shoda má `snippet_clipped`; lokace stále odkazuje na
+celou shodu. PDF lokace je v extrakci, bez slibu čísla stránky či OCR.
+Zdrojové piny i reference se před odpovědí znovu autorizují a katalog se
+porovná s původním. Nedostupná explicitní reference neprozradí zdrojové ID.
+
+Rozsah této služby dokládají [cílené testy](../tests/test_project_search.py).
+HTTP/UI, LLM nástroj a živá akceptace zůstávají dalšími úkoly dávky;
+služba sama nic neposílá modelu. Volající musí dodat autentizovaného aktéra,
+delegovaný rozsah a skutečnou hranici použití; klient nesmí volit same-node
+pro vzdálené použití.
