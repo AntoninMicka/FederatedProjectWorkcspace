@@ -35,6 +35,7 @@ class ExplicitTaskPlan:
     search_compose: bool = False
     provider_web_search: bool = False
     privacy_override: dict | None = None
+    project_search: bool = False
 
     @classmethod
     def parse(cls, value):
@@ -58,6 +59,9 @@ class ExplicitTaskPlan:
         provider_search = isinstance(value, dict) and 'provider_web_search' in value
         if provider_search:
             fields.add('provider_web_search')
+        project_search = isinstance(value, dict) and 'project_search' in value
+        if project_search:
+            fields.add('project_search')
         require(isinstance(value, dict) and set(value) == fields
                 and value['schema_version'] == 1,
                 'Unknown or missing explicit task plan field')
@@ -105,6 +109,11 @@ class ExplicitTaskPlan:
             require(value['provider_web_search'] is True and on_demand
                     and value['execution'] != 'local-ollama',
                     'Provider web search requires an external task that may search on demand')
+        if project_search:
+            require(value['project_search'] is True and value['output_kind'] == 'conversation'
+                    and value['execution'] == 'local-ollama' and not on_demand and not compose
+                    and not provider_search and 'public-web' not in sources,
+                    'Projektové hledání podporuje režim Úkol / Odpovědět s Ollamou; tento backend nebo kombinace nejsou podporované.')
         target = value.get('target_artifact_id')
         edit_format = value.get('edit_format')
         if editing and 'edit_format' in value:
@@ -126,7 +135,7 @@ class ExplicitTaskPlan:
                                       override.get('context_privacy') if isinstance(override, dict) else None)
         return cls(tuple(sources), value['output_kind'], value['execution'], query,
                    tuple(runs), target, edit_format, tuple(block_ids) if block_ids is not None else None,
-                   on_demand, compose, provider_search, override)
+                   on_demand, compose, provider_search, override, project_search)
 
     @property
     def acquiring_public_web(self):
@@ -139,6 +148,8 @@ class ExplicitTaskPlan:
 
     @property
     def role_revision(self):
+        if self.project_search:
+            return 'task-output-project-search-v1'
         if self.search_compose:
             return 'task-output-search-query-v1'
         if self.provider_web_search:
@@ -152,6 +163,8 @@ class ExplicitTaskPlan:
                 'output_kind': self.output_kind, 'execution': self.execution,
                 'search_query': self.search_query,
                 'public_source_run_ids': list(self.public_source_run_ids)}
+        if self.project_search:
+            result['project_search'] = True
         if self.search_on_demand:
             result['search_on_demand'] = True
         if self.search_compose:
@@ -210,6 +223,9 @@ def _date_note(created_at):
 def task_output_instruction(plan, created_at=None):
     """Return the task instruction. created_at keeps it stable when a run is prepared again."""
     require(isinstance(plan, ExplicitTaskPlan), 'Explicit task plan required')
+    if plan.project_search:
+        from spikes.project_search_tool import instruction
+        return instruction()
     if plan.search_compose:
         return ('Return only one JSON object with exactly {"schema_version":1,"kind":'
                 '"web-search-request","purpose":"...","query":"..."}. ' + _date_note(created_at)

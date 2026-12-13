@@ -1203,6 +1203,7 @@ práva, identitu projektu ani obsah neznámého poškozeného stavu.</p>
 <fieldset id="task-public-sources" hidden><legend>Již načtené veřejné zdroje</legend><div id="task-public-source-list"></div></fieldset>
 </fieldset></div></details>
 <label class="prompt-control" for="task-action"><span>Akce</span><select id="task-action"><option value="answer">Odpovědět</option><option value="think">Uvažovat s možností dohledání</option><option value="search">Vždy vyhledat na webu</option></select></label>
+<label><input id="task-project-search" type="checkbox"> Model smí hledat v podkladech otevřeného projektu a oprávněných sdílených zdrojích</label><small id="task-project-search-status" role="status"></small>
 <span class="prompt-route-arrow" aria-hidden="true">→</span>
 <label class="prompt-control" for="task-output-kind"><span>Výsledek</span><select id="task-output-kind"><option value="conversation">Konverzace</option><option value="document">Dokument</option><option value="presentation">Prezentace</option><option value="file-edit">Upravit vstup</option></select></label>
 <label class="prompt-control" id="task-edit-target-control" for="task-edit-target" hidden><span>Soubor</span><select id="task-edit-target"><option value="">Vyberte Markdown dokument</option></select></label>
@@ -6523,7 +6524,7 @@ function renderTaskOutcome(projection,showPrompt=true){
   if(outcome.kind==='direct-answer'){
    const answer=document.createElement('div');answer.className='chat-message assistant';answer.textContent=outcome.content;
    const detail=document.createElement('small');detail.textContent=`Asistent · ${projection.privacy}`;
-   answer.append(detail);if(projection.task_plan){const plan=document.createElement('small');
+   answer.append(detail);if(outcome.project_search){const trace=document.createElement('details'),summary=document.createElement('summary'),text=document.createElement('pre');summary.textContent='Projektové hledání · zdroje a průběh';text.textContent=JSON.stringify(outcome.project_search,null,2);trace.append(summary,text);answer.append(trace);}if(projection.task_plan){const plan=document.createElement('small');
     plan.textContent=taskPlanSummary(projection.task_plan);answer.append(plan);}chatMessages.append(answer);return;
   }
   const card=document.createElement('section');card.className='task-outcome'+(projection.temporary?'':' terminal');
@@ -8004,6 +8005,10 @@ document.querySelector('#chat-composer').addEventListener('submit',async event=>
    search_query:null,public_source_run_ids:publicRunIds}};
   if(sharedInputs.length)pendingChatRequest.selected_relation_inputs=sharedInputs;
   if(searching)pendingChatRequest.task_plan.search_compose=true;
+  if(document.querySelector('#task-project-search').checked){
+   if(document.querySelector('#task-project-search').disabled){pendingChatRequest=null;chatOperationStatus.textContent='Projektové hledání vyžaduje Úkol / Odpovědět / konverzační výstup s Ollamou. Vypněte je nebo změňte volbu.';return;}
+   pendingChatRequest.task_plan.project_search=true;
+  }
   if(document.querySelector('#task-action').value==='think'){pendingChatRequest.task_plan.search_on_demand=true;
    if(document.querySelector('#provider-web-search').checked)pendingChatRequest.task_plan.provider_web_search=true;}
   if(editing){pendingChatRequest.task_plan.target_artifact_id=editTarget;pendingChatRequest.task_plan.edit_format=document.querySelector('#task-edit-format').value;

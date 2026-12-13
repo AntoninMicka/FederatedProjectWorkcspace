@@ -274,5 +274,7 @@ class ProjectSearch:
         require(final['source_head'] == resolved['source_head'] and final['privacy'] == resolved['privacy'],
                 'Search source changed while opening')
         return dict(project_id=project_id, source=source, title=resolved['metadata']['title'],
+                    source_head=resolved['source_head'],
                     text=text, body=body if field != 'body' else None, location=location,
+                    privacy=max(resolved['privacy'], descriptor['privacy'], key=PRIVACY.get) if descriptor else resolved['privacy'],
                     coverage=coverage, newer=bool(resolved['newer']))

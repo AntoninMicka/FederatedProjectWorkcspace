@@ -1748,7 +1748,13 @@ class ChatService:
             handoff = builder.authorize_for_dispatch(prepared, authority=authority,
                                                      target=binding.target())
             role = ROLES.resolve('task-output', role_revision)
-            if control is not None:
+            if plan.project_search:
+                from spikes.project_search_tool import dispatch as dispatch_project_search
+                response, project_search_report, strongest = dispatch_project_search(
+                    self, request, builder, prepared, authority, binding, adapter, role, run_selection,
+                    on_delta=on_delta, on_status=on_status, control=control,
+                    conversation=conversation, prior=prior, language=language)
+            elif control is not None:
                 require(plan.execution == 'local-ollama', 'Streaming task requires Ollama')
                 adapter.prepare(handoff, binding, role, 'json', stream=True, run_selection=run_selection)
                 control.start()
@@ -1844,12 +1850,15 @@ class ChatService:
                 'task_plan_sha256': plan.digest(),
                 'run_selection': run_selection.public_serialize(),
                 'run_selection_sha256': run_selection.digest()}
+        if plan.project_search:
+            routed['project_search'] = project_search_report
         durable = TaskOutcomes(root).prepare(node_id=node_id, user_id=user_id,
                                              request=stored_request, routed=routed)
         if outcome.kind == 'direct-answer' and durable['state'] == 'prepared':
             durable = TaskOutcomes(root).finish(request['task_id'], node_id, user_id,
                 'completed', result={'schema_version': 1, 'kind': 'direct-answer',
-                                     'content': outcome.content})
+                                     'content': outcome.content,
+                                     **({'project_search': project_search_report} if plan.project_search else {})})
         routed['projection'] = (self._task_projection(durable['projection'])
                                 if outcome.kind == 'presentation-draft'
                                 else durable['projection'])

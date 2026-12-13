@@ -37,6 +37,13 @@ CSS = r'''
 '''
 
 JS = r'''
+function updateProjectSearchTool(){
+ const allowed=document.querySelector('#chat-mode').value==='orchestration'&&document.querySelector('#task-action').value==='answer'&&document.querySelector('#chat-run-adapter').value==='ollama'&&document.querySelector('#task-output-kind').value==='conversation';
+ document.querySelector('#task-project-search').disabled=!allowed;
+ document.querySelector('#task-project-search-status').textContent=allowed?'Volitelné · nejvýše 2 dotazy · bez webového hledání.':'Pro tuto volbu není nástroj podporovaný. Podporuje Úkol / Odpovědět / konverzační výstup s Ollamou.';
+}
+for(const id of ['chat-mode','task-action','chat-run-adapter','task-output-kind'])document.querySelector('#'+id).addEventListener('change',updateProjectSearchTool);
+updateProjectSearchTool();
 let projectSearchGeneration=0,projectSearchSession=null;
 const projectSearchDialog=document.querySelector('#project-search-dialog');
 const projectSearchStatus=document.querySelector('#project-search-status');

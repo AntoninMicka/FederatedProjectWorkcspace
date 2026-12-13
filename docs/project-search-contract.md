@@ -233,3 +233,93 @@ validace prošel znovu příslušný validátorový test; prošla také klasifik
 produkčních HTTP rout, `node --check` společného JavaScriptu a `git diff --check`.
 Celá sada se v tomto mezikroku nespouštěla; konečná brána a lidská akceptace
 zůstávají oddělené.
+
+## Modelový nástroj D
+
+Výchozí source HEAD `90253bc8ee5e8b2eb7b7cc67f2f746dafb3f00e9`, export
+`77c98b31508a740a5786008019369dd33b1e783dcd40187f11ed081d33a78a18`, packet
+`4c3bcbcb68f9f39ff980434463b5820d217e843319c8bf703866c3c945fe6a31`.
+Výsledek D je implementovaný rozsah k review, nikoli dokončení E/F.
+Následná synchronizovaná revize
+`4fa5cb5d3f8fd429da05ae6261f223363ced6aa9f395bce240a1b5ed5dd014af`, packet
+`10fc5a52da62e4f4310859c340985faa70ad042d52c211cf4459fd5931827421`
+potvrzuje A/B/C jako completed a D jako in progress.
+
+[Deklarace nástroje](../spikes/project_search_tool.py) registruje providerově
+neutrální `project_search` s jediným parametrem `query`. Nepřijímá modelové
+project ID, boundary, filesystem cestu ani URL. Scope explicitního opt-in
+je otevřený projekt a jeho oprávněné sdílené podklady. Checkbox je ve výchozím
+stavu vypnutý a jeho význam je zobrazen přímo u zadání. Zápis
+`task_plan.project_search=true` mění digest plánu; staré plány jej neobsahují
+a jejich digest se nemění.
+
+První podporovaná kombinace je Úkol / Odpovědět / konverzační výstup s Ollamou.
+Model může vrátit `direct-answer`, nebo přesný `tool-request` s názvem
+`project_search` a argumentem `query`. Stávající webové hledání zůstává
+samostatná možnost; souběh této volby s webovými akcemi či výstupem dokumentu
+se odmítne před dispatch. Externí backendy ani volná konverzace tímto
+adaptérem nástroj nezískávají: UI ukáže nepodporovaný stav a backend odmítne
+neplatnou kombinaci. Není zde tvrzená podpora nativního function calling
+všech providerů.
+
+Po nástrojovém požadavku backend zavolá původní hledání B. Vrací modelu
+omezené úryvky, pole/lokaci, zdrojový pin, přístupový doklad, stav pokrytí
+a citaci `[project:<project-id>/artifact:<artifact-id>@<commit>]`.
+Modelové pokračování používá nový Context Manifest: výsledková obálka
+`fpw-project-search-context-v1` je explicitní ad-hoc vstup označený jako
+nedůvěryhodný, s hashovanými přesnými bajty a nejpřísnější privacy.
+Provenance obálky obsahuje piny; jejich aktuální oprávnění, privacy, zdrojový
+HEAD a shodnou pasáž backend znovu ověří před i po každém dispatch.
+Manifest obsahuje i původní autorizované vstupy a zadání zůstává focus.
+Výsledková obálka je v continuation reprezentaci dodatečný uživatelský
+datový vstup, ne systémová instrukce ani příkaz nástroje.
+
+Registry rolí a Ollama adaptér používají `task-output-project-search-v1`,
+strukturovanou odpověď a explicitní kontextové okno. Limity jsou 2 dotazy,
+5 výsledků na dotaz, 3 modelová volání, 2048 výstupních tokenů na volání
+(nejvýše 6144 celkem), 64 KiB autorizovaného payloadu na volání a 24 KiB
+souhrnu nalezených úryvků/provenance. Časový rozpočet 180 s se kontroluje
+na hranicích operací; nejde o preemptivní timeout uvnitř každého blokujícího
+volání. Transportní timeout a uživatelské zastavení používají původní
+stream/cancel řízení. Jednotlivý modelový běh neuzavře sdílený deadline,
+dokončí jej až celá pokračovací operace. Čtení hledání lze zastavit na jeho
+návratu, nikoli uprostřed každého Git/PDF syscallu.
+
+Závěrečná odpověď nesmí citovat jinou projektovou revizi než tu z výsledků
+nebo původních explicitních manifestovaných vstupů;
+pokud výsledky existují, musí použít alespoň jednu jejich citaci. Validace
+citace není důkaz pravdivosti odpovědi. Prázdné nebo částečné hledání musí
+model interpretovat jako omezení, ne jako důkaz neexistence. Úspěšný výsledek
+ukládá přes původní TaskOutcomes také `project_search` report: dotazy, piny,
+úryvky, pokrytí, limity, run/manifest ID, manifest a jeho hash. UI jej zobrazí
+v rozbalovacím průběhu u odpovědi. Nevzniká automatický projektový artefakt,
+sdílení ani změna roadmapy.
+
+### Crash boundaries a recovery D
+
+Platí původní [kontrakt kontextu](adr/0008-context-and-publication-contracts.md)
+a [obnova zadání](chat-submission-recovery.md). Nevzniká nová persistentní
+vrstva; modelové účinky eviduje OllamaRuns, odeslané zadání a konečný výsledek
+stávající task lifecycle. Git/index/journal hranice B zůstávají beze změny.
+
+| Hranice | Očekávané chování |
+| --- | --- |
+| Před modelovým dispatch | Manifest a limity se validují; bez povolení není nástroj k dispozici. |
+| Model `dispatching`, ztráta odpovědi nebo cancel | Původní OllamaRuns zachová `unknown`; stejný run ID se síťově neopakuje. |
+| Po úspěšné modelové žádosti, během hledání | Žádný nový projektový zápis. Při dalším explicitním předání lze znovu číst snapshot, ale původní modelový běh se pouze přečte z receiptu. |
+| Před continuation dispatch | Run/manifest ID jsou deterministicky odvozená z původního run ID a pořadí kola. Změněný pin, práva, privacy či požadavek zastaví použití původního schválení. |
+| Po úspěšném continuation, před TaskOutcomes | Přesný opakovaný požadavek používá původní modelové receipts; neurčitý child run nelze obejít novým automatickým ID. |
+| Po uložení konečného výsledku | Replay zachovává stejnou odpověď/provenance bez dalšího volání modelu. Lidská akceptace zůstává samostatná. |
+
+[Testy nástroje](../tests/test_project_search_tool.py) ověřují dvě modelová
+volání s citací, replay, unknown child bez retry, vyčerpání dotazů, strict
+protokol, nepovolený backend, souběžnou změnu zdroje, stream a cancel.
+[Browser test](../tests/test_ui_project_search_tool_browser.py) používá skutečný
+UI/backend/stream a lokální testovací Ollamu se skriptovanými odpověďmi.
+To dokládá integraci, nikoli chování skutečného vybraného LLM. Živý model,
+širší bezpečnostní/recovery review E a závěrečná akceptace F zůstávají otevřené.
+Ověření D: 18 testů nástroje/plánu po poslední změně, 27 cílených regresí
+projektového hledání, původního webového hledání a stream/cancel kontraktu
+a jeden skutečný browser scénář prošly. Prošly také `node --check`,
+kontrola lokálních odkazů a `git diff --check`. Celá projektová sada se
+v tomto mezikroku nespouštěla.

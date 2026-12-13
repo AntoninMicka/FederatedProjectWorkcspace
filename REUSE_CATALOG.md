@@ -5,6 +5,15 @@ SPDX-License-Identifier: MPL-2.0
 
 # Veřejný katalog reuse
 
+PROJECT-SEARCH-01-D **adapt/reuse**: ProjectSearch, request-local ChatService,
+ContextBuilder, explicitní task plan, registr rolí, OllamaRuns a společný
+stream/cancel lifecycle. Providerově neutrální deklarace `project_search`
+má první podporovaný continuation adaptér pro Ollamu; ostatní kombinace se
+viditelně odmítají. Žádný nový store ani provider klient. **Reject:** skryté
+přepnutí na web, automatický placený retry, volba cizího project ID modelem
+a použití nalezených pasáží bez nového manifestu a autorizace. Hranice:
+[projektové hledání D](docs/project-search-contract.md#modelový-nástroj-d).
+
 PROJECT-SEARCH-01-A **reuse/adapt — návrh**: validované čtení Projects/Workspace,
 relační Index, Sources, CrossReferences, ProjectRelationResolver, inertní textové
 projekce náhledu a PDF, ContextBuilder a rozpočty web/research workflow.
