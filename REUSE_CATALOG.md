@@ -5,6 +5,14 @@ SPDX-License-Identifier: MPL-2.0
 
 # Veřejný katalog reuse
 
+PROJECT-SEARCH-01-A **reuse/adapt — návrh**: validované čtení Projects/Workspace,
+relační Index, Sources, CrossReferences, ProjectRelationResolver, inertní textové
+projekce náhledu a PDF, ContextBuilder a rozpočty web/research workflow.
+Index dnes nemá fulltext obsahu. **Reject:** druhá datová autorita, povinná
+vektorová DB/embeddings, automatický OCR a obcházení autorizace resolverů.
+Nový externí kód ani závislost se nepřebírá. Rozsah, pokrytí formátů a recovery:
+[kontrakt projektového hledání](docs/project-search-contract.md).
+
 Prodloužení IDE připojení z obou stran **adaptuje** stávající `IdeBridge`
 SQLite writer, kontrolu účtu/vlastníka, signed discovery, SecretStorage a
 stejný sync nad zachovanými relacemi. **Reuse:** serializovaný bridge HTTP
