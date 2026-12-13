@@ -5,6 +5,14 @@ SPDX-License-Identifier: MPL-2.0
 
 # Veřejný katalog reuse
 
+PROJECT-SEARCH-01-E **adapt/reuse**: průběžná autorizace resolverů a původní
+Git/Index recovery zůstávají autoritou. TaskOutcomes/ChatService nyní kontrolují
+aktuální projektový přístup a síťovou privacy i při čtení uloženého výsledku;
+local-only task historie se nepřenáší do webového pokračování. **Reject:**
+cache jako oprávnění, index jako journal, nové persistentní vrstvy a tiché
+vracení starých výsledků po ztrátě přístupu. Důkazy a hranice:
+[bezpečnost hledání E](docs/project-search-contract.md#oprávnění-privacy-a-recovery-e).
+
 PROJECT-SEARCH-01-D **adapt/reuse**: ProjectSearch, request-local ChatService,
 ContextBuilder, explicitní task plan, registr rolí, OllamaRuns a společný
 stream/cancel lifecycle. Providerově neutrální deklarace `project_search`

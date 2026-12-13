@@ -323,3 +323,90 @@ projektového hledání, původního webového hledání a stream/cancel kontrak
 a jeden skutečný browser scénář prošly. Prošly také `node --check`,
 kontrola lokálních odkazů a `git diff --check`. Celá projektová sada se
 v tomto mezikroku nespouštěla.
+
+## Oprávnění, privacy a recovery E
+
+Výchozí source HEAD `5c4c3bb80a622acb86aacd5bbf44f6952fc30a4d`;
+kanonický projekt `c898b941-8eb0-4406-8dad-6e2b96c06d59`, revize
+`42bb7a622b8690d60a665a747e7b9d227373dc6738c910c6c1d8734a0d17cf2f`,
+packet `659a1f7776a32823f55d22052df963da0fdde90bccc0ebcf5f603b34cca9cee7`.
+Synchronizace při zahájení byla `stale=false`, mapping odpovídal zdrojovému
+repozitáři a pracovní strom byl čistý. E nepřidává nový index, databázi ani writer.
+
+### Zjištění a oprava
+
+Dvě izolované reprodukce před opravou prokázaly, že uložený `local-only`
+task výsledek včetně projektového search reportu mohl později překročit
+síťovou hranici: přes task seznam a přes automatickou historii následného
+webového tasku se stejnou identitou. Samotné živé hledání už zdroje filtrovalo;
+chyběla kontrola uložené projekce a odvozeného kontextu.
+
+ChatService nyní před načtením task seznamu ověřuje aktuální přístup k projektu.
+Na webu vynechá `local-only` položky před sestavením odpovědi, včetně jejich
+názvů, promptů, úryvků, reportů a počtu. Přímá projekce takového tasku je
+odmítnuta. Před cancel kontroluje práva a hranici ještě před změnou lokálního
+stavu. Nové task odeslání s `local-only` kontextem přes web se odmítne před
+modelovým dispatch, i kdyby zvolená Ollama běžela na stejném uzlu.
+
+Implicitní historie při webovém pokračování vynechává `local-only` tasky.
+Stejná kontrola platí pro historii připnutou v již uloženém task požadavku;
+starý uložený request není výjimkou z aktuální hranice. Lokální čtení a
+lokální task pokračování zůstávají dostupné. Změna se vztahuje na společné
+task projekce a pokračování, protože provenance projektového hledání v nich
+sdílí existující úložiště s ostatními výstupy. Identita uživatele ani scope
+se nepřebírají z klientské deklarace.
+
+### Ověřené bezpečnostní hranice
+
+| Situace | Doložené chování |
+| --- | --- |
+| Reader rodiče bez členství v dítěti | Čte pouze oprávněnou směrovanou cestu; nepřístupný nesouvisející projekt se neobjeví ve výsledcích, názvech, úryvcích ani počtech. |
+| Odvolání účtu během extrakce | Závěrečná autorizace odmítne celý výsledek, nevrátí již sestavenou částečnou odpověď. |
+| Odvolání vztahu | Starý pin nelze znovu otevřít; nový resolver po restartu nevrací staré shody. Alternativní cesta neopravňuje původní pin. |
+| Explicitní reference | Zachovává připnuté původní bajty a zdrojovou revizi, ale odvolaný share ukončuje nové čtení. |
+| Zpřísnění privacy zdroje | Historický pin používá přísnější aktuální privacy; web jej nepoužije ani nezveřejní jeho ID/počet. Lokální oprávněné čtení nese účinnou `local-only`. |
+| Smazaný zdroj a chybějící index | Obnova z aktuálního validovaného HEAD nezavede smazaný obsah zpět; otevření starého výsledku selže. |
+| Stará stránka výsledků | Kurzor obsahuje snapshot; změna HEAD není pokračování původní stránky. |
+| Modelové pokračování | Zdrojové piny i původní manifestované vstupy se revalidují před i po dispatch; unknown child run se automaticky neopakuje. |
+| Uložený lokální výsledek | HTTPS seznam neprozradí ani existenci jeho task ID; webový následný prompt neobsahuje jeho text. |
+
+Odvolání nemůže vzít zpět data dříve oprávněně předaná člověku/modelu.
+Dřívější úspěšná odpověď je vlastní odvozený výstup s původní privacy;
+není oprávněním k novému načtení zdrojového pinu. Toto rozlišení odpovídá
+[bezpečnosti projektových vztahů](project-relations-security.md).
+
+### Persistentní hranice
+
+Platí [ADR 0003](adr/0003-coordinated-operation.md),
+[ADR 0022](adr/0022-relational-index.md) a hranice B/D výše.
+Fulltext čte ověřené Git snapshoty a nemá vlastní persistentní obsahovou cache.
+Relační SQLite index je lokálně obnovitelný a nesynchronizuje se; jeho HEAD
+se kontroluje před čtením i po něm. Journal uchovává nedokončené nativní
+operace a kvůli chybě či stale indexu se nemaže.
+
+| Pád nebo nesoulad | Recovery |
+| --- | --- |
+| Uprostřed SQL rebuild/migrace | Rollback celé transakce zachová předchozí projekci; opakovaný rebuild vychází z validovaného HEAD. Existující test používá skutečný pád procesu mezi checkpointy. |
+| Index potvrzený, journal dosud nedokončený | Původní Workspace recovery dokončí receipt/indexaci; hledání pending stav neobchází. |
+| Pád v čistém hledání | Paměťový výsledek zaniká; další požadavek znovu ověří práva, graf a commit. Žádné read receipt neuděluje nový přístup. |
+| Pád během modelového volání | Původní OllamaRuns zachová neurčitý účinek; bez automatického placeného retry. |
+| Restart po dokončeném modelovém výsledku | Původní TaskOutcomes data se čtou až po aktuální kontrole uživatele, projektu a síťové privacy. |
+
+E nemigruje ani nemaže uložené task výsledky. Crash boundaries stávajících
+zápisů se nemění; opravena je autorizace jejich čtení. Neznámá budoucí verze
+indexu se neinterpretuje jako prázdný úspěch a automaticky se nepřepisuje.
+
+Důkazy: [bezpečnostní reprodukce a regrese](../tests/test_project_search_security.py),
+[skutečné HTTPS čtení](../tests/test_project_search_security_web.py),
+[existující indexové crash testy](../tests/test_index_projection.py) a
+[modelové recovery testy D](../tests/test_project_search_tool.py).
+Nejde o celkovou živou akceptaci F, fyzický výpadek napájení ani produkční
+výkonovou certifikaci; nekooperující změny Git/FS mimo aplikační ownership
+zůstávají limitem původního PoC.
+
+Ověření E: společný cílený běh 23 testů prošel; po doplnění síťového
+pre-dispatch/cancel guardu prošly znovu všechny tři testy task hranice.
+Samostatně prošly dva testy explicitních pinů/stale kurzoru a dva testy
+browserového modelového toku a zákazu přepnutí odvolané cesty. Prošly také
+kontroly odkazů a `git diff --check`. Celá projektová sada se spustí až
+v závěrečné bráně F; tímto review není F ani lidská akceptace uzavřená.

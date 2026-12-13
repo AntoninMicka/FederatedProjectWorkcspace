@@ -1604,7 +1604,10 @@ class ChatService:
                     'task_history', [])
             else:
                 history = _task_history(tasks, node_id, user_id, request,
-                                        external=choice.adapter_id in EXTERNAL_ADAPTERS)
+                                        external=choice.adapter_id in EXTERNAL_ADAPTERS
+                                        or getattr(self.projects, 'network', False))
+        if getattr(self.projects, 'network', False):
+            history = [item for item in history if item['privacy'] != 'local-only']
         prior = prior + history
         require(choice.mode == 'orchestration',
                 'Explicit task routing requires task mode')
@@ -1715,6 +1718,9 @@ class ChatService:
                 'Selected task execution binding changed')
         strongest = max((item['privacy'] for item in prepared.manifest['inputs']),
                         key=PRIVACY_ORDER.__getitem__)
+        if getattr(self.projects, 'network', False) and strongest == 'local-only':
+            from spikes.administration import AccessDenied
+            raise AccessDenied('Local-only task context cannot cross the network boundary')
         if edit_target is not None:
             if plan.privacy_override:
                 from spikes.task_file_edit import validate_privacy_override
@@ -1867,9 +1873,11 @@ class ChatService:
     def task_outcomes(self, *, project_id, thread_id=None):
         uuid(project_id)
         if thread_id is not None: uuid(thread_id)
+        self.cross_references().authorize(project_id)
         node_id, user_id = self._identity()
         return [self._task_projection(item) for item in
-                TaskOutcomes(self._root()).list(node_id, user_id, project_id, thread_id)]
+                TaskOutcomes(self._root()).list(node_id, user_id, project_id, thread_id)
+                if not (getattr(self.projects, 'network', False) and item['privacy'] == 'local-only')]
 
     @staticmethod
     def _search_request_fields(request):
@@ -2549,8 +2557,15 @@ class ChatService:
                 'budget_used': used, 'rounds': rounds, 'next_queries': next_queries,
                 'model_final_is_judgment': True}
 
+    def _task_boundary(self, projection):
+        from spikes.administration import AccessDenied
+        self.cross_references().authorize(projection['project_id'])
+        if getattr(self.projects, 'network', False) and projection['privacy'] == 'local-only':
+            raise AccessDenied('Task outcome is unavailable across this boundary')
+
     def _task_projection(self, projection):
         """Attach display-only provider output without duplicating durable state."""
+        self._task_boundary(projection)
         runs = PublicSourceRuns(self._root())
         if runs.path.exists():
             node_id, user_id = self._identity(); runs.recover()
@@ -2602,6 +2617,7 @@ class ChatService:
                 'Invalid task cancellation')
         node_id, user_id = self._identity()
         current = TaskOutcomes(self._root()).get(request['task_id'], node_id, user_id)
+        self._task_boundary(current['projection'])
         if current['request'].get('task_plan', {}).get('output_kind') == 'file-edit':
             from spikes.task_file_edit import cancel
             return cancel(self, request['task_id'])
