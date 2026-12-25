@@ -1,0 +1,161 @@
+<!--
+SPDX-FileCopyrightText: 2026 Antonín Mička
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# ADR 0091 — Projektová publikace modelu A a přesná vydání
+
+Stav: **navrženo k přijetí pro PUB-A-00**. Datový kontrakt a migrační hranice
+popisuje [specifikace](../publication-model-a-contract.md). Žádná z níže
+uvedených změn chování ještě není tímto dokumentem implementována.
+
+## Kontext a rozsah
+
+Servisní inventura a architektonická oponentura z 25. 12. 2026 jsou zachované
+v samostatné větvi `service/publication-recovery-audit`. Funkční globální CMS
+0.4.0 nad třemi weby odpovídá ADR 0027, avšak nemá projektovou obsahovou
+autoritu. Reprodukovaná změna registru mění HTML bez změny preview hashe;
+deployment navíc čte měnitelný `dist/sites`. Tento stav nestačí pro přesné
+projektové vydání a jeho obnovu.
+
+Přímé zadání uživatele a jeho následný souhlas vedly k založení etapy `PUB-A`
+v kanonickém Workspace projektu `c898b941-8eb0-4406-8dad-6e2b96c06d59`.
+Zadání je zachované v projektovém artefaktu
+`afd0ebc4-80ee-47fd-84e6-84cd095e1009`. Toto ADR není druhým živým plánem.
+Referenční scénář je pouze model A: jeden centrálně kurátorovaný projekt,
+tři původní domény, jeden existující Worker portálu `main` a jeden deployer.
+
+Návrh konkretizuje ADR 0008/0026 a navrhuje změnu obsahové autority ADR 0027.
+Zachovává providerovou hranici ADR 0028; doplňuje přesnou identitu vydání
+a kontrolu souběhu. Přijetí návrhu nesmí být odvozeno ze založení tasků.
+Model B, delegace, nové domény, galerie a federovaný deployment jsou mimo rozsah.
+
+## Navržené rozhodnutí
+
+1. Konfiguraci webového celku, kurátorovaný obsah, připnuté veřejné vstupy,
+   reviewovanou šablonu a přesná schválená vydání vlastní publikační projekt.
+   Jsou to standardní Git-backed artefakty, nikoli nová autoritativní CMS DB.
+2. Nativní Workspace služby zajišťují všechny projektové zápisy, expected HEAD,
+   CAS, validaci, journal a provenance. Modul přijímá explicitní datový snapshot
+   a vrací odvozený výstup. Nečte projekty, nespravuje jejich Git ani credentials.
+3. Rozlišují se čtyři věci: `input_digest` náhledu, `release_id` konkrétního
+   vydání, nativní schválení vydání k veřejné publikaci a potvrzení konkrétního
+   externího deploymentu. Ani jedna z nich se neodvozuje z pouhé existence druhé.
+4. Projektový release obsahuje manifest všech souborů a odkazy na jejich přesné
+   bajty uložené jako standardní artefakty. Node-local rozbalená kopie je pouze
+   ověřitelný cache/snapshot. Upload nečte živý registr ani pracovní `dist/sites`.
+5. Same-node přístup k cizím výstupům používá existující vztahový resolver nebo
+   explicitní XREF a nativní důkaz `purpose=output`. Internetový souhlas je další
+   konkrétní, revizí a publikujícím projektem omezený doklad zdroje. `PUBLIC`
+   ani `output` jej nenahrazují. Nevzniká univerzální publikační registr.
+6. Editor může připravit konfiguraci, vybrat oprávněné vstupy, vytvořit náhled
+   a lokální vydání. Jeho veřejné schválení vyžaduje správu publikačního projektu;
+   zveřejnění cizího výběru vyžaduje také přesný souhlas správy zdroje.
+   Externí efekt navíc zachovává dosavadní uzlovou administrátorskou ochranu.
+7. Node-local binding explicitně přiřadí `main` jednomu project/site-set ID,
+   jednomu uzlu a administrátorem spravované množině stávajících hostnames.
+   To je omezení jednoho modelu A, nikoli implementace doménových grantů B.
+   Konfigurace projektu nesmí sama rozšířit tento rozsah.
+8. Globální nastavení drží discovery, kompatibilitu, enable a provider connection.
+   Obsahové CMS je v Projekt → Výstupy → Webové stránky. Přesun používá existující
+   editor, ne nový UI framework. Starý globální writer se vyřadí až samostatně
+   potvrzeným cutoverem; poté nesmějí být dva aktivní obsahoví writeři.
+
+## Přesnost, autorizace a souběh
+
+Všechny vstupní bajty, včetně registru nebo jeho explicitní veřejné projekce,
+šablony a routingu, jsou zmrazené před náhledem. Jejich identita obsahuje přesné
+source project/artifact/commit piny a hashe. Obsahové identity nezahrnují UUID
+externí operace, její časy ani provider receipt. Změna vstupu zneplatní staré
+potvrzení. Nové bajty se nikdy nevytvářejí pod identitou starého potvrzeného běhu.
+
+Deployment plán váže release, schválení, project/site-set, uzel, aktuální práva,
+celý provider binding a jeho revizi, routing a očekávaný provider version/deployment.
+Po získání jednoho target locku se znovu ověří všechny lokální předpoklady.
+Změna bindingu a zahájení dispatch používají tentýž lock; jiný obsahový build
+nemůže změnit neměnný snapshot. Lidské potvrzení probíhá mimo zámky.
+Externí souběh v provider účtu nelze vyřešit pouze lokálním lockem: drift se
+ověří před mutací a po ní, zbylá mez providerového optimistic concurrency
+se výslovně uvede v implementačních důkazech, nikoli zamaskuje jako globální CAS.
+
+Při ztracené odpovědi zůstává stav unknown a nový konfliktní deployment téhož
+targetu se blokuje do reconciliation. Shoda release tagu je důkazem aktivního
+obsahu, ne sama důkazem, že jej nasadilo konkrétní operation ID.
+Nový uzel bez nativně ověřitelného schválení nesmí importovaný JSON považovat
+za grant. Tato etapa vědomě neřeší pozitivní federovanou autoritu souhlasů.
+
+## Persistence a obnova
+
+Projektové zápisy používají ADR 0003. Node-local generační a externí intent
+zůstává journalem, nikoli projekcí indexu. Konkrétní hranice a očekávané chování:
+
+| Hranice | Obnova |
+| --- | --- |
+| Před durable intentem | Žádná schválená operace; starý náhled nelze tiše převzít |
+| Generování s durable snapshotem vstupů | Lze deterministicky opakovat pouze ze stejných bajtů a reviewovaného rendereru; jiný výstup je chyba |
+| Částečný odvozený build | Není vydáním; nezpřístupnit provideru, zahodit a přegenerovat z připnutého intentu |
+| Projektový prepared před Git CAS | Původní Workspace journal vlastní přesné změny; recovery nepřebírá nové HEAD ani nové vstupy |
+| Git ref před indexem/receiptem | Dokončit stejný commit a projekci; žádné duplicitní vydání nebo schválení |
+| Dokončený release bez approval | Obsah existuje, ale není oprávnění k veřejnému deploymentu |
+| Approval bez deployment intentu | Nic se externě nespouští; další efekt znovu ověří práva a source souhlasy |
+| Deployment prepared před dispatching | Lze pokračovat jen po kontrole původního plánu a současných práv; nelze znovu sestavit jiné vydání |
+| Dispatching bez známé odpovědi | Unknown, bez automatického opakování; read-only reconciliation podle očekávaného release/targetu |
+| Provider úspěch před lokálním receiptem | Journal zůstává autoritou nejistého běhu; reconciliation oddělí obsahovou shodu a prokázaný účinek operace |
+| Lokální receipt před projektovým souhrnem | Souhrn pozorování se může nativně doplnit opakovatelně; jeho absence nezpůsobí nový upload |
+| Pád při migraci před cutoverem | Původní globální autorita zůstává aktivní; nový projektový obsah není druhý writer |
+| Pád při cutoveru | Durable node-local authority marker určuje jediný writer; jeho recovery je součástí migrace |
+
+Pending zdroj, ztracená práva, neověřitelný souhlas a neznámé schéma blokují
+novou přípravu/dispatch. Recovery již připraveného projektového intentu
+neznamená souhlas k novému externímu efektu. Odvolání souhlasu nemůže vzít zpět
+již veřejně předané bajty; další publikace se zablokuje, případné stažení
+zůstává samostatnou externí operací mimo tuto etapu, pokud nejde o nápravu
+nedokončeného stávajícího deploymentu.
+
+## Migrace a kompatibilita
+
+Uživatel výslovně schválil nový projekt Proof of Idea. Byl založen standardním
+ProjectCreation lifecycle; jeho ID je `0de0a6a4-7d61-4a1e-b192-a61618cc7d32`.
+Jde zatím pouze o nový projekt, nikoli o převedenou produkční autoritu.
+
+Migrace nejprve vytvoří privátní konzistentní zálohu původních souborů/DB
+s původními právy a sestaví importní preview z kopie. Nativní projektový zápis
+uloží původ dat a nový release bez vymyšlených historických approvals/receipts.
+Bajtová shoda starého a nového buildu je nezávislý důkaz parity. Původní release
+tag na Cloudflare je označen jako historicky pozorovaný/obsahově ekvivalentní,
+nikoli jako deployment nového mechanismu.
+
+Potvrzení importu, přepnutí autority a potvrzení externího deploymentu jsou
+tři nezávislé operace. Poslední dvě tento návrh ani souhlas se založením
+projektu neopravňují provést. Před cutoverem musí být doloženo bezpečné
+opakování, rollback a nulové nedokončené operace v původním stavu.
+
+Modulový runtime se nepřepisuje kvůli migraci UI. Pokud zůstane beze změny,
+zůstává reviewovaná verze 0.4.0; host může použít jeho existující explicitní CLI
+parametry nad snapshotem. Jakákoli skutečná změna modulu znamená novou verzi,
+kontrakty, runtime review a allowlist a vyžaduje nové explicitní enable;
+starý binding se pro novou neověřenou verzi automaticky nepoužije.
+
+## Reuse a zamítnuté varianty
+
+Reuse: Workspace.transact, metadata/transition validátory, native receipts,
+Artifacts/ProjectCreation, CrossReferences/ProjectRelationResolver,
+project_output_publication, současný generátor a editor, Cloudflare transport
+a unknown/reconciliation. Materializace v output_execution nabízí ověřené
+atomické file/cache postupy, ale její execution autorita se nepřejmenuje na
+nový projektový CMS store. Soukromá inventura byla zkontrolována bez přebírání
+kódu či neveřejných detailů do návrhu.
+
+Odmítnuto: per-project kopie globální DB; Git zápisy modulem; kompletní CMS
+adresář v synchronizaci; automatické použití všeho dostupného přes vztahy;
+značka PUBLIC jako internetový souhlas; souběžné write autority; upload živého
+dist; univerzální registr všech entit; nový plugin framework; implementace B.
+
+## Akceptace návrhu a následné implementace
+
+Předmětem PUB-A-00 je konkrétní návrh k review a předání rozsahu, ne implementace
+celé etapy. Následné dávky a jejich skutečné stavy drží výhradně Workspace.
+Při implementaci musí testy doložit změny všech vstupů i assetů, generic-editor
+injekci approval, revokace/rollback, souběh bindingu/build/dispatch, pádové hranice,
+paritu tří webů a browser průchody desktopu i webu. Celá současná sada je až
+závěrečná implementační brána podle AGENTS, nikoli náhrada parity a lidské review.
