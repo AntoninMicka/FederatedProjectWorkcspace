@@ -180,3 +180,11 @@ class SharedContentTests(unittest.TestCase):
         self.assertEqual(old['another.example/index.html'],files['another.example/index.html'])
         self.assertIn(b'New public description',files['content.example.cz/artifacts/'+generated_id(self.sid,'directory')+'/latest.json'])
         self.approve(release)
+
+    def test_selected_root_content_excludes_old_template_and_preserves_nested_cards(self):
+        from spikes.publication_shared import selected_article
+        html='<p>Old presentation</p><article id="root"><h2>Title</h2><article class="card">Nested card</article><p>Text</p></article><p>Other content</p>'
+        selected=selected_article(html,'root');self.assertIn('Nested card',selected);self.assertNotIn('Old presentation',selected);self.assertNotIn('Other content',selected)
+        with self.assertRaises(ValidationError):selected_article(html,'missing')
+        req,_=self.page();self.configure(layout='generic')
+        with self.assertRaises(ValidationError):self.configure(layout='generic',content_pages={'proofofidea.cz':req['page_id']})

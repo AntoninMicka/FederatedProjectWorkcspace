@@ -36,7 +36,7 @@ def record(value):
     require(kind is not None, 'Unknown publication schema')
     _version(name, PREFIX + kind + '-', (1,), 'publication')
     expected={'schema','id',*FIELDS[kind].split()}
-    require(expected<=set(value)<=expected|({'collections','description'} if kind=='page' else {'layout','defaults'} if kind=='shared-library' else set()),'Invalid publication record fields')
+    require(expected<=set(value)<=expected|({'collections','description'} if kind=='page' else {'layout','defaults','content_pages'} if kind=='shared-library' else set()),'Invalid publication record fields')
     for key in ('id', 'project_id', 'source_project_id', 'recipient_project_id', 'site_set_id',
                 'input_id', 'release_artifact_id', 'approval_id', 'selection_id', 'operation_id',
                 'approved_by', 'revoked_by', 'generated_by'):

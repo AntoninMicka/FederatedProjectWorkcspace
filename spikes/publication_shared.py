@@ -4,6 +4,7 @@
 import re
 import base64
 from html import escape
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -50,6 +51,10 @@ def validate_record(value, kind):
                 and '.' in host and '..' not in host, 'Invalid content hostname')
         require(isinstance(value.get('layout','existing'),str) and value.get('layout','existing') in {'existing','generic'},'Invalid shared layout')
         require(isinstance(value.get('defaults',{}),dict) and set(value.get('defaults',{}))<=SLOTS,'Invalid default slots')
+        selected=value.get('content_pages',{})
+        require(isinstance(selected,dict) and len(selected)<=32 and all(isinstance(h,str) and isinstance(a,str) for h,a in selected.items()),'Invalid root content mapping')
+        for aid in selected.values():uuid(aid)
+        require(not selected or value.get('layout')=='generic','Root content selection requires the generic layout')
         require(isinstance(value['bindings'], dict) and len(value['bindings']) <= 32, 'Invalid shared bindings')
         for hostname, slots in [(None,value.get('defaults',{})),*value['bindings'].items()]:
             require((hostname is None or isinstance(hostname, str)) and isinstance(slots, dict) and set(slots) <= SLOTS, 'Invalid shared slots')
@@ -83,6 +88,10 @@ def validate_links(value, records, entities):
     hosts = {s['hostname'] for s in site['config']['sites']} | {p['hostname'] for p in records.values()
         if p['schema'] == schema.schema('page') and p['site_set_id'] == site['id'] and p['disclosure'] == 'candidate'}
     require(value['hostname'] not in hosts and set(value['bindings']) <= hosts, 'Content host or binding conflicts with website domains')
+    roots={s['hostname'] for s in site['config']['sites']}
+    for host,aid in value.get('content_pages',{}).items():
+        page=records.get(aid)
+        require(host in roots and page and page['schema']==schema.schema('page') and page['site_set_id']==site['id'] and page['hostname']==host and page['disclosure']=='candidate' and page['placement']!='page','Invalid selected root page')
     generated={generated_id(site['id'],kind):kind for kind in ('header','footer','directory')}
     for slots in [value.get('defaults',{}),*value['bindings'].values()]:
         for slot, ids in slots.items():
@@ -141,7 +150,7 @@ class SharedContent:
         return service._write('shared-save',request,changes)
 
     def configure(self, request):
-        require(isinstance(request,dict) and {'project_id','site_set_id','expected_head','operation_id','hostname','bindings'}<=set(request)<={'project_id','site_set_id','expected_head','operation_id','hostname','bindings','layout','defaults'},'Invalid shared library request')
+        require(isinstance(request,dict) and {'project_id','site_set_id','expected_head','operation_id','hostname','bindings'}<=set(request)<={'project_id','site_set_id','expected_head','operation_id','hostname','bindings','layout','defaults','content_pages'},'Invalid shared library request')
         service=self.service;service._authorize(request['project_id'],write=True)
         replay=service._replay('shared-configure',request)
         if replay:return replay
@@ -149,7 +158,7 @@ class SharedContent:
         aid=identifier(site['id'],'shared-library')
         value=dict(schema=schema.schema('shared-library'),id=aid,project_id=request['project_id'],site_set_id=site['id'],hostname=request['hostname'],bindings=request['bindings'])
         old=state[4].get(aid)
-        for key in ('layout','defaults'):
+        for key in ('layout','defaults','content_pages'):
             if key in request:value[key]=request[key]
             elif old and key in old:value[key]=old[key]
         schema.record(value)
@@ -172,6 +181,9 @@ class SharedContent:
             if any(not self.service._readable(state[3][aid]) or state[3][aid]['privacy'] not in {'public','project'} for aid in [page['id']]+[pin['artifact_id'] for pin in pins]):continue
             description=page.get('description') or summary(page['markdown'])
             entries[page['hostname']]=dict(label=page['title'],url='https://'+page['hostname']+'/',description=description)
+        for host,aid in library.get('content_pages',{}).items():
+            page=state[4][aid];require(self.service._readable(state[3][aid]) and state[3][aid]['privacy'] in {'project','public'},'Protected root page')
+            entries[host]['description']=page.get('description') or summary(page['markdown'])
         entries.pop(library['hostname'],None)
         payloads={'directory':dict(text='Weby a poddomény',items=[entries[h] for h in sorted(entries)]),
                   'header':dict(text=site['title'],items=[]),'footer':dict(text=site['title'],items=[])}
@@ -200,7 +212,7 @@ class SharedContent:
             items.append(public)
         items.extend(dict(v,metadata_sha256=digest(encoded(v))) for v in self.generated(state,site,lib))
         bindings=self.bindings(state,site,lib)
-        return dict(layout=lib.get('layout','existing'),runtime_revision=digest(Path(__file__).read_bytes()),hostname=lib['hostname'],bindings=bindings,items=items,metadata_sha256=digest(encoded(state[3][lib['id']])))
+        return dict(root_pages={h:dict(id=a,slug=state[4][a]['slug']) for h,a in lib.get('content_pages',{}).items()},layout=lib.get('layout','existing'),runtime_revision=digest(Path(__file__).read_bytes()),hostname=lib['hostname'],bindings=bindings,items=items,metadata_sha256=digest(encoded(state[3][lib['id']])))
 
     def render(self,output,snapshot,*,preview=False):
         shared=snapshot.get('shared_content')
@@ -228,10 +240,14 @@ class SharedContent:
             if shared.get('layout')=='generic':
                 main=re.search(r'<main\b[^>]*>(.*?)</main\s*>',html,re.S|re.I)
                 require(main,'Generic layout requires rendered main content')
+                main_text=main[1]
+                if hostname in shared.get('root_pages',{}):
+                    main_text=selected_article(main_text,shared['root_pages'][hostname]['slug'])
+                    main_text=re.sub(r'<h2>(.*?)</h2>',r'<h1>\1</h1>',main_text,count=1,flags=re.S)
                 title=re.search(r'<title[^>]*>.*?</title>',html,re.S|re.I)
                 description=re.search(r'<meta\b[^>]*name=[\"\']description[\"\'][^>]*>',html,re.I)
                 styles='<style>'+LAYOUT_CSS+'</style>' if preview else '<link rel="stylesheet" href="https://'+host+'/layout.css">'
-                html='<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+(title[0] if title else '<title>'+escape(hostname)+'</title>')+(description[0] if description else '')+styles+'</head><body class="shared-layout"><a class="skip-link" href="#page-content">Přejít na obsah</a><main id="page-content">'+main[1]+'</main></body></html>'
+                html='<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+(title[0] if title else '<title>'+escape(hostname)+'</title>')+(description[0] if description else '')+styles+'</head><body class="shared-layout"><a class="skip-link" href="#page-content">Přejít na obsah</a><main id="page-content">'+main_text+'</main></body></html>'
             for slot in ('logo','header','navigation','lists','footer'):
                 for aid in slots.get(slot,[]):
                     tag={'header':'header','footer':'footer','logo':'div','navigation':'nav','lists':'section'}[slot]
@@ -284,3 +300,26 @@ def summary(markdown):
 
 
 LAYOUT_CSS=""":root{color-scheme:light;--text:#172d39;--muted:#526773;--accent:#126a78;--line:#d6e1e4;--panel:#f3f7f8}*{box-sizing:border-box}body.shared-layout{margin:0;background:#fff;color:var(--text);font:1.05rem/1.7 system-ui,sans-serif}.shared-layout>header,.shared-layout>footer,.shared-layout>nav,.shared-layout>div,.shared-layout>section,.shared-layout>main{width:min(1120px,100%);margin:auto;padding:1.25rem clamp(1rem,4vw,2.5rem)}.shared-layout>header{font-weight:700;font-size:1.35rem}.shared-layout>footer{border-top:1px solid var(--line);color:var(--muted)}.shared-layout>nav{border-block:1px solid var(--line)}.shared-layout>nav ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:1rem;padding:0;list-style:none}.shared-layout>nav li{padding:.75rem;background:var(--panel);border-radius:.5rem}.shared-layout a{color:var(--accent);overflow-wrap:anywhere}.shared-layout h1{font-size:clamp(2rem,5vw,3.8rem);line-height:1.15}.shared-layout h2{margin-top:2rem;line-height:1.3}.shared-layout img{max-width:100%;height:auto}.shared-layout figure{margin:1rem 0}.shared-layout pre{overflow:auto;padding:1rem;background:var(--panel)}.shared-layout .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:1rem}.shared-layout .card{padding:1rem;border:1px solid var(--line);border-radius:.5rem}.shared-layout .skip-link{position:absolute;left:-10000px}.shared-layout .skip-link:focus{left:1rem;top:1rem;background:white;padding:.5rem;z-index:10}@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}"""
+
+
+def selected_article(html, slug):
+    """Keep the exact reviewed module output, including nested catalogue cards."""
+    class Article(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=False)
+            self.depth=0;self.start=None;self.result=None
+            self.lines=[0]
+            for match in re.finditer('\n',html):self.lines.append(match.end())
+        def source_offset(self):
+            line,column=self.getpos();return self.lines[line-1]+column
+        def handle_starttag(self,tag,attrs):
+            if tag!='article' or self.result is not None:return
+            if self.depth:self.depth+=1
+            elif dict(attrs).get('id')==slug:self.start=self.source_offset();self.depth=1
+        def handle_endtag(self,tag):
+            if tag=='article' and self.depth:
+                self.depth-=1
+                if not self.depth:self.result=html[self.start:html.index('>',self.source_offset())+1]
+    parser=Article();parser.feed(html)
+    require(parser.result is not None,'Selected root content was not rendered')
+    return parser.result

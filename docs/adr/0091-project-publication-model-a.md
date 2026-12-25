@@ -268,3 +268,13 @@ Persistence/recovery hranice se nemění. Záznam knihovny má zpětně kompatib
 volitelná pole `layout` a `defaults`, stránka volitelný krátký `description`.
 Podrobnosti včetně veřejnosti návrhových adres a cache zachycuje
 [kontrakt knihovny](../publication-shared-content.md#automatické-prvky-dědění-a-generický-layout).
+
+
+Při výslovném převodu původního obsahu může generická knihovna navíc vybrat
+`content_pages`, tedy jediný redakční článek jako hlavní obsah každého
+kořenového webu. Vstupní snapshot připíná tento výběr a obsah stránky stejně
+jako ostatní redakční data. Původní template a source artefakty se nemění;
+vybraná redakční projekce nahrazuje jejich původní pevné sekce ve výsledném
+webu. Validace odmítá hold, cizí celek, nesprávný hostname i negenerický layout.
+[Konverzní kontrakt](../publication-shared-content.md#převod-původních-hlavních-prezentací-na-textové-stránky)
+nezakládá souhlas s veřejným deploymentem ani automatickou akceptaci úkolu.

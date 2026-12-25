@@ -163,3 +163,27 @@ persistentní writer. Input snapshot zahrnuje jejich aktuální projekci a reviz
 hostitelského rendereru; změny vstupů blokují staré schválení. Při publikování
 samotné knihovny se stále přebírají přesné bajty ostatních domén z aktivního
 vydání podle ADR 0091.
+
+
+## Převod původních hlavních prezentací na textové stránky
+
+Knihovna může při generickém layoutu uložit volitelnou mapu `content_pages`:
+kořenový hostname → UUID existující redakční stránky. Výběr je dostupný pod
+Jednoduchý obsah hlavních webů. Stránka musí být candidate ve stejném celku,
+patřit k příslušnému kořenovému hostname a mít umístění home, profile či timeline.
+Hold ani stránku jiné domény vybrat nelze. Vynechání pole ve starším requestu
+zachová dosavadní výběr; prázdná mapa výběr zruší.
+
+Renderer pak z bezpečně vygenerovaného `<main>` převezme pouze vybraný redakční
+`<article>` včetně vnořených seznamů/karet. Původní pevné sekce prezentace se
+nepřipojují podruhé. Hlavní nadpis vybraného článku se zobrazí jako h1. Původní
+projektová šablona, zdrojové artefakty a jejich historie zůstávají zachované;
+nejde o přepsání originálů. Editor po otevření převedeného hostname vybere přímo
+jeho textovou stránku. Popis ve společném rozcestníku převezme z tohoto článku.
+
+Převod existujícího obsahu je projektová redakční operace, ne nové veřejné
+schválení. Více souvisejících stránek, společné prvky a konfiguraci lze zapsat
+jednou nativní Workspace transakcí s expected HEAD a stejným operation ID pro
+recovery/replay. Zdrojový Git drží implementaci, nikoli kopii živých webových
+textů. Lokální náhledy ověřují draft; k veřejné změně je stále nutné samostatné
+publikování příslušných domén a knihovny.

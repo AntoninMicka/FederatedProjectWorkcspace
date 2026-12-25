@@ -2068,3 +2068,10 @@ modulu. Společný CSS a odvozené JSON vstupují do existujícího přesného v
 **Reject:** nový CMS store, druhý Markdown parser, čtení DNS jako zdroje
 obsahových popisů a automatické přepsání stávajících prezentačních webů.
 Dědění a recovery: [knihovna](docs/publication-shared-content.md).
+
+
+Konverze hlavních webů **adaptuje** stávající redakční page artefakty a mapování
+v knihovně. Přesný obsah článku extrahuje standardní `HTMLParser` z výstupu
+reviewovaného modulu, včetně vnořených karet; nevzniká další Markdown renderer.
+Původní šablona a zdroje zůstávají v projektu a historii. Nativní Workspace
+transakce zajišťuje atomický zápis souvisejících redakčních změn i jejich replay.
