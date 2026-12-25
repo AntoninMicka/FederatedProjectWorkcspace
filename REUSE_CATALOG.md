@@ -2097,3 +2097,10 @@ Společný renderer zachovává jednoduché redakční texty a dynamické artefa
 úplný adresář webů zpřístupňuje přes nativní `details`/`summary`. **Reject:**
 kopie stylů do jednotlivých redakčních stránek a rozbalený adresář před hlavním
 obsahem. Nový externí zdroj ani persistentní vrstva se nepřebírá.
+
+Nesoulad nového HTML a starého CSS při scoped publish **adaptuje** existující
+immutable manifest a zachování baseline. Jedinou novou závislostí mimo vybranou
+doménu je přesný obsahově adresovaný stylesheet z rendereru; starší styly se
+zachovávají. **Reject:** přepis živé knihovny při publikování stránky, kontrola
+pouhé existence `layout.css`, cache-busting query nad starými bajty a samostatný
+upload mimo schválené vydání. Viz doplnění ADR 0091.

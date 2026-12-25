@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 import stat
@@ -361,7 +362,6 @@ class ProjectPublications:
             old=releases.verify(self.cms._root()/'publication-releases'/baseline,baseline) if baseline else None
             if shared and host!=shared['hostname']:
                 required={shared['hostname']+'/artifacts/'+aid+'/latest.json' for ids in shared['bindings'].get(host,{}).values() for aid in ids}
-                if shared.get('layout')=='generic':required.add(shared['hostname']+'/layout.css')
                 available={asset['path'] for asset in old.manifest['assets']} if old else set()
                 require(required<=available,'Publish the shared library before pages that depend on it')
             snapshot['publication_scope']=dict(publication_scope,baseline_manifest=old.manifest if old else None)
@@ -442,6 +442,12 @@ class ProjectPublications:
                     import shutil
                     scope=snapshot['publication_scope']; host=scope['hostname']
                     require((output/host/'index.html').is_file(), 'Selected domain was not rendered')
+                    dependencies={}
+                    shared=snapshot.get('shared_content')
+                    if shared and shared.get('layout')=='generic' and host!=shared['hostname'] and host in shared['bindings']:
+                        from spikes.publication_shared import layout_asset
+                        path=shared['hostname']+'/'+layout_asset()
+                        dependencies[path]=(output/path).read_bytes()
                     for entry in output.iterdir():
                         if entry.name!=host:
                             require(entry.is_dir() and not entry.is_symlink(),'Unsafe generated domain')
@@ -450,8 +456,17 @@ class ProjectPublications:
                         old=releases.verify(self.cms._root()/'publication-releases'/scope['baseline_release_id'],scope['baseline_release_id'])
                         require(old.manifest==scope['baseline_manifest'],'Published baseline changed')
                         for path,raw in old.contents:
-                            if path.split('/')[0]==host:continue
+                            if path.split('/')[0]==host:
+                                # Other published pages can still depend on an
+                                # older immutable stylesheet from this library.
+                                if shared and host==shared['hostname'] and re.fullmatch(re.escape(host)+r'/styles/[0-9a-f]{64}\.css',path):
+                                    require(path.rsplit('/',1)[1]==releases.digest(raw)+'.css','Invalid shared stylesheet identity')
+                                else:continue
                             destination=output/path;destination.parent.mkdir(parents=True,exist_ok=True);destination.write_bytes(raw)
+                    for path,raw in dependencies.items():
+                        destination=output/path
+                        require(not destination.exists() or destination.read_bytes()==raw,'Shared stylesheet identity changed')
+                        destination.parent.mkdir(parents=True,exist_ok=True);destination.write_bytes(raw)
                 materialized = self.cms._publish_build(snapshot, request['input_digest'], output)
             self.checkpoint('project-release-materialized')
             _, _, files, entities, records, _ = self._snapshot(request['project_id'])
@@ -512,6 +527,13 @@ class ProjectPublications:
             scope=inputs['publication_scope'];baseline=scope['baseline_manifest'];host=scope['hostname']
             preserved=[a for a in release['manifest']['assets'] if a['path'].split('/')[0]!=host]
             expected=[] if baseline is None else [a for a in baseline['assets'] if a['path'].split('/')[0]!=host]
+            shared=inputs.get('shared_content')
+            if shared and shared.get('layout')=='generic' and host!=shared['hostname'] and host in shared['bindings']:
+                from spikes.publication_shared import LAYOUT_CSS,layout_asset
+                dependency=shared['hostname']+'/'+layout_asset()
+                if not any(a['path']==dependency for a in expected):
+                    raw=LAYOUT_CSS.encode()
+                    expected=sorted(expected+[dict(path=dependency,size=len(raw),sha256=releases.digest(raw),content_type='text/css')],key=lambda a:a['path'])
             require(preserved==expected, 'Single-domain publication changed another website')
         _, _, _, version, runtime = self._module()
         require(version == inputs['module_version'] and runtime == inputs['runtime_revision'], 'Publication renderer changed')

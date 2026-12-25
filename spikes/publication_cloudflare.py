@@ -53,7 +53,7 @@ export default {
     let path = url.pathname === "/" ? "/index.html" : url.pathname;
     let assetHost = hostname;
     if (path.startsWith("/_shared/")) {
-      const shared = path.match(/^\/_shared\/([^/]+)(\/(?:layout\.css|artifacts\/[0-9a-f-]{36}\/latest\.json|assets\/[0-9a-f]{64}\.png))$/);
+      const shared = path.match(/^\/_shared\/([^/]+)(\/(?:layout\.css|styles\/[0-9a-f]{64}\.css|artifacts\/[0-9a-f-]{36}\/latest\.json|assets\/[0-9a-f]{64}\.png))$/);
       if (!shared || !HOSTS.has(shared[1]))
         return new Response("Unknown shared asset", {status: 404});
       assetHost = shared[1];

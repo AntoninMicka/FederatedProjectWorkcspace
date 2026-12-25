@@ -231,6 +231,9 @@ class SharedContent:
             if item['kind']=='logo':previews[item['id']]=dict(value,payload=dict(value['payload'],src='data:image/png;base64,'+base64.b64encode(raw).decode()))
             target=root/'artifacts'/item['id']/'latest.json';target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(encoded(value))
         (root/'layout.css').write_text(LAYOUT_CSS)
+        stylesheet=root/layout_asset()
+        stylesheet.parent.mkdir(parents=True,exist_ok=True)
+        stylesheet.write_bytes(LAYOUT_CSS.encode())
         (root/'index.html').write_text('<!doctype html><html lang="cs"><head><meta charset="utf-8"><title>Sdílený obsah</title></head><body><h1>Sdílený obsah</h1></body></html>')
         for hostname,slots in shared['bindings'].items():
             path=output/hostname/'index.html'
@@ -246,7 +249,7 @@ class SharedContent:
                     main_text=re.sub(r'<h2>(.*?)</h2>',r'<h1>\1</h1>',main_text,count=1,flags=re.S)
                 title=re.search(r'<title[^>]*>.*?</title>',html,re.S|re.I)
                 description=re.search(r'<meta\b[^>]*name=[\"\']description[\"\'][^>]*>',html,re.I)
-                styles='<style>'+LAYOUT_CSS+'</style>' if preview else '<link rel="stylesheet" href="/_shared/'+host+'/layout.css">'
+                styles='<style>'+LAYOUT_CSS+'</style>' if preview else '<link rel="stylesheet" href="/_shared/'+host+'/'+layout_asset()+'">'
                 html='<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+(title[0] if title else '<title>'+escape(hostname)+'</title>')+(description[0] if description else '')+styles+'</head><body class="shared-layout"><a class="skip-link" href="#page-content">Přejít na obsah</a><main id="page-content">'+main_text+'</main></body></html>'
             for slot in ('logo','header','navigation','lists','footer'):
                 for aid in slots.get(slot,[]):
@@ -339,6 +342,11 @@ body.shared-layout{margin:0;color:var(--text);background:radial-gradient(circle 
 @media(max-width:600px){.shared-layout>main{padding-block:2.5rem}.shared-directory nav ul{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
 """
+
+
+def layout_asset():
+    """Immutable implementation dependency; latest content remains dynamic."""
+    return 'styles/'+digest(LAYOUT_CSS.encode())+'.css'
 
 
 def selected_article(html, slug):

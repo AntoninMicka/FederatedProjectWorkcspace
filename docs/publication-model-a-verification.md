@@ -212,3 +212,28 @@ Browser regrese kontroluje šířky 390 a 1440 px, dostupnost všech osmi odkaz�
 po rozbalení, tmavé pozadí, polohu hlavního obsahu a absenci vodorovného
 přetečení. Lokální náhled nad současnými veřejnými texty je samostatný důkaz;
 není to nové veřejné nasazení. Zápisové a recovery hranice se nemění.
+
+## Scoped vydání musí obsahovat styly svého HTML
+
+Další uživatelský screenshot a živé čtení potvrdily `shared-directory` v HTML,
+ale `color-scheme:light` v publikovaném `/layout.css`. Předchozí vizuální test
+pokrýval plný renderer, nikoli spojení nové stránky se starou knihovnou při
+scoped publikaci. Proto nedokládal správnost tohoto veřejného výsledku.
+
+Nový regresní scénář sestaví světlou baseline a poté publikuje pouze jednu
+stránku s aktuálním rendererem. Ověřuje novou CSS závislost pod přesným hashem,
+shodu odkazu z HTML, zachování všech starých souborů ostatních domén a odmítnutí
+změněné manifestové velikosti CSS. Další library-only vydání musí zachovat
+starší hashované styly i HTML ostatních webů. Browser test Workeru kontroluje
+mapování hashovaného CSS přes hostname stránky. To nahrazuje předpoklad, že
+libovolný existující `layout.css` je kompatibilní s novým HTML.
+
+Podrobnosti výjimky pro jedinou immutable závislost a nezměněných crash/recovery
+hranic uvádí ADR 0091. Samotná oprava zdrojů nemění již publikovaný Worker;
+vyžaduje nový běh aplikace a nové potvrzené vydání stránky.
+
+Po poslední změně prošlo všech 51 testů modulů `test_publication_shared`,
+`test_publication_pages`, `test_publication_workflow`,
+`test_publication_process_recovery` a `test_ui_publication_shared_browser`
+za 96,304 s. `git diff --check` prošel. Plná projektová sada ani nové veřejné
+nasazení tímto během provedeny nebyly.

@@ -293,3 +293,21 @@ výchozím vydání; změna struktury odkazů vyžaduje nové vydání dané str
 DNS operace ani rozšíření množiny publikovaných hostnames nejsou součástí opravy.
 Nativní journal, CAS a prepared/unknown recovery zůstávají beze změny.
 Podrobnosti: [kontrakt sdíleného načítání](../publication-shared-content.md#načítání-knihovny-přes-hostname-stránky).
+
+### Oprava nesouladu HTML a CSS při publikování jedné domény
+
+Veřejný screenshot a kontrola aktivních souborů doložily nové HTML se
+sbalitelnou navigací vedle původního světlého `/layout.css`. Pouhá přítomnost
+CSS v baseline tedy nestačí. Výše uvedený požadavek přítomnosti CSS se mění:
+nové generické HTML připíná `styles/<sha256>.css` a scoped vydání smí přidat
+právě tento přesný rendererem vytvořený soubor do existující knihovny.
+Schvalování připouští pouze jeho konkrétní cestu, velikost, hash a MIME typ;
+všechny existující soubory mimo vybranou doménu zůstávají přesně z baseline.
+Pozdější publikování knihovny zachovává starší obsahově adresované styly,
+které stále mohou používat ostatní weby. JSON artefakty zůstávají dynamické.
+
+Tato změna nepřidává nový writer ani persistentní vrstvu. CSS vzniká před
+zmrazením manifestu ve stejném dočasném sestavení jako HTML. Pád před nativním
+commitem se obnovuje stávajícím build journalem, po něm je celý asset součástí
+ověřeného immutable vydání; provider prepared/unknown recovery a CAS se nemění.
+Neprovádí se samostatný upload CSS mimo potvrzené vydání.

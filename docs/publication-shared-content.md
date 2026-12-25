@@ -150,12 +150,13 @@ přiřazení je nutné poprvé publikovat na každém dotčeném webu. Potom zm�
 sdíleného obsahu a generovaného seznamu vyžaduje publikovat jen knihovnu;
 HTML ostatních domén zůstává stejné.
 
-Veřejné generické stránky odkazují na společný `/layout.css` knihovny přes
-relativní cestu na hostname stránky s `no-store`. Nový styl se uplatní při dalším načtení stránky; běžící stránka
-neprovádí pravidelný refresh stylesheetu. Soukromý náhled i náhled přesného
-vydání používají uložené CSS bez externí sítě. Přepnutí layoutu a změna CSS nejsou
-slibem atomické aktualizace všech otevřených browserů. Bez dostupného CSS
-zůstává sémantické HTML čitelné; globální přepis všech webů se neprovádí.
+Veřejné generické stránky odkazují na společný `styles/<sha256>.css` knihovny
+přes relativní cestu na hostname stránky. HTML tak používá přesnou verzi stylů,
+se kterou vzniklo. Nové CSS se přibalí i při samostatném publikování stránky;
+starší verze potřebné pro jiné weby zůstávají dostupné. Starý `/layout.css`
+zůstává pro již publikované starší stránky. Soukromý náhled i náhled přesného
+vydání používají uložené CSS bez externí sítě. Aktualizace vzhledu vyžaduje nové
+vydání příslušné stránky; živé JSON artefakty se dál načítají v nejnovější verzi.
 
 Nová pole používají stejný nativní `shared/configure` zápis, expected HEAD,
 Workspace journal a recovery. Generovaný seznam ani CSS nemají samostatný
@@ -191,7 +192,7 @@ publikování příslušných domén a knihovny.
 ## Načítání knihovny přes hostname stránky
 
 Veřejné generické stránky používají pro styly a runtime JSON relativní adresy
-`/_shared/<content-host>/layout.css` a
+`/_shared/<content-host>/styles/<sha256>.css` a
 `/_shared/<content-host>/artifacts/<uuid>/latest.json`. Worker je mapuje na stejné
 soubory knihovny ve svém asset bindingu; neprovádí síťový fetch na obsahovou
 doménu a nevytváří druhou kopii obsahu. Změna vydané knihovny se proto projeví
@@ -206,10 +207,11 @@ je nadále odmítnut. Náhledy rozumějí kanonickým i relativním adresám a z
 přesné soubory vydání bez externí sítě.
 
 Při samostatném publikování používající stránky příprava ověří, že aktivní
-výchozí vydání obsahuje požadovaný společný CSS a JSON vybraných prvků. Pokud
-chybí, zobrazí pokyn nejprve publikovat knihovnu. Nevydá stránku s odkazy na
-dosud nevydané soubory. Samotné plné lokální sestavení může nadále obsahovat
-stránky i knihovnu společně.
+výchozí vydání obsahuje JSON vybraných prvků. Pokud chybí, zobrazí pokyn nejprve
+publikovat knihovnu. Přesná CSS závislost vzniká při sestavení stránky a přidá
+se pod obsahovým hashem; existující soubory knihovny a ostatních webů se nesmějí
+přepsat. Schvalování kontroluje přesnou cestu, hash, velikost a typ přidaného CSS.
+Samotné plné lokální sestavení může nadále obsahovat stránky i knihovnu společně.
 
 Tři dříve připojené aliasy `www.proofofidea.cz`, `www.antoninmicka.cz` a
 `www.tonymicka.cz` přesměruje Worker pomocí HTTPS 308 na příslušnou hlavní adresu,

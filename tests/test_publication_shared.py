@@ -71,6 +71,42 @@ class SharedContentTests(unittest.TestCase):
         self.assertIn(b'Latest live heading',files['content.example.cz/artifacts/'+req['item_id']+'/latest.json'])
         self.approve(new)
 
+    def test_scoped_page_includes_matching_css_without_overwriting_shared_baseline(self):
+        from unittest.mock import patch
+        from spikes.publication_shared import LAYOUT_CSS,layout_asset
+        self.configure(layout='generic')
+        with patch('spikes.publication_shared.LAYOUT_CSS',':root{color-scheme:light}body{color:black}'):
+            _,_,baseline=self.generate()
+            old=dict(self.service._materialize_release(self.service._snapshot(self.pid),baseline)[2].contents)
+        scope=dict(hostname='proofofidea.cz',baseline_release_id=baseline['release_id'])
+        state,_,_,identity,_=self.service._inputs(self.pid,self.sid,scope)
+        result=self.service.generate(dict(project_id=self.pid,site_set_id=self.sid,expected_head=state[1],operation_id=str(uuid4()),input_digest=identity,publication_scope=scope,approved=True))
+        release=next(v for v in result['records'] if v['schema']==schema('release'))
+        files=dict(self.service._materialize_release(self.service._snapshot(self.pid),release)[2].contents)
+        dependency='content.example.cz/'+layout_asset()
+        self.assertNotIn(dependency,old)
+        self.assertEqual(files[dependency],LAYOUT_CSS.encode())
+        self.assertIn(('/_shared/'+dependency).encode(),files['proofofidea.cz/index.html'])
+        self.assertIn(b'<details class="shared-directory">',files['proofofidea.cz/index.html'])
+        for path,raw in old.items():
+            if not path.startswith('proofofidea.cz/'):
+                self.assertEqual(files[path],raw,path)
+        altered=json.loads(json.dumps(release))
+        next(a for a in altered['manifest']['assets'] if a['path']==dependency)['size']+=1
+        with self.assertRaisesRegex(ValidationError,'Single-domain publication changed another website'):
+            self.service._current(self.service._snapshot(self.pid),altered)
+        self.approve(release)
+        # A later library-only refresh must retain versions still used by pages.
+        scope=dict(hostname='content.example.cz',baseline_release_id=release['release_id'])
+        state,_,_,identity,_=self.service._inputs(self.pid,self.sid,scope)
+        result=self.service.generate(dict(project_id=self.pid,site_set_id=self.sid,expected_head=state[1],operation_id=str(uuid4()),input_digest=identity,publication_scope=scope,approved=True))
+        library=next(v for v in result['records'] if v['schema']==schema('release'))
+        refreshed=dict(self.service._materialize_release(self.service._snapshot(self.pid),library)[2].contents)
+        for path,raw in files.items():
+            if not path.startswith('content.example.cz/') or '/styles/' in path:
+                self.assertEqual(refreshed[path],raw,path)
+        self.approve(library)
+
     def test_invalid_bindings_urls_logo_privacy_and_generic_forgery(self):
         req,result=self.item();self.configure(req['item_id'])
         for changes in [dict(hostname='proofofidea.cz'),dict(bindings={'unknown.example':{'header':[req['item_id']]}}),dict(bindings={'proofofidea.cz':{'footer':[req['item_id']]}})]:
@@ -152,7 +188,8 @@ class SharedContentTests(unittest.TestCase):
         self.assertIn('proofofidea.cz',SharedContent(self.service).list(self.pid,self.sid)['items'][0]['used_by'])
         self.assertNotIn('another.example',SharedContent(self.service).list(self.pid,self.sid)['items'][0]['used_by'])
         _,_,release=self.generate();files=dict(self.service._materialize_release(self.service._snapshot(self.pid),release)[2].contents)
-        self.assertIn(b'/_shared/content.example.cz/layout.css',files['another.example/index.html'])
+        from spikes.publication_shared import layout_asset
+        self.assertIn(('/_shared/content.example.cz/'+layout_asset()).encode(),files['another.example/index.html'])
         self.assertNotIn(b'body{color:black}',files['another.example/index.html'])
         self.assertIn(b'PUBLIC_CANDIDATE',files['another.example/index.html'])
         directory=json.loads(files['content.example.cz/artifacts/'+generated_id(self.sid,'directory')+'/latest.json'])
