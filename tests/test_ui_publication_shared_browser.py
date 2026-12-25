@@ -15,6 +15,22 @@ from spikes.publication_shared import LOADER
 
 @require_browser
 class SharedContentBrowserTests(unittest.TestCase):
+    def test_dynamic_directory_matches_static_domain_tree(self):
+        from spikes.publication_shared import SharedContent
+        hosts=['room.home.example.cz','other.cz','example.cz','home.example.cz','notexample.cz']
+        item=dict(kind='list',payload=dict(text='Weby a poddomény',items=[dict(label=h,url='https://'+h+'/',description='Description <img src=x onerror=alert(1)>') for h in hosts]))
+        with BrowserPage() as page:
+            page.wait_idle()
+            page.evaluate('(()=>{const nav=document.createElement("nav");nav.id="tree-test";nav.dataset.sharedUrl="https://content.example.test/artifacts/test/latest.json";nav.dataset.sharedKind="list";document.body.append(nav);window.fetch=async()=>({ok:true,json:async()=>('+json.dumps(item)+')});const preview=document.createElement("nav");preview.id="tree-preview";preview.innerHTML='+json.dumps(SharedContent.static(item,tree=True))+';document.body.append(preview);})()')
+            page.evaluate(LOADER)
+            page.wait_js('Boolean(document.querySelector("#tree-test .shared-domain-tree"))','loaded domain tree')
+            result=page.evaluate('(()=>{const shape=id=>{const el=document.querySelector(id);return {roots:[...el.querySelectorAll(".shared-domain-tree>li>a")].map(a=>a.textContent),children:[...el.querySelectorAll(".shared-domain-tree>li>ul>li>a")].map(a=>a.textContent),grandchildren:[...el.querySelectorAll(".shared-domain-tree>li>ul>li>ul>li>a")].map(a=>a.textContent),links:el.querySelectorAll("a").length,images:el.querySelectorAll("img").length};};return {live:shape("#tree-test"),preview:shape("#tree-preview")};})()')
+            self.assertEqual(result['live'],result['preview'])
+            self.assertEqual(result['live']['roots'],['other.cz','example.cz','notexample.cz'])
+            self.assertEqual(result['live']['children'],['home.example.cz'])
+            self.assertEqual(result['live']['grandchildren'],['room.home.example.cz'])
+            self.assertEqual(result['live']['links'],5);self.assertEqual(result['live']['images'],0)
+
     def test_generic_directory_is_collapsed_and_content_visible_on_mobile_and_desktop(self):
         from spikes.publication_shared import SharedContent
         from spikes.publication_release import digest

@@ -191,6 +191,17 @@ publikování příslušných domén a knihovny.
 
 ## Načítání knihovny přes hostname stránky
 
+Navigační rozcestník zobrazuje hlavní domény jako kořenové položky a pod nimi
+odsazené poddomény. Další úrovně se vnořují pod nejbližšího rodiče, který je
+skutečně uveden ve veřejném seznamu. Pokud rodič v seznamu není, web zůstane
+samostatnou položkou; renderer nevymýšlí odkaz ani neodhaduje registrovatelnou
+doménu. Každý uzel zachovává odkaz, název, hostname a popis. Strom používá
+sémantické vnořené seznamy označené „Hlavní domény“ a „Poddomény“.
+Statický náhled i dynamický loader používají totožná pravidla. Veřejný JSON
+zůstává plochý a kompatibilní; ostatní sdílené seznamy se tím nemění. Změna
+vyžaduje nové publikování používající stránky, která obsahuje loader a odkaz
+na odpovídající verzi CSS. Zápisové a recovery hranice se nemění.
+
 Veřejné generické stránky používají pro styly a runtime JSON relativní adresy
 `/_shared/<content-host>/styles/<sha256>.css` a
 `/_shared/<content-host>/artifacts/<uuid>/latest.json`. Worker je mapuje na stejné

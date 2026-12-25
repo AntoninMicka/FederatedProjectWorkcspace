@@ -255,7 +255,7 @@ class SharedContent:
                 for aid in slots.get(slot,[]):
                     tag={'header':'header','footer':'footer','logo':'div','navigation':'nav','lists':'section'}[slot]
                     url='/_shared/'+host+'/artifacts/'+aid+'/latest.json'
-                    body=self.static(previews[aid]) if preview else 'Načítání sdíleného obsahu…'
+                    body=self.static(previews[aid],tree=slot=='navigation') if preview else 'Načítání sdíleného obsahu…'
                     block='<'+tag+(' aria-label="Weby a poddomény"' if slot=='navigation' else '')+' data-shared-url="'+escape(url,quote=True)+'" data-shared-kind="'+items[aid]['kind']+'" aria-live="polite">'+body+'</'+tag+'>'
                     if slot=='navigation' and shared.get('layout')=='generic':
                         # The full directory stays available without pushing the
@@ -271,12 +271,28 @@ class SharedContent:
             path.write_text(html)
 
     @staticmethod
-    def static(item):
+    def static(item, *, tree=False):
         p=item['payload']
         if item['kind']=='logo':
             image='<img src="'+escape(p['src'],quote=True)+'" alt="'+escape(p['alt'],quote=True)+'" style="max-width:100%;max-height:120px">'
             return '<a href="'+escape(p['url'],quote=True)+'">'+image+'</a>' if p['url'] else image
+        if tree:
+            hosts=[urlsplit(x['url']).hostname or '' for x in p['items']]
+            parents=directory_parents(hosts)
+            def branch(parent):
+                result=[]
+                for i,x in enumerate(p['items']):
+                    if parents[i]!=parent:continue
+                    nested=branch(i)
+                    result.append('<li><a href="'+escape(x['url'],quote=True)+'">'+escape(x['label'])+'</a><span class="shared-domain-host">'+escape(hosts[i])+'</span>'+('<p class="shared-domain-description">'+escape(x['description'])+'</p>' if x['description'] else '')+nested+'</li>')
+                return ('<ul'+(' class="shared-domain-tree" aria-label="Hlavní domény"' if parent is None else ' aria-label="Poddomény"')+'>'+''.join(result)+'</ul>') if result else ''
+            return '<p>Hlavní domény</p>'+branch(None)
         return '<p>'+escape(p['text'])+'</p><ul>'+''.join('<li><a href="'+escape(x['url'],quote=True)+'">'+escape(x['label'])+'</a> '+escape(x['description'])+'</li>' for x in p['items'])+'</ul>'
+
+
+def directory_parents(hosts):
+    """Use the nearest listed ancestor, never guess a registrable domain."""
+    return [max((j for j,parent in enumerate(hosts) if host.endswith('.'+parent)),key=lambda j:len(hosts[j]),default=None) for host in hosts]
 
 
 LOADER=r'''(()=>{
@@ -288,6 +304,11 @@ async function load(el){const generation=(generations.get(el)||0)+1;generations.
  if(generations.get(el)!==generation)return;
  const p=value.payload,fragment=document.createDocumentFragment();
  if(value.kind==='logo'){const img=document.createElement('img');const image=new URL(safe(p.src));const shared=new URL(el.dataset.sharedUrl,location.href).pathname.match(/^\/_shared\/([^/]+)\//);img.src=shared&&image.hostname===shared[1]&&/^\/assets\/[0-9a-f]{64}\.png$/.test(image.pathname)?'/_shared/'+shared[1]+image.pathname:image.href;img.alt=p.alt;img.style.maxWidth='100%';img.style.maxHeight='120px';if(p.url){const a=document.createElement('a');a.href=safe(p.url);a.append(img);fragment.append(a);}else fragment.append(img);}
+ else if(el.tagName==='NAV'){
+  const hosts=p.items.map(item=>new URL(safe(item.url)).hostname),parents=hosts.map(host=>{let parent=null;hosts.forEach((candidate,j)=>{if(host.endsWith('.'+candidate)&&(parent===null||candidate.length>hosts[parent].length))parent=j;});return parent;});
+  const title=document.createElement('p');title.textContent='Hlavní domény';fragment.append(title);
+  const branch=parent=>{const ul=document.createElement('ul');ul.setAttribute('aria-label',parent===null?'Hlavní domény':'Poddomény');if(parent===null)ul.className='shared-domain-tree';p.items.forEach((item,i)=>{if(parents[i]!==parent)return;const li=document.createElement('li'),a=document.createElement('a'),host=document.createElement('span');a.href=safe(item.url);a.textContent=item.label;host.className='shared-domain-host';host.textContent=hosts[i];li.append(a,host);if(item.description){const description=document.createElement('p');description.className='shared-domain-description';description.textContent=item.description;li.append(description);}const nested=branch(i);if(nested.childElementCount)li.append(nested);ul.append(li);});return ul;};fragment.append(branch(null));
+ }
  else{if(p.text){const text=document.createElement('p');text.textContent=p.text;fragment.append(text);}const ul=document.createElement('ul');for(const item of p.items){const li=document.createElement('li'),a=document.createElement('a');a.href=safe(item.url);a.textContent=item.label;li.append(a);if(item.description)li.append(document.createTextNode(' '+item.description));ul.append(li);}fragment.append(ul);}
  el.replaceChildren(fragment);el.removeAttribute('data-shared-error');
  }catch(_){if(generations.get(el)!==generation)return;el.textContent='Sdílený obsah je nyní nedostupný.';el.setAttribute('data-shared-error','true');}}
@@ -337,6 +358,12 @@ body.shared-layout{margin:0;color:var(--text);background:radial-gradient(circle 
 .shared-directory nav ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:.75rem;padding:0;list-style:none}
 .shared-directory nav li{padding:1rem;background:var(--panel);border:1px solid var(--line);border-radius:1rem;color:var(--muted);font-size:.92rem}
 .shared-directory nav li>a{display:block;font-weight:650;margin-bottom:.3rem}
+.shared-directory nav .shared-domain-tree{display:block}
+.shared-directory nav .shared-domain-tree>li{margin-block:1rem}
+.shared-directory nav .shared-domain-tree ul{display:block;margin:.75rem 0 0 .4rem;padding-left:1rem;border-left:1px solid var(--line)}
+.shared-directory nav .shared-domain-tree ul>li{border:0;border-radius:0;padding:.65rem 0 .65rem .5rem}
+.shared-domain-host{display:block;font-size:.8rem;color:var(--accent);overflow-wrap:anywhere}
+.shared-directory nav .shared-domain-description{margin:.35rem 0;color:var(--muted)}
 .shared-layout .skip-link{position:absolute;left:-10000px}
 .shared-layout .skip-link:focus{left:1rem;top:1rem;background:var(--panel);padding:.5rem;z-index:10}
 @media(max-width:600px){.shared-layout>main{padding-block:2.5rem}.shared-directory nav ul{grid-template-columns:1fr}}

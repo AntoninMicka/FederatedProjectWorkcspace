@@ -20,6 +20,17 @@ class SharedContentTests(unittest.TestCase):
     source=page_fixtures.PublicationPageTests.source
     page=page_fixtures.PublicationPageTests.page
 
+    def test_domain_tree_uses_nearest_listed_parent_and_label_boundaries(self):
+        from spikes.publication_shared import directory_parents
+        hosts=['room.home.example.cz','other.cz','example.cz','home.example.cz','notexample.cz','missing.co.uk']
+        self.assertEqual(directory_parents(hosts),[3,None,None,2,None,None])
+        item=dict(kind='list',payload=dict(text='Directory',items=[dict(label=h,url='https://'+h+'/',description='<script>unsafe</script>') for h in hosts]))
+        html=SharedContent.static(item,tree=True)
+        self.assertIn('aria-label="Hlavní domény"',html)
+        self.assertIn('aria-label="Poddomény"',html)
+        self.assertEqual(html.count('<a href='),len(hosts))
+        self.assertNotIn('<script>',html)
+
     def item(self,**changes):
         request=dict(project_id=self.pid,site_set_id=self.sid,expected_head=self.head(),operation_id=str(uuid4()),item_id=str(uuid4()),title='Navigation',kind='header',versioned=True,payload=dict(text='Shared heading',items=[dict(label='Home',url='https://proofofidea.cz/',description='')]))
         request.update(changes);result=SharedContent(self.service).save(request)

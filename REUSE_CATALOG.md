@@ -2104,3 +2104,9 @@ doménu je přesný obsahově adresovaný stylesheet z rendereru; starší styly
 zachovávají. **Reject:** přepis živé knihovny při publikování stránky, kontrola
 pouhé existence `layout.css`, cache-busting query nad starými bajty a samostatný
 upload mimo schválené vydání. Viz doplnění ADR 0091.
+
+Strom webů **adaptuje** plochou veřejnou projekci a stávající statický renderer
+i DOM loader. Nejbližší uvedený rodič se určuje podle celého hostname a hranice
+doménové části; běžné seznamy mimo navigaci zůstávají ploché. **Reject:** odhad
+registrovatelné domény z posledních dvou částí, externí DNS/PSL závislost a druhý
+ručně udržovaný seznam. Nový writer ani datové schéma nejsou potřeba.

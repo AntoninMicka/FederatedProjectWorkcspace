@@ -163,7 +163,7 @@ class PublicationPages:
             if item['kind']=='logo':
                 image=urlsplit(item['payload']['src']);raw=files.get(image.hostname+image.path)
                 if raw is not None:item['payload']['src']='data:image/png;base64,'+base64.b64encode(raw).decode()
-            return '<'+tag+attributes+'>'+SharedContent.static(item)+'</'+tag+'>'
+            return '<'+tag+attributes+'>'+SharedContent.static(item,tree=tag=='nav')+'</'+tag+'>'
         text=re.sub(r'<(header|footer|div|nav|section)([^>]* data-shared-url="([^"]+)"[^>]*)>.*?</\1>',shared_block,text,flags=re.S)
         for href in re.findall(r'<link[^>]*href="([^"]+/(?:layout\.css|styles/[0-9a-f]{64}\.css))"[^>]*>',text):
             key=shared_asset_key(href)
