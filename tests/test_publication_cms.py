@@ -143,7 +143,7 @@ class PublicationCmsTests(unittest.TestCase):
     def test_discovery_enable_and_manifest_version_replace_git_pin(self):
         preview = self.cms.preview({'config': self.config, 'hostname': 'antoninmicka.cz'})
         self.assertIn('<h1>Antonín</h1>', preview['html'])
-        self.assertEqual(preview['module_version'], '0.5.0')
+        self.assertEqual(preview['module_version'], '0.6.0')
         self.assertEqual(len(preview['preview_sha256']), 64)
         (self.module / 'unreviewed.txt').write_text('change')
         self.assertTrue(self.cms.status()['compatible'])
@@ -323,6 +323,16 @@ class PublicationCmsTests(unittest.TestCase):
         cms.deployment_status()
         receipt = cms.deployment_confirm(request)
         self.assertTrue(receipt['content_observed_current']); self.assertFalse(receipt['operation_effect_proven'])
+
+    def test_connection_status_does_not_require_a_module_or_generated_release(self):
+        transport=FakeCloudflare();cms=self.service(deployment_transport=transport)
+        cms.deployment_configure(dict(portal_id='main',provider='cloudflare',account_id='a'*32,worker_name='publication',api_token='x'*32))
+        cms._deployment_release=lambda:(_ for _ in ()).throw(AssertionError('Connection status must not resolve a release'))
+        cms.deployment.release_resolver=cms._deployment_release
+        cms.binding_path.unlink(missing_ok=True)
+        result=cms.connection_status()
+        self.assertEqual(result['state'],'connected');self.assertNotIn('x'*32,json.dumps(result))
+        self.assertFalse(any(c[0]=='deploy' for c in transport.calls))
 
     def _generated_service(self, transport):
         cms = self.service(deployment_transport=transport)

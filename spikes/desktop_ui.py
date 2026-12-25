@@ -719,7 +719,7 @@ práva, identitu projektu ani obsah neznámého poškozeného stavu.</p>
 <label>Název existujícího Workeru <input name="worker_name" maxlength="63" required></label>
 <label>API token <input name="api_token" type="password" autocomplete="new-password" maxlength="4096" required></label>
 <button type="submit">Uložit připojení</button>
-<button id="cms-deployment-refresh" type="button">Načíst skutečný stav</button></form>
+<button id="cms-deployment-refresh" type="button">Ověřit připojení</button></form>
 <p id="cms-node-deployment-status" role="status" aria-live="polite">Připojení poskytovatele zatím nebylo načteno.</p>
 <div id="cms-editor" hidden><p id="cms-editor-status" role="status" aria-live="polite"></p>
 <hr><h3>Domény a povolené části</h3>
@@ -4970,11 +4970,11 @@ function fillCmsDeploymentStatus(result){cmsDeploymentStatus.textContent=result.
  cmsDeploymentPreview=null;cmsDeploymentAttempt=null;document.querySelector('#cms-deployment-preview').hidden=true;document.querySelector('#cms-deployment-confirm').checked=false;document.querySelector('#cms-deployment-run').disabled=true;
 }
 async function loadCmsDeploymentStatus(){try{
- const result=await projectRequest('/v1/publication-cms/deployment/status',{});
+ const result=await projectRequest('/v1/publication-cms/connection/status',{});
  cmsNodeDeploymentStatus.textContent=result.message||('Připojení: '+(result.configured?'nastaveno':'nenastaveno'));
  if(result.binding){const form=document.querySelector('#cms-deployment-form');form.elements.account_id.value=result.binding.account_id;form.elements.worker_name.value=result.binding.worker_name;}
 }catch(error){cmsNodeDeploymentStatus.textContent=error.message;}}
-async function loadCmsStatus(){try{const result=await projectRequest('/v1/publication-cms/status',{});fillCmsStatus(result);if(result.compatible)await loadCmsDeploymentStatus();}catch(error){nodeCmsStatus.textContent=error.message;}}
+async function loadCmsStatus(){try{const result=await projectRequest('/v1/publication-cms/status',{});fillCmsStatus(result);await loadCmsDeploymentStatus();}catch(error){nodeCmsStatus.textContent=error.message;}}
 async function setCmsEnabled(enabled){nodeCmsStatus.textContent=enabled ? 'Ověřuji verzi manifestu a povoluji modul…' : 'Zakazuji modul…';
  try{fillCmsStatus(await projectRequest('/v1/publication-cms/configure',{module_id:'cz.proofofidea.publication-experiment-registry',enabled}));}
  catch(error){nodeCmsStatus.textContent=error.message;}}
@@ -8863,7 +8863,7 @@ class DesktopHandler(Handler):
         '/v1/metadata-suggestions/publish', '/v1/media/status',
         '/v1/media/comfyui/configure', '/v1/media/openai/configure',
         '/v1/media/preview', '/v1/media/confirm', '/v1/media/publish',
-        '/v1/publication-cms/status', '/v1/publication-cms/configure',
+        '/v1/publication-cms/connection/status', '/v1/publication-cms/status', '/v1/publication-cms/configure',
         '/v1/publication-cms/preview', '/v1/publication-cms/generate',
         '/v1/publication-cms/deployment/configure', '/v1/publication-cms/deployment/status',
         '/v1/publication-cms/deployment/preview', '/v1/publication-cms/deployment/confirm'}
@@ -9721,6 +9721,11 @@ class DesktopHandler(Handler):
                     return self.reply(200, publication_dispatch(self, request))
                 except AccessDenied:
                     return self.reply(403, {'error': 'Publikační operace není pro tento projekt povolena.'})
+                except (ValueError,OSError) as exc:
+                    from spikes.publication_workflow import publication_error
+                    return self.reply(422, publication_error(exc))
+            if self.path == '/v1/publication-cms/connection/status' and request == {}:
+                return self.reply(200, self.server.publication_cms.connection_status())
             if self.path == '/v1/publication-cms/status' and request == {}:
                 return self.reply(200, self.server.publication_cms.status())
             if self.path == '/v1/publication-cms/configure' and isinstance(request, dict):
@@ -10179,7 +10184,7 @@ class DesktopHandler(Handler):
                        'neopakujte; pro nový pokus použijte nové ID.'))
             return self.reply(409, {'error': message})
         except CloudflareUnknown:
-            return self.reply(409, {'error': 'Výsledek Cloudflare deploymentu není známý. '
+            return self.reply(409, {'error': 'Výsledek Cloudflare operace není známý. '
                                    'Požadavek automaticky neopakujte; načtěte skutečný stav provideru.'})
         except CloudflareUnavailable:
             return self.reply(502, {'error': 'Cloudflare stav nyní nelze bezpečně načíst. '

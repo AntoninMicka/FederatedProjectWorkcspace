@@ -130,3 +130,18 @@ Externí potvrzení znovu ověřuje aktuální scope těsně před dispatch.
 Dne 25. 12. 2026 uživatel výslovně povolil pokračovat celou etapou A v jediné
 feature větvi bez průběžných merge. Kanonický plán zůstává ve Workspace pod
 PUB-A. Toto není souhlas s produkčním cutoverem, deploymentem, commitem nebo merge.
+
+## Navazující rozšíření PUB-CONTENT-01
+
+Projektový site-set nyní může deklarovat také další návrhové domény, nejen
+původní tři adresy modulu. Deklarace nedává oprávnění měnit DNS nebo aktivní
+routing; explicitní node-admin target a přesné schválení vydání zůstávají
+samostatné. [Editor a správa domén](publication-domain-management.md) přidávají
+strom v hlavním sidebaru, strukturované položky a deklarativní dynamické seznamy.
+Candidate stránky a seznamy vstupují do stejného nativního preview/generate/
+approve/deploy jako kořenové prezentace. Input snapshot obsahuje jejich projekci,
+metadata hashe a obrazové piny, nikoli base64 kopie originálů. Routing obsahuje
+přesný seznam kořenových a candidate adres. Hold je samostatný lokální náhled,
+ne veřejný release. Po změně stránek, seznamů, obrazu či privacy je nutné nové
+sestavení a kontrola před schválením. Schválení zveřejňuje pouze přesné odvozené
+assets; produkční cutover a DNS operace se potvrzují odděleně.

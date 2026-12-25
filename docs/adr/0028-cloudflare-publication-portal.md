@@ -68,3 +68,17 @@ portálů jsou oddělené navazující schopnosti.
 Použitý tok odpovídá dokumentaci Cloudflare pro
 [přímý upload Static Assets](https://developers.cloudflare.com/workers/static-assets/direct-upload/)
 a [Workers deployments API](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/deployments/).
+
+## Rozšíření projektového editoru — 25. 12. 2026
+
+Přímé zadání uživatele PUB-CONTENT-01-03 rozšiřuje první adaptér o explicitní
+správu DNS záznamů a Worker Custom Domains. Nejde o součást uploadu ani implicitní
+účinek schválení vydání. Samostatný plán, oprávnění, journal a recovery popisuje
+[projektová správa domén](../publication-domain-management.md). Projekt může
+uložit návrhovou doménu; tím nevzniká provider oprávnění nebo delegace jinému
+projektu. Nadále se používá jeden existující Worker a node-local credentials.
+
+Implementace je ověřována simulovaným providerem, včetně unknown a obnovy. Živé
+read-only ověření povoluje Worker; po doplnění práv uživatelem také čtení zóny
+a tří Worker domén. Čtení DNS záznamů zatím vrací HTTP 403. Živá DNS mutace, připojení nové Custom Domain a její TLS/DNS propagace
+nejsou akceptovány. Původní PoC akceptace se na ně automaticky nevztahuje.

@@ -213,6 +213,8 @@ class PublicationCmsTests(UiFlowCase):
         page.click('#presentations-tab');page.wait_idle();page.click('#sidebar-websites-open')
         page.wait_js('publicationContext?.status?.module_ready','project publication module')
         page.click('#project-publication-new')
+        self.assertEqual(page.evaluate('cmsConfig.sites.length'),0)
+        page.fill('#publication-domain-new-name','proofofidea.cz');page.click('#publication-domain-new')
         for section in ('profile','cv','timeline'):
             page.evaluate(f"(()=>{{const box=document.querySelector('#cms-section-{section}');if(box.checked){{box.checked=false;box.dispatchEvent(new Event('change'));}}}})()")
         self.assertEqual(page.evaluate("['profile','cv','timeline'].filter(n=>document.querySelector('#cms-section-'+n).checked).length"),1)
@@ -229,7 +231,7 @@ class PublicationCmsTests(UiFlowCase):
         page.evaluate("openSettings('settings-cms-tab')");page.wait_idle();self.assert_node_settings_only(page)
 
     def test_node_connection_clears_token_and_never_offers_content_deployment(self):
-        api=FakeApi();api.route('/v1/publication-cms/deployment/status',dict(configured=True,state='outdated',domains=[],message='Připojení dostupné'))
+        api=FakeApi();api.route('/v1/publication-cms/connection/status',dict(configured=True,state='outdated',domains=[],message='Připojení dostupné'))
         api.route('/v1/publication-cms/deployment/configure',{'message':'Konfigurace uložena.'})
         page=self.open_cms(api);self.assert_node_settings_only(page)
         page.fill('#cms-deployment-form [name=api_token]','secret-token-123')

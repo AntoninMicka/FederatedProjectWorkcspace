@@ -171,3 +171,59 @@ nic nepřidává; explicitní výběr schválených položek představuje dalš�
 změnu. Legacy renderer zůstává reprodukovatelný. Toto upřesnění neautorizuje
 produkční přepnutí nebo deployment. Podrobnosti:
 [původní předloha](../publication-reference-comparison.md).
+
+## Rozšíření návrhu: jedno potvrzení publikování (PUB-CONTENT-01-04)
+
+Přímá oprava zadání uživatele z 25. 12. 2026 nahrazuje požadavek na několik
+ručních potvrzení jedním potvrzením celé konkrétní publikační operace. Nadále
+existují oddělené interní doklady buildu, veřejného schválení a providerového
+plánu; jejich samostatné obrazovky nejsou podmínkou publikování. Přijetí tohoto
+rozšíření ani produkční nasazení nelze odvodit z implementace.
+
+Příprava uloží nativní přesné vydání bez veřejného schválení, načte aktuální
+provider plán a sváže je s uživatelem, projektem, celkem, cílovým účtem/Workerem,
+konkrétními hostnames, původní konfigurací a autoritou. Potvrzení tohoto rozsahu
+opravňuje nativní veřejné schválení přesných souborů, případný první převod
+obsahové autority a dispatch přesného provider plánu. Žádné cizí zdrojové
+souhlasy nevznikají implicitně. Změna vstupů, práv nebo provideru blokuje dispatch.
+
+U již nativně připraveného projektu není podmínkou opakovat historický import
+původního PoC ani schvalovat jeho nyní zastaralé vydání. První publikování může
+převzít tentýž portál s konzistentní privátní zálohou původního stavu. Musí
+zachovat původní hostnames a nesmí přebrat cílový portál jiného projektu.
+Rozšíření množiny domén je součástí konkrétního administrátorského potvrzení;
+nejde o oprávnění měnit DNS ani o delegace modelu B. DNS zůstává samostatné.
+
+Hranice obnovy nad ADR 0003 a původním deployment journalem:
+
+| Hranice | Obnova |
+| --- | --- |
+| Příprava před nativním buildem | Privátní intent obsahuje stabilní child operation ID a původní expected HEAD; replay nevytvoří jiný build |
+| Připravené vydání před potvrzením | Bez veřejného approval, přepnutí autority či externí mutace |
+| Potvrzení před nativním approval | Durable workflow intent uchová přesný souhlas a stabilní approval request; nativní journal obnoví Git/index |
+| Záloha před přepnutím autority | Původní writer zůstává jediným aktivním; neúplná záloha se dokončí před přepnutím |
+| Intent cílové autority před SQLite commitem | Replay rozliší původní a přesně očekávaný cílový marker; jinou autoritu nepřepíše |
+| SQLite commit před receiptem | Přesný marker určuje projektového writera; replay neopakuje přechod ani nezapne legacy writer |
+| Approval/aktivace před dispatch | Provider znovu ověří původní plán, práva, nativní approval a aktuálnost přesných bajtů |
+| Dispatching/unknown | Původní deployment journal; pouze read-only reconciliation, žádné automatické nové UUID nebo nový upload |
+| Provider receipt před workflow receiptem | Stejné operation ID vrátí původní receipt; nový upload nevznikne |
+
+Po obnovení editor vyhledá nedokončené potvrzené publikování v node-local
+intentech. Neprokazatelný výsledek se nevydává za chybu dovolující nový upload.
+Přepnutí autority je lokální krok, nikoli důkaz úspěšného nasazení obsahu.
+
+Následné upřesnění téhož zadání omezuje běžné **Publikovat** na právě vybranou
+doménu, bez jejích poddomén. Protože sdílí jeden Worker, technické vydání nadále
+obsahuje i ostatní již publikované domény. Jejich bajty se přebírají z přesně
+identifikovaného aktivního vydání, nikoli z ostatních rozpracovaných stránek.
+Input snapshot připíná vybranou doménu a manifest výchozího vydání; nativní
+validace porovnává všechny nevybrané soubory s tímto manifestem. Neexistující
+výchozí vydání je přípustné jen u Workeru bez aktivní publikované verze.
+
+Starý PoC používal jako provider tag identitu preview, nikoli manifest vydání.
+Kompatibilní převzetí proto nevydává tento tag za novou identitu. Ověří Custom
+Domains daného Workeru a porovná živé HTTPS bajty všech souborů kandidátního
+neměnného lokálního vydání. Provider version/deployment/tag musí zůstat stejné
+před i po čtení a také při následném preview/dispatch. Bez přesné bajtové shody
+se žádný web nepřepíše. Providerový souběh po posledním ověření zůstává stejným
+omezením jako u původního adaptéru; nejde o globální provider CAS.

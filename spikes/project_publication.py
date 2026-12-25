@@ -183,7 +183,7 @@ class ProjectPublications:
                         and a['release_id'] == v['release_id'] and a['id'] in trusted and entities[a['id']]['privacy'] in {'project','public'}
                         and not any(r['schema'] == schema.schema('release-revocation') and r['approval_id'] == a['id']
                                     and r['id'] in trusted for r in records.values()) for a in records.values()))
-                        for v in records.values() if v['schema'] == schema.schema('release')
+                        for v in sorted(records.values(),key=lambda value:entities[value['id']]['created_at'],reverse=True) if v['schema'] == schema.schema('release')
                         and v['site_set_id'] in visible_sites and self._readable(entities[v['id']])
                         and self._readable(entities[v['input_id']]) and all(self._readable(entities[a]) for a in v['asset_ids'].values())])
 
@@ -197,9 +197,8 @@ class ProjectPublications:
         uuid(request['site_set_id'])
         _, head, files, entities, records, _ = self._snapshot(request['project_id'])
         require(head == request['expected_head'], 'Publication project changed')
-        allowed = {s['hostname'] for s in self.cms._load_json(root/'data/sites.json')['sites']}
-        require({s['hostname'] for s in request['config']['sites']} <= allowed,
-                'This stage only supports the administrator-managed existing domains')
+        # A project may declare proposed domains; this grants no provider authority.
+        # External routing remains constrained by the explicit node-admin target.
         template_raw = releases.read_file(root/'templates/site.html', 1024*1024)
         template_id = identifier(request['site_set_id'], 'template:'+releases.digest(template_raw))
         template = dict(artifact_id=template_id, sha256=releases.digest(template_raw), size=len(template_raw))
@@ -275,7 +274,7 @@ class ProjectPublications:
             heads[selected['source_project_id']] = head
         return projected, pins, heads
 
-    def _inputs(self, pid, site_id):
+    def _inputs(self, pid, site_id, publication_scope=None):
         state, site = self._site(pid, site_id); _, head, files, entities, _, _ = state
         _, _, root, version, runtime = self._module()
         require(site['renderer']['module_version'] == version and site['renderer']['runtime_revision'] == runtime,
@@ -298,19 +297,55 @@ class ProjectPublications:
             registry=registry_raw, template=template_raw, context=context)
         require(len(releases.encoded(projection)) <= 256*1024, 'Public catalog projection exceeds module limits')
         snapshot['catalog_projection'] = projection
+        candidates=[p for p in state[4].values() if p['schema']==schema.schema('page') and p['site_set_id']==site_id and p['disclosure']=='candidate']
+        if candidates:
+            from spikes.publication_pages import PublicationPages
+            pages,_,asset_pins,proof=PublicationPages(self).projection(state,site,'candidate')
+            snapshot['portfolio_projection']=dict(mode='candidate',pages=pages,entry_host=next((p['hostname'] for p in pages if p['placement']=='home'),site['config']['sites'][0]['hostname']),publishing=True)
+            snapshot['portfolio_asset_pins']=asset_pins
+            snapshot['context']['editorial_pages']=proof
+            snapshot['context']['input_privacy']=max([snapshot['context']['input_privacy']]+[entities[p['id']]['privacy'] for p in candidates],key=PRIVACY.get)
+            snapshot['routing_hostnames']=sorted({s['hostname'] for s in site['config']['sites']}|{p['hostname'] for p in pages})
+            require(len(snapshot['routing_hostnames'])<=32,'A release supports at most 32 domains')
+            snapshot['routing_sha256']=self.cms._routing_inputs(snapshot)
+        if publication_scope is not None:
+            require(isinstance(publication_scope,dict) and set(publication_scope)=={'hostname','baseline_release_id'},
+                    'Invalid single-domain publication scope')
+            host=publication_scope['hostname']
+            require(host in self.cms._hostnames(snapshot), 'Selected publication domain is unavailable')
+            snapshot['draft_routing_hostnames']=self.cms._hostnames(snapshot)
+            baseline=publication_scope['baseline_release_id']
+            old=releases.verify(self.cms._root()/'publication-releases'/baseline,baseline) if baseline else None
+            snapshot['publication_scope']=dict(publication_scope,baseline_manifest=old.manifest if old else None)
+            snapshot['routing_hostnames']=sorted({host}|(set(old.manifest['hostnames']) if old else set()))
+            snapshot['routing_sha256']=self.cms._routing_inputs(snapshot)
         require(len(releases.encoded(snapshot)) <= MAX_FILE, 'Publication input snapshot exceeds project limits')
         return state, site, snapshot, releases.digest(releases.encoded(snapshot)), heads
+
+    def _render_inputs(self,snapshot):
+        if 'portfolio_asset_pins' not in snapshot:return snapshot
+        from spikes.publication_pages import PublicationPages
+        import base64
+        state=self._snapshot(snapshot['context']['project_id']);pages=PublicationPages(self)
+        return dict(snapshot,portfolio_assets={name:base64.b64encode(pages._raw(state,pin)).decode() for name,pin in snapshot['portfolio_asset_pins'].items()})
 
     def preview(self, project_id, site_set_id, hostname):
         self._authorize(project_id, write=True)
         state, site, snapshot, input_digest, _ = self._inputs(project_id, site_set_id)
         _, _, root, _, _ = self._module()
         with tempfile.TemporaryDirectory(prefix='publication-project-preview-', dir=self.cms._root()) as t:
-            output = Path(t)/'sites'; self.cms._run(root, releases.encoded(site['config']), output, inputs=snapshot)
-            require(hostname in {s['hostname'] for s in site['config']['sites']}, 'Unknown publication hostname')
+            output = Path(t)/'sites'; self.cms._run(root, releases.encoded(site['config']), output, inputs=self._render_inputs(snapshot))
+            require(hostname in self.cms._hostnames(snapshot), 'Unknown publication hostname')
             html = releases.read_file(output/hostname/'index.html', 1024*1024).decode('utf-8')
+            contents=releases.files(output,self.cms._hostnames(snapshot))
+            extra=dict(mode='candidate',preview_only=True,pages=[dict(hostname=h,title=h) for h in self.cms._hostnames(snapshot)],files=[dict(path=p,size=len(v),sha256=releases.digest(v)) for p,v in sorted(contents.items())])
+            if 'portfolio_projection' in snapshot:
+                from spikes.publication_pages import PublicationPages
+                contents=releases.files(output,self.cms._hostnames(snapshot));html=PublicationPages._combined(contents,'candidate',hostname)
+                extra=dict(mode='candidate',preview_only=True,pages=[dict(hostname=h,title=h) for h in self.cms._hostnames(snapshot)],files=[dict(path=p,size=len(v),sha256=releases.digest(v)) for p,v in sorted(contents.items())])
+        require(len(html.encode())<=24*1024*1024,'Publication preview exceeds output limits')
         return dict(project_id=project_id, site_set_id=site_set_id, expected_head=state[1], hostname=hostname,
-                    html=html, preview_sha256=input_digest, input_digest=input_digest, module_version=snapshot['module_version'])
+                    html=html, preview_sha256=input_digest, input_digest=input_digest, module_version=snapshot['module_version'],**extra)
 
     def _build_db(self):
         path = self.cms._root()/'publication-project-builds.sqlite'
@@ -324,7 +359,8 @@ class ProjectPublications:
         return db
 
     def generate(self, request):
-        require(set(request) == {'project_id','site_set_id','expected_head','operation_id','input_digest','approved'}
+        require({'project_id','site_set_id','expected_head','operation_id','input_digest','approved'} <= set(request)
+                <= {'project_id','site_set_id','expected_head','operation_id','input_digest','approved','publication_scope'}
                 and request['approved'] is True, 'Exact publication generation must be confirmed')
         self._authorize(request['project_id'], write=True)
         replay = self._replay('generate', request)
@@ -339,7 +375,7 @@ class ProjectPublications:
                 require(row[0] == self.user_id and row[1] == request_hash, 'Build operation belongs to another request')
                 snapshot = json.loads(row[2]); heads = {}
             else:
-                state, _, snapshot, input_digest, heads = self._inputs(request['project_id'], request['site_set_id'])
+                state, _, snapshot, input_digest, heads = self._inputs(request['project_id'], request['site_set_id'],request.get('publication_scope'))
                 require(state[1] == request['expected_head'] and input_digest == request['input_digest'], 'Publication preview is stale')
                 db.execute('INSERT INTO builds VALUES(?,?,?,?,NULL)', (request['operation_id'],self.user_id,request_hash,json.dumps(snapshot)))
                 db.commit(); self.checkpoint('project-input-prepared')
@@ -349,7 +385,21 @@ class ProjectPublications:
                     'Prepared publication renderer changed')
             with tempfile.TemporaryDirectory(prefix='publication-project-build-', dir=self.cms._root()) as t:
                 output = Path(t)/'sites'
-                self.cms._run(root, releases.encoded(snapshot['config']), output, inputs=snapshot)
+                self.cms._run(root, releases.encoded(snapshot['config']), output, inputs=self._render_inputs(snapshot))
+                if 'publication_scope' in snapshot:
+                    import shutil
+                    scope=snapshot['publication_scope']; host=scope['hostname']
+                    require((output/host/'index.html').is_file(), 'Selected domain was not rendered')
+                    for entry in output.iterdir():
+                        if entry.name!=host:
+                            require(entry.is_dir() and not entry.is_symlink(),'Unsafe generated domain')
+                            shutil.rmtree(entry)
+                    if scope['baseline_release_id']:
+                        old=releases.verify(self.cms._root()/'publication-releases'/scope['baseline_release_id'],scope['baseline_release_id'])
+                        require(old.manifest==scope['baseline_manifest'],'Published baseline changed')
+                        for path,raw in old.contents:
+                            if path.split('/')[0]==host:continue
+                            destination=output/path;destination.parent.mkdir(parents=True,exist_ok=True);destination.write_bytes(raw)
                 materialized = self.cms._publish_build(snapshot, request['input_digest'], output)
             self.checkpoint('project-release-materialized')
             _, _, files, entities, records, _ = self._snapshot(request['project_id'])
@@ -387,7 +437,7 @@ class ProjectPublications:
                 'Release is unavailable at this boundary')
         inputs = records[release['input_id']]['snapshot']; context = inputs['context']
         require(inputs.get('routing_sha256') == release['manifest']['routing_sha256']
-                == self.cms._routing(inputs['config']), 'Publication routing changed')
+                == self.cms._routing_inputs(inputs), 'Publication routing changed')
         require(context['input_privacy'] in {'project','public'}, 'Protected inputs require explicit privacy review before public publication')
         pin = context['configuration_pin']; path = pin['path']
         require(path in files and releases.digest(files[path]) == pin['sha256']
@@ -403,6 +453,13 @@ class ProjectPublications:
         projected, pins, _ = self._catalog(release['project_id'], site)
         require(projected == inputs['catalog_projection'] and pins == context['public_selections'],
                 'Public catalog permissions or inputs changed')
+        current=self._inputs(release['project_id'],release['site_set_id'])[2]
+        require(current.get('portfolio_projection')==inputs.get('portfolio_projection') and current.get('portfolio_asset_pins')==inputs.get('portfolio_asset_pins') and current['context'].get('editorial_pages')==context.get('editorial_pages') and self.cms._hostnames(current)==inputs.get('draft_routing_hostnames',self.cms._hostnames(inputs)),'Editorial pages, images or list rules changed after generation')
+        if 'publication_scope' in inputs:
+            scope=inputs['publication_scope'];baseline=scope['baseline_manifest'];host=scope['hostname']
+            preserved=[a for a in release['manifest']['assets'] if a['path'].split('/')[0]!=host]
+            expected=[] if baseline is None else [a for a in baseline['assets'] if a['path'].split('/')[0]!=host]
+            require(preserved==expected, 'Single-domain publication changed another website')
         _, _, _, version, runtime = self._module()
         require(version == inputs['module_version'] and runtime == inputs['runtime_revision'], 'Publication renderer changed')
 
@@ -453,8 +510,9 @@ class ProjectPublications:
         require(set(request) == {'project_id','site_set_id','allowed_hostnames','confirmed'} and request['confirmed'] is True,
                 'Target configuration needs explicit administrator confirmation')
         self._admin(); self._authorize(request['project_id'], manage=True)
-        _, site = self._site(request['project_id'], request['site_set_id'])
-        require(sorted(set(request['allowed_hostnames'])) == sorted(s['hostname'] for s in site['config']['sites']),
+        state, site = self._site(request['project_id'], request['site_set_id'])
+        hosts={s['hostname'] for s in site['config']['sites']}|{p['hostname'] for p in state[4].values() if p['schema']==schema.schema('page') and p['site_set_id']==site['id'] and p['disclosure']=='candidate'}
+        require(sorted(set(request['allowed_hostnames'])) == sorted(hosts),
                 'Target hosts must match the complete site set')
         with self.cms.deployment._writer(), self.cms._writer():
             require(not self.cms.deployment._has_pending(), 'Reconcile pending external operations first')
@@ -504,6 +562,10 @@ class ProjectPublications:
                                      and r['id'] in trusted for r in records.values())]
             require(approvals, 'Release needs an active native public approval')
             require(all(entities[aid]['privacy'] == 'public' for aid in release['asset_ids'].values()), 'Release asset privacy changed')
+        return self._materialize_release(state, release)
+
+    def _materialize_release(self, state, release):
+        _, _, files, entities, _, _ = state
         # Reconstruct a lost cache only from project-owned exact asset bytes, never by rerendering live sources.
         with tempfile.TemporaryDirectory(prefix='publication-project-materialize-', dir=self.cms._root()) as t:
             output = Path(t)/'sites'; output.mkdir()
@@ -589,5 +651,14 @@ class ProjectPublications:
         require(self._readable(entities[aid]), 'Asset is unavailable at this boundary')
         raw=files[f"artifacts/{aid}/{entities[aid]['file']}"]
         require(len(raw)<=1024*1024,'Release preview exceeds size limit')
+        html=raw.decode('utf-8')
+        if 'portfolio_projection' in records[release['input_id']]['snapshot']:
+            from spikes.publication_pages import PublicationPages
+            contents={}
+            for path,asset_id in release['asset_ids'].items():
+                require(self._readable(entities[asset_id]),'Release asset is unavailable at this boundary')
+                contents[path]=files[f"artifacts/{asset_id}/{entities[asset_id]['file']}"]
+            html=PublicationPages._combined(contents,'candidate',hostname)
+        require(len(html.encode())<=24*1024*1024,'Exact release preview exceeds output limits')
         return dict(project_id=project_id,site_set_id=site_set_id,release_artifact_id=release_artifact_id,
-                    release_id=release['release_id'],hostname=hostname,html=raw.decode('utf-8'),assets=release['manifest']['assets'])
+                    release_id=release['release_id'],hostname=hostname,html=html,assets=release['manifest']['assets'])

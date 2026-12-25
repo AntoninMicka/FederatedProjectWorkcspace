@@ -50,6 +50,12 @@ class CloudflareUnavailable(RuntimeError):
     """Provider could not be read safely."""
 
 
+class CloudflareRejected(CloudflareUnavailable):
+    def __init__(self,status_code):
+        self.status_code=status_code
+        super().__init__('Cloudflare rejected the request with HTTP '+str(status_code))
+
+
 class CloudflareUnknown(RuntimeError):
     """A mutation may have reached the provider and must not be retried."""
 
@@ -89,6 +95,7 @@ class CloudflareTransport:
             if response.status == 404:
                 return None
             if response.status not in accepted:
+                if response.status in {400,401,403,409,422}:raise CloudflareRejected(response.status)
                 raise CloudflareUnavailable('Cloudflare rejected the request with HTTP '
                                              + str(response.status))
             try:
@@ -135,6 +142,21 @@ class CloudflareTransport:
         return {'exists': True, 'version_id': version_id,
                 'release_sha256': tag if isinstance(tag, str) else None,
                 'deployment_id': deployment.get('id'), 'drifted': False}
+
+    def published_asset(self, hostname, path):
+        """Bounded HTTPS read of a previously verified Custom Domain; no redirects."""
+        require(isinstance(path,str) and path.startswith('/') and not path.startswith('//')
+                and '..' not in path.split('/'), 'Invalid published asset path')
+        connection=http.client.HTTPSConnection(hostname,443,timeout=self.timeout,context=ssl.create_default_context())
+        try:
+            connection.request('GET',path,headers={'Accept-Encoding':'identity','Cache-Control':'no-cache'})
+            response=connection.getresponse();raw=response.read(MAX_ASSET_BYTES+1)
+            if response.status!=200 or len(raw)>MAX_ASSET_BYTES:
+                raise CloudflareUnavailable('Published asset cannot be verified')
+            return raw
+        except (OSError,TimeoutError,http.client.HTTPException) as exc:
+            raise CloudflareUnavailable('Published asset cannot be read') from exc
+        finally:connection.close()
 
     @staticmethod
     def _assets(output, hostnames):
@@ -248,6 +270,7 @@ class PublicationDeployment:
         db.execute('CREATE TABLE IF NOT EXISTS operations ('
                    'operation_id TEXT PRIMARY KEY, request_sha256 TEXT NOT NULL, '
                    'request_json TEXT NOT NULL, state TEXT NOT NULL, receipt_json TEXT, error TEXT)')
+        db.execute('CREATE TABLE IF NOT EXISTS domain_operations (operation_id TEXT PRIMARY KEY, request_json TEXT NOT NULL, state TEXT NOT NULL, receipt_json TEXT)')
         db.commit()
         return db
 
@@ -305,7 +328,7 @@ class PublicationDeployment:
             and not any(char in request['api_token'] for char in '\0\r\n'),
             'Invalid Cloudflare publication binding')
         with self._writer(), self._database() as db:
-            pending = db.execute("SELECT 1 FROM operations WHERE state IN ('prepared','dispatching','unknown') LIMIT 1").fetchone()
+            pending = db.execute("SELECT 1 FROM operations WHERE state IN ('prepared','dispatching','unknown') UNION ALL SELECT 1 FROM domain_operations WHERE state IN ('prepared','dispatching','unknown') LIMIT 1").fetchone()
             require(not pending, 'Resolve the unknown deployment before changing its binding')
             row = db.execute('SELECT revision FROM credentials WHERE portal_id=?', (PORTAL_ID,)).fetchone()
             revision = (row[0] + 1) if row else 1
@@ -358,11 +381,26 @@ class PublicationDeployment:
 
     def _has_pending(self):
         with self._database() as db:
-            return db.execute("SELECT 1 FROM operations WHERE state IN ('prepared','dispatching','unknown') LIMIT 1").fetchone() is not None
+            return db.execute("SELECT 1 FROM operations WHERE state IN ('prepared','dispatching','unknown') UNION ALL SELECT 1 FROM domain_operations WHERE state IN ('prepared','dispatching','unknown') LIMIT 1").fetchone() is not None
 
     def _has_unknown(self):
         with self._database() as db:
             return db.execute("SELECT 1 FROM operations WHERE state IN ('dispatching','unknown') LIMIT 1").fetchone() is not None
+
+    def connection_status(self):
+        """Read provider connectivity without consulting any local release or renderer."""
+        with self._writer():
+            try:
+                binding=self._binding()
+            except FileNotFoundError:
+                return dict(configured=False,state='unconfigured',binding=None,message='Cloudflare připojení zatím není nastavené.')
+            public={key:binding[key] for key in ('portal_id','provider','account_id','worker_name')}
+            try:
+                provider=self.transport.status(binding,self._credential(binding))
+                return dict(configured=True,state='connected' if provider['exists'] else 'missing',binding=public,
+                    provider=provider,message='Připojení ke Cloudflare funguje.' if provider['exists'] else 'Cloudflare je dostupný; zadaný Worker nebyl nalezen.')
+            except (CloudflareUnavailable,ValueError,OSError,sqlite3.Error):
+                return dict(configured=True,state='unavailable',binding=public,message='Připojení ke Cloudflare nyní nelze ověřit. Zkontrolujte síť a oprávnění tokenu.')
 
     def status(self):
         with self._writer():

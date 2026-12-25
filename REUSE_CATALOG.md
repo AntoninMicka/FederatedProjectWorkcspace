@@ -1005,6 +1005,20 @@ explicitní katalogovou projekci a zachovává samostatný verzovaný checkout;
 neprovádí nové licenční ověření externího zdroje. Kontrakty k review:
 [ADR 0091](docs/adr/0091-project-publication-model-a.md).
 
+PUB-CONTENT-01 **reuse/adaptuje** `Sources.import_sources` pro verzované
+redakční podklady, `Workspace.transact` a existující native journal/receipts pro
+kurátorované stránky a modulový sitegen/šablonu pro datově řízený graf webů.
+ZIP adaptér pouze vytváří normalizovaný importní plán; není druhý CMS ani
+publikační oprávnění. Soukromý hlavní intent koordinuje nativní dávky po dvaceti
+zdrojích a stránkové operace s deterministickými ID. Existující web-static
+renderer vrací escaped pre, proto byl pro galerie a společnou navigaci
+**reject**; jeho oddělené schopnosti zůstávají zachované. Bez převzetí externího
+kódu. DNS rozšíření adaptuje stejný privátní provider store a writer lock s oddělenou
+tabulkou intentů, pevné Cloudflare API a samostatný preview/confirm. Nezavádí
+druhý credential store ani klientská oprávnění z pouhé deklarace domény.
+Podrobnosti a recovery:
+[projektové stránky a soukromý náhled](docs/publication-portfolio-preview.md).
+
 M0-06b **reuse** stávající launcher a desktopový kód ve zdrojovém archivu. Samostatný allowlist zdrojové distribuce zahrnuje testy a veřejné dokumenty; užší allowlist Omnia deploye zůstává oddělený, protože nepřenáší celý vývojový balíček. Nezavádí se bundler ani kopie Qt runtime.
 
 M0-07 **adaptuje** existující storage scénáře a fixtures, **reuse** Git/Index/validate_snapshot. Nové případy ověřují konflikt páru obsah/sidecar a sémantickou validaci bez dalšího Git adapteru nebo kopírování cizí synchronizační vrstvy.
@@ -2025,3 +2039,11 @@ Zobrazení dvou dokumentů a další aplikační okno **adaptují** společné
 a stávající Qt profil/interceptor. Druhý panel má vlastní výběr a stránkování,
 nové okno vlastní projekt a editor. **Reject:** druhý backend, kopie editoru
 nebo nový způsob ukládání; souběžné zápisy nadále ověřují očekávaný HEAD.
+
+Publikování jedním potvrzením (`spikes/publication_workflow.py`): **adapt/reuse**
+`ProjectPublications.generate/approve`, nativní Workspace journal a přesné
+release assets; `PublicationMigration._lock/_backup` pro zálohu a jediného
+writera; `PublicationDeployment` pro přesný provider plán, dispatch a unknown
+reconciliation. Nový je pouze privátní koordinující intent se stabilními child
+operation IDs. Důvod: ruční skládání těchto kroků v editoru bránilo použití;
+nevzniká alternativní generátor, Git writer ani transport.

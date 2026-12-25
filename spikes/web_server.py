@@ -463,7 +463,7 @@ class WebHandler(NodeManagementRoutes, DesktopHandler):
         if self.path.startswith('/v1/project-publication/'):
             if not isinstance(request, dict) or not self.server.administration.allowed(self.actor, request.get('project_id')):
                 return self.send_error(403)
-            if not self.path.endswith(('/status', '/preview', '/release-preview', '/candidates')) and not self._can_write(request.get('project_id')):
+            if not self.path.endswith(('/status', '/preview', '/release-preview', '/candidates', '/list')) and not self._can_write(request.get('project_id')):
                 return self.send_error(403)
         if self.path.startswith('/v1/publication-cms/'):
             if not self.server.administration.is_admin(self.actor):

@@ -307,6 +307,14 @@ class PublicationCms:
             if inputs is not None and 'catalog_projection' in inputs:
                 catalog = Path(temp) / 'catalog.json'; catalog.write_bytes(releases.encoded(inputs['catalog_projection']))
                 extra = ['--catalog-projection', str(catalog)]
+            if inputs is not None and 'portfolio_projection' in inputs:
+                portfolio = Path(temp)/'portfolio.json';portfolio.write_bytes(releases.encoded(inputs['portfolio_projection']))
+                asset_root = Path(temp)/'assets-root'
+                for name,encoded in inputs['portfolio_assets'].items():
+                    require(bool(re.fullmatch(r'assets/[a-f0-9]{64}\.png',name)), 'Unsafe portfolio asset path')
+                    import base64
+                    target=asset_root/name;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(base64.b64decode(encoded,validate=True))
+                extra += ['--portfolio-json',str(portfolio),'--portfolio-assets',str(asset_root)]
             env = {'PATH': os.environ.get('PATH', ''), 'LANG': 'C.UTF-8'}
             bootstrap = ('import runpy,sys;root=sys.argv.pop(1);sys.path.insert(0,root);'
                          "runpy.run_module('publication_registry.sitegen',run_name='__main__')")
@@ -317,9 +325,16 @@ class PublicationCms:
             ], cwd=root, env=env, capture_output=True, timeout=30, check=False)
             require(result.returncode == 0, 'CMS module rejected the site configuration')
 
+    @staticmethod
+    def _hostnames(inputs):
+        return inputs.get('routing_hostnames',sorted(item['hostname'] for item in inputs['config']['sites']))
+
+    def _routing_inputs(self,inputs):
+        return self._routing(dict(sites=[dict(hostname=h) for h in self._hostnames(inputs)]))
+
     def _publish_build(self, inputs, digest, output):
-        hostnames = sorted(item['hostname'] for item in inputs['config']['sites'])
-        routing = self._routing(inputs['config'])
+        hostnames = self._hostnames(inputs)
+        routing = self._routing_inputs(inputs)
         require(inputs.get('routing_sha256') == routing, 'Prepared publication routing changed')
         return releases.publish(self._root() / 'publication-releases', digest, output, hostnames, routing)
 
@@ -451,6 +466,9 @@ class PublicationCms:
         _, digest = self._inputs(root, self._config(root), module_version, runtime_revision)
         require(digest == release.manifest['input_digest'], 'Publication inputs changed after generation')
         return release.release_id, release.manifest['hostnames'], release
+
+    def connection_status(self):
+        return self.deployment.connection_status()
 
     def deployment_configure(self, request):
         return self.deployment.configure(request)

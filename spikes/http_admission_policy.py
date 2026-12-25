@@ -154,6 +154,7 @@ PROVIDER_ROUTES = frozenset({
     '/v1/projects/repair/confirm',
     '/v1/projects/repair/preview',
     '/v1/projects/repair/receipt',
+    '/v1/publication-cms/connection/status',
     '/v1/publication-cms/configure',
     '/v1/publication-cms/deployment/configure',
     '/v1/publication-cms/deployment/confirm',
@@ -394,6 +395,18 @@ RESERVED_ROUTES = (PROVIDER_CONTROL_ROUTES | MONITORING_CONTROL_ROUTES | frozens
 # XREF-02 sharing reads/writes two projects per request, so no single project
 # owner covers it; it stays in the conservative serialized application domain.
 APPLICATION_ROUTES = frozenset({
+    '/v1/project-publication/publish/cancel',
+    '/v1/project-publication/publish/pending',
+    '/v1/project-publication/publish/status',
+    '/v1/project-publication/publish/prepare',
+    '/v1/project-publication/publish/confirm',
+    '/v1/project-publication/domains/cancel',
+    '/v1/project-publication/domains/status',
+    '/v1/project-publication/domains/preview',
+    '/v1/project-publication/domains/confirm',
+    '/v1/project-publication/pages/list',
+    '/v1/project-publication/pages/save',
+    '/v1/project-publication/pages/preview',
     # Publication reads multiple projects and node-local intents; retain conservative application ownership.
     '/v1/project-publication/approve',
     '/v1/project-publication/candidates',

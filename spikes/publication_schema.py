@@ -10,6 +10,7 @@ from spikes.reference_schema import _version
 _WRITE = object()
 PREFIX = 'fpw-publication-'
 FIELDS = {
+    'page': 'project_id site_set_id slug hostname title status markdown images related disclosure placement source_pin',
     'site-set': 'project_id title portal_id config renderer template catalog origin',
     'input': 'project_id site_set_id snapshot input_digest',
     'release': 'project_id site_set_id input_id input_digest release_id manifest asset_ids',
@@ -32,7 +33,8 @@ def record(value):
     kind = next((k for k in FIELDS if isinstance(name, str) and name.startswith(PREFIX + k + '-v')), None)
     require(kind is not None, 'Unknown publication schema')
     _version(name, PREFIX + kind + '-', (1,), 'publication')
-    require(set(value) == {'schema', 'id', *FIELDS[kind].split()}, 'Invalid publication record fields')
+    expected={'schema','id',*FIELDS[kind].split()}
+    require(expected<=set(value)<=expected|({'collections'} if kind=='page' else set()),'Invalid publication record fields')
     for key in ('id', 'project_id', 'source_project_id', 'recipient_project_id', 'site_set_id',
                 'input_id', 'release_artifact_id', 'approval_id', 'selection_id', 'operation_id',
                 'approved_by', 'revoked_by', 'generated_by'):
@@ -43,7 +45,20 @@ def record(value):
         if key in value:
             require(isinstance(value[key], str) and len(value[key]) == 64
                     and all(c in '0123456789abcdef' for c in value[key]), 'Invalid publication digest')
-    if kind == 'site-set':
+    if kind == 'page':
+        collections(value.get('collections',[]))
+        require(isinstance(value['slug'],str) and re.fullmatch(r'[a-z0-9][a-z0-9-]{0,62}',value['slug']), 'Invalid page slug')
+        require(value['placement'] in {'page','home','profile','timeline'} and value['disclosure'] in {'candidate','hold'}, 'Invalid page scope')
+        require(isinstance(value['hostname'],str) and re.fullmatch(r'[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]',value['hostname']) and '..' not in value['hostname'], 'Invalid page hostname')
+        for field,limit in [('title',200),('status',512),('markdown',128*1024)]:
+            require(isinstance(value[field],str) and 0<len(value[field])<=limit and '\0' not in value[field], 'Invalid page text')
+        require(isinstance(value['images'],list) and len(value['images'])<=16 and isinstance(value['related'],list) and len(value['related'])<=32 and len(value['related'])==len(set(value['related'])), 'Invalid page media/navigation')
+        require(all(isinstance(x,str) and re.fullmatch(r'[a-z0-9][a-z0-9-]{0,62}',x) for x in value['related']), 'Invalid related page')
+        require(value['source_pin'] is None or isinstance(value['source_pin'],dict), 'Invalid page source pin')
+        for image in value['images']:
+            require(isinstance(image,dict) and set(image)=={'pin','alt','caption','role'} and isinstance(image['pin'],dict), 'Invalid image pin')
+            require(image['role'] in {'hero','gallery'} and all(isinstance(image[k],str) and 0<len(image[k])<=2048 for k in ('alt','caption')), 'Image descriptions are required')
+    elif kind == 'site-set':
         require(value['portal_id'] == 'main' and isinstance(value['title'], str)
                 and 0 < len(value['title']) <= 200, 'Invalid publication site set')
         config = value['config']
@@ -147,6 +162,13 @@ def records(files, entities):
         result[id_] = value
     for value in result.values():
         kind=record(value)
+        if kind=='page':
+            require(value['site_set_id'] in result and result[value['site_set_id']]['schema']==schema('site-set') and result[value['site_set_id']]['project_id']==value['project_id'], 'Page site set is missing')
+            if value['disclosure']=='hold':require(entities[value['id']]['privacy']=='local-only', 'Held pages must stay local-only')
+            roots={s['hostname'] for s in result[value['site_set_id']]['config']['sites']}
+            require((value['hostname'] not in roots) if value['placement']=='page' else (value['hostname'] in roots),'Page placement conflicts with the root domain configuration')
+            others=[p for p in result.values() if p['schema']==schema('page') and p['site_set_id']==value['site_set_id'] and p['id']!=value['id']]
+            require(not any(p['slug']==value['slug'] or p['placement']=='page' and value['placement']=='page' and p['hostname']==value['hostname'] for p in others),'Duplicate page slug or standalone hostname')
         if kind=='site-set':
             template=value['template'];aid=template['artifact_id']
             require(aid in entities and 'file' in entities[aid],'Project template is missing')
@@ -190,5 +212,18 @@ def protect(base, candidate, base_entities, entities, token):
     if changed:
         require(token is _WRITE, 'Publication records require the native publication service')
     for id_ in before:
-        if before[id_]['schema'] != schema('site-set'):
+        if before[id_]['schema'] not in {schema('site-set'),schema('page')}:
             require(after.get(id_) == before[id_], 'Publication evidence and releases are immutable')
+
+
+def collections(value):
+    require(isinstance(value,list) and len(value)<=12,'Too many generated lists')
+    identifiers=set()
+    for item in value:
+        require(isinstance(item,dict) and set(item)=={'id','title','source','kind','sort','limit','layout','include'},'Invalid generated list')
+        require(isinstance(item['id'],str) and re.fullmatch(r'[a-z0-9][a-z0-9-]{0,62}',item['id']) and item['id'] not in identifiers,'Invalid generated list ID');identifiers.add(item['id'])
+        require(isinstance(item['title'],str) and 0<len(item['title'])<=200,'Invalid list title')
+        require(item['source'] in {'pages','outputs','cv','timeline'} and item['kind'] in {'all','sandbox','realized'} and item['sort'] in {'source','title','title-desc','date','date-desc'},'Invalid list source or sort')
+        require(type(item['limit']) is int and 1<=item['limit']<=100 and item['layout'] in {'cards','list','timeline'},'Invalid list presentation')
+        require(isinstance(item['include'],list) and len(item['include'])<=100 and all(isinstance(s,str) and 0<len(s)<=512 for s in item['include']),'Invalid list selection')
+    return value
