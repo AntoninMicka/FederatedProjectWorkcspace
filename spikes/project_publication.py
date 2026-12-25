@@ -67,22 +67,58 @@ class ProjectPublications:
 
     @staticmethod
     def _known(ws, db, head):
-        for (raw,) in db.execute("SELECT record FROM operations WHERE done=1 AND record LIKE '%publication_lifecycle%'"):
-            r = json.loads(raw)
-            if r.get('publication_lifecycle'):
-                require(not ws.git.run('merge-base', '--is-ancestor', r['commit_id'], head, check=False).returncode,
+        known = {}
+        checked = set()
+        for op, raw in db.execute("SELECT id,record FROM operations WHERE done=1 AND record LIKE '%publication_lifecycle%'"):
+            record = json.loads(raw)
+            if not record.get('publication_lifecycle'):
+                continue
+            commit = record['commit_id']
+            if commit not in checked:
+                require(not ws.git.run('merge-base', '--is-ancestor', commit, head, check=False).returncode,
                         'Known publication history is missing; restore project history')
+                checked.add(commit)
+            known[op] = record
+        return known
 
     @staticmethod
-    def _trusted(ws, db, head, value):
+    def _trusted(ws, db, head, value, *, known=None):
         op = value.get('operation_id')
-        if not op: return False
-        row = db.execute('SELECT record FROM operations WHERE id=? AND done=1', (op,)).fetchone()
-        if not row: return False
-        r = json.loads(row[0]); path = f"artifacts/{value['id']}/publication.json"
-        return bool(r.get('publication_lifecycle') and path in r['paths']
-            and not ws.git.run('merge-base', '--is-ancestor', r['commit_id'], head, check=False).returncode
-            and ws.git.snapshot(r['commit_id']).get(path) == releases.encoded(value))
+        if not op:
+            return False
+        if known is None:
+            row = db.execute('SELECT record FROM operations WHERE id=? AND done=1', (op,)).fetchone()
+            if not row:
+                return False
+            record = json.loads(row[0])
+            if not record.get('publication_lifecycle') or ws.git.run(
+                    'merge-base', '--is-ancestor', record['commit_id'], head, check=False).returncode:
+                return False
+        else:
+            # This map belongs only to the current locked, HEAD-pinned read.
+            record = known.get(op)
+            if record is None:
+                return False
+        path = f"artifacts/{value['id']}/publication.json"
+        if path not in record['paths']:
+            return False
+        expected = releases.encoded(value)
+        # Inspect only the attested path. Historical images and unrelated assets
+        # are not evidence for this record; the current full snapshot is still validated.
+        entry = ws.git.run('ls-tree', '-l', '-z', record['commit_id'], '--', path).stdout
+        if not entry:
+            return False
+        entries = list(filter(None, entry.split('\0')))
+        require(len(entries) == 1, 'Invalid publication evidence tree')
+        info, name = entries[0].split('\t', 1)
+        mode, kind, oid, size = info.split()
+        require(name == path and mode in {'100644', '100755'} and kind == 'blob',
+                'Invalid publication evidence entry')
+        require(len(oid) in {40, 64} and all(c in '0123456789abcdef' for c in oid),
+                'Invalid publication evidence object')
+        if int(size) != len(expected) or len(expected) > MAX_FILE:
+            return False
+        return ws.git.run('cat-file', 'blob', oid, binary=True).stdout == expected
 
     def _snapshot(self, pid, *, public_pin=None):
         def authorize():
@@ -95,12 +131,12 @@ class ProjectPublications:
         ws = self.artifacts.workspace(pid); ws.repair_index()
         with ws.journal.lock(shared=True), ws.journal.connect() as db:
             ws._read_shared(db); head = ws.git.head(); committed_project(ws.git, head, pid)
-            self._known(ws, db, head)
+            known = self._known(ws, db, head)
             files = ws.git.snapshot(head); entities = validate_snapshot(files)
             records = schema.records(files, entities)
             require(all(v.get('project_id', v.get('source_project_id')) == pid for v in records.values()),
                     'Publication record belongs to another project')
-            trusted = {id_ for id_, v in records.items() if self._trusted(ws, db, head, v)}
+            trusted = {id_ for id_, v in records.items() if self._trusted(ws, db, head, v, known=known)}
             if public_pin is None: self._authorize(pid)
             require(ws.git.head() == head, 'Publication project changed')
         authorize()

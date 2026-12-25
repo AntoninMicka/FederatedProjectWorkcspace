@@ -269,3 +269,28 @@ class ProjectPublicationTests(unittest.TestCase):
         finally:resume.set();worker.join(15)
         other.join(15);self.assertFalse(worker.is_alive() or other.is_alive());self.assertEqual(errors,[])
         self.assertEqual(results[0]['target']['mode'],'legacy')
+
+    def test_trust_checks_do_not_load_complete_historical_asset_snapshots(self):
+        from unittest.mock import patch
+        from spikes.storage import Git
+        self.generate();_,_,release=self.generate();self.approve(release)
+        head=self.head();original=Git.snapshot;reads=[]
+        def snapshot(git,commit,**kwargs):
+            reads.append(commit)
+            return original(git,commit,**kwargs)
+        with patch.object(Git,'snapshot',snapshot):
+            result=self.service.status(self.pid)
+        self.assertTrue(any(r['approved'] for r in result['releases']))
+        self.assertTrue(reads)
+        self.assertTrue(all(commit==head for commit in reads),reads)
+
+    def test_sparse_evidence_still_requires_exact_native_bytes_and_history(self):
+        _,_,release=self.generate();approval=self.approve(release)['records'][0]
+        state=self.service._snapshot(self.pid);ws=state[0]
+        with ws.journal.lock(shared=True),ws.journal.connect() as db:
+            self.assertTrue(self.service._trusted(ws,db,state[1],approval))
+            self.assertFalse(self.service._trusted(ws,db,state[1],dict(approval,approved_by=str(uuid4()))))
+        # Isolated fixture only: a text-clean rollback must not hide native evidence.
+        ws.git.run('reset','--hard',self.head()+'~1')
+        with self.assertRaisesRegex(ValidationError,'Known publication history is missing'):
+            self.service.status(self.pid)

@@ -2081,3 +2081,12 @@ relativní veřejné cesty mapuje na přesné soubory společné knihovny ve ste
 vydání. Zachovává nativní scoped publish, ověřený baseline manifest a unknown
 recovery. **Reject:** kopírování knihovny do jednotlivých stránek, veřejná proxy
 do Workspace, nové DNS operace a neomezené přesměrování libovolných www hostů.
+
+Pomalé publikování a `server busy`: **adapt/reuse** nativních publikačních
+receipts, Git tree/blob čtení a stávající ochrany historie. Historický důkaz
+ověřuje přesný jediný blob místo plných kopií obrazových snapshotů. Frontend
+adaptuje stávající omezený pre-dispatch retry vzor IDE bridge, ale pouze pro
+publikační facade, s přesně stejným tělem a operation ID. **Reject:** cache
+oprávnění mezi požadavky, vypnutí validace, zvýšení worker limitu, uvolnění
+application lane bez auditu a retry nejasného externího výsledku.
+[Měření a kontrakt](docs/publication-model-a-verification.md#oprava-pomalé-publikace-a-přechodného-server-busy).

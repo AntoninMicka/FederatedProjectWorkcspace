@@ -161,3 +161,36 @@ Přímo přes běžné `./run.sh test` hlavní kopie prošlo všech pět publika
 browser scénářů za 29.254 s. Kód odpovídá dříve ověřené kompletní čtyřshardové
 sadě; mění se umístění pracovní kopie, nikoli implementace. Staré běžící Qt okno
 má kód v paměti, takže UI změna vyžaduje zavření a nové `./run.sh desktop`.
+
+## Oprava pomalé publikace a přechodného server busy
+
+Na projektu Proof of Idea, HEAD
+`31d073c77338ca120de0d59a36bf0246bf430714`, se 19 vydáními trvalo nativní čtení
+stavu 4,892 s. Profil identifikoval 42 úplných Git snapshotů: každé ověření
+historického nativního důkazu znovu načítalo i nesouvisející obrazové assety.
+Stejný dotaz nad stejným HEAD po opravě trval 0,758 s, přibližně 6,5× méně.
+Byla porovnána celá odpověď, nejen počet vydání; zůstala shodná. Jde o lokální
+měření nového procesu, nikoli tvrzení o celkovém čase provider deploymentu.
+
+`ProjectPublications` dál validuje celý aktuální snapshot a všechny známé
+nativní publikační commity proti aktuálnímu HEAD. Pro jednotlivý důkaz čte
+pouze příslušný historický `publication.json`: ověří cestu v native receiptu,
+pravidelný blob, velikost a přesnou shodu bajtů. Mapa ověřených operations
+existuje jen uvnitř jedné zamčené kontroly s připnutým HEAD; není perzistentní
+cache a nenahrazuje journal, privacy, RBAC ani ochranu před rollbackem.
+Regresní test vyžaduje, aby historické asset snapshoty nebyly načítány,
+a ověřuje odmítnutí podvrženého obsahu i rollbacku nativní historie.
+
+Frontend nejvýše třikrát opakuje pouze přesné odmítnutí HTTP 503 s
+`code=server_busy`, textem `server busy` a bez nejasného outcome. Prodlevy jsou
+250/500/1000 ms, tělo včetně operation ID je stejné, celkový deadline se
+neprodlužuje a před opakováním se kontroluje původní projekt/celek/doména.
+Timeout, transportní chyba, resource busy s unknown outcome ani jiná odpověď
+se automaticky neopakuje. HTTP application lane, worker limit a nativní writer
+zůstávají beze změny. Vyčerpaný retry popisuje jen nespouštěný požadavek,
+nikoli celkový stav předchozího publikování.
+
+Zápisové a crash boundaries se přebírají z ADR 0091: tato změna optimalizuje
+čtení důkazů a obsluhu odmítnutí před dispatch, nevytváří další persistentní
+vrstvu ani opakování externího účinku. Běžící desktopový proces načte backend
+a nové UI po restartu; samotný refresh stránky starý Python proces neaktualizuje.

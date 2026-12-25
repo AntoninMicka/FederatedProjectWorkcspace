@@ -2418,7 +2418,7 @@ async function projectRequest(path,body,timeout=60000){
    }throw error;}
   if(path==='/v1/projects/open'&&result&&typeof result==='object'&&response.fpwAdmissionTiming)try{Object.defineProperty(result,'fpwAdmissionTiming',{value:response.fpwAdmissionTiming});}catch(error){}
   if(!response.ok){const error=new Error(result.error || 'Požadavek byl odmítnut.');
-   error.status=response.status;error.diagnostic=result.diagnostic;error.privacyConflict=result.privacy_conflict;
+   error.status=response.status;error.code=result.code;error.diagnostic=result.diagnostic;error.privacyConflict=result.privacy_conflict;
    error.outcome=result.outcome;error.retry=result.retry;throw error;}
   return result;
  }finally{if(!monitorRequest)scheduleBackendStateRefresh();if(typeof taskWorkActivityFinished==='function')taskWorkActivityFinished(path);}

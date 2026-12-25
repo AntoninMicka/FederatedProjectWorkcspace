@@ -73,9 +73,24 @@ const publicationOriginalSettings=openSettings;
 openSettings=function(...args){publicationReset();return publicationOriginalSettings(...args);};
 function publicationScope(){if(!publicationContext||activeProject?.id!==publicationContext.pid)throw Error('Znovu otevřete weby správného projektu.');return publicationContext;}
 async function publicationRequest(action,body={}){
- const ctx=publicationScope();const result=await projectRequest('/v1/project-publication/'+action,{project_id:ctx.pid,...body},120000);
- if((action.startsWith('domains/')||['preview','release-preview','pages/preview','publish/prepare'].includes(action))&&body.hostname&&ctx.selectedHost!==body.hostname)throw Error('Vybraná doména se změnila.');
- if(publicationContext!==ctx||activeProject?.id!==ctx.pid||body.site_set_id&&ctx.site?.id!==body.site_set_id)throw Error('Projekt nebo publikační celek se změnil; starý výsledek nebyl přenesen.');return result;
+ const ctx=publicationScope(),request=structuredClone({project_id:ctx.pid,...body}),deadline=Date.now()+120000;
+ const domainAction=action.startsWith('domains/')||['preview','release-preview','pages/preview','publish/prepare'].includes(action);
+ const checkScope=()=>{
+  if(publicationContext!==ctx||activeProject?.id!==ctx.pid||request.site_set_id&&ctx.site?.id!==request.site_set_id)throw Error('Projekt nebo publikační celek se změnil; starý výsledek nebyl přenesen.');
+  if(domainAction&&request.hostname&&ctx.selectedHost!==request.hostname)throw Error('Vybraná doména se změnila.');
+ };
+ let result;
+ for(let attempt=0;;attempt++){
+  checkScope();
+  try{result=await projectRequest('/v1/project-publication/'+action,request,Math.max(1,deadline-Date.now()));break;}
+  catch(error){
+   const notStarted=error?.status===503&&error.code==='server_busy'&&error.message==='server busy'&&(!error.outcome||error.outcome==='not-started');
+   if(!notStarted)throw error;
+   if(attempt>=3||Date.now()+[250,500,1000][attempt]>=deadline){error.message='Server je stále obsazený. Tento požadavek nebyl spuštěn; zkuste jej po dokončení běžící operace.';throw error;}
+   await new Promise(resolve=>setTimeout(resolve,[250,500,1000][attempt]));
+  }
+ }
+ checkScope();return result;
 }
 function publicationMessage(error){publicationStatus.textContent=error.message||String(error);}
 function publicationShow(site){
