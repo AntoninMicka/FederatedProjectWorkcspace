@@ -30,7 +30,7 @@ MAX_ASSETS = 1000
 MAX_ASSET_BYTES = 25 * 1024 * 1024
 ACCOUNT_ID = re.compile(r'[0-9a-f]{32}')
 WORKER_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,62}')
-WORKER_SCRIPT = '''const HOSTS = new Set(__HOSTS__);
+WORKER_SCRIPT = r'''const HOSTS = new Set(__HOSTS__);
 export default {
   async fetch(request, env) {
     if (request.method !== "GET" && request.method !== "HEAD")
@@ -40,7 +40,15 @@ export default {
     if (!HOSTS.has(hostname)) return new Response("Unknown host", {status: 404});
     const path = url.pathname === "/" ? "/index.html" : url.pathname;
     const assetUrl = new URL("/" + hostname + path, url.origin);
-    return env.ASSETS.fetch(new Request(assetUrl, {method: request.method, headers: request.headers}));
+    const response = await env.ASSETS.fetch(new Request(assetUrl, {method: request.method, headers: request.headers}));
+    if (/^\/artifacts\/[0-9a-f-]{36}\/latest\.json$/.test(path)) {
+      const headers = new Headers(response.headers);
+      headers.set("Access-Control-Allow-Origin", "*");
+      headers.set("Cache-Control", "no-store");
+      headers.set("X-Content-Type-Options", "nosniff");
+      return new Response(response.body, {status: response.status, headers});
+    }
+    return response;
   }
 };
 '''

@@ -2047,3 +2047,15 @@ writera; `PublicationDeployment` pro přesný provider plán, dispatch a unknown
 reconciliation. Nový je pouze privátní koordinující intent se stabilními child
 operation IDs. Důvod: ruční skládání těchto kroků v editoru bránilo použití;
 nevzniká alternativní generátor, Git writer ani transport.
+
+## Sdílená knihovna publikačních prvků
+
+**Reuse/adapt:** `ProjectPublications._write/_replay`, Workspace CAS/journal,
+uzavřený publication schema validator, redakční PNG zdroje a jejich limity,
+`PublicationWorkflow`, scope jednoho hostname a zachování aktivního vydání,
+Worker Static Assets routing a projektový doménový editor. Nové sdílené záznamy
+zůstávají projektovými artefakty; veřejný JSON vzniká až v přesném vydání.
+**Reject:** paralelní CMS DB, živé veřejné čtení privátního Workspace, kopírování
+textů mezi weby a vykonávání libovolného HTML/JS uloženého v prvku. Soukromá
+inventura byla zkontrolována; externí kód ani assety se nepřenášely.
+Rozsah a recovery: [sdílený obsah](docs/publication-shared-content.md).

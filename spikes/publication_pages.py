@@ -114,14 +114,21 @@ class PublicationPages:
         entry=next((p['hostname'] for p in pages if p['placement']=='home'),site['config']['sites'][0]['hostname'] if mode=='candidate' else pages[0]['hostname'])
         snapshot.update(catalog_projection=catalog,portfolio_projection=dict(mode=mode,pages=pages,entry_host=entry),portfolio_assets=assets)
         require(len(assets)<=128 and sum(len(base64.b64decode(v)) for v in assets.values())<=releases.MAX_RELEASE,'Site graph assets exceed limits')
+        if mode=='candidate':
+            from spikes.publication_shared import SharedContent
+            shared=SharedContent(service).projection(state,site)
+            if shared:snapshot['shared_content']=shared
         input_identity={k:v for k,v in snapshot.items() if k!='portfolio_assets'}
         require(len(releases.encoded(input_identity))<=MAX_FILE,'Site graph descriptor exceeds limits')
         hosts=sorted({p['hostname'] for p in pages}|({s['hostname'] for s in site['config']['sites']} if mode=='candidate' else set()))
+        if snapshot.get('shared_content'):hosts=sorted(set(hosts)|{snapshot['shared_content']['hostname']})
         require(len(hosts)<=32,'Site graph supports at most 32 total domains')
         if hostname is not None:
             require(hostname in hosts,'Preview domain is outside the selected disclosure mode');entry=hostname
         with tempfile.TemporaryDirectory(prefix='portfolio-preview-',dir=service.cms._root()) as t:
             output=Path(t)/'sites';service.cms._run(root,releases.encoded(site['config']),output,inputs=snapshot)
+            if snapshot.get('shared_content'):
+                SharedContent(service).render(output,snapshot,preview=True)
             files=releases.files(output,hosts)
             preview_digest=releases.digest(releases.encoded(input_identity))
             routing=releases.digest(releases.encoded(dict(hostnames=hosts,entry_host=entry,preview_only=True)))
@@ -143,6 +150,19 @@ class PublicationPages:
         hosts=sorted(p.split('/')[0] for p in files if p.endswith('/index.html'))
         require(entry in hosts,'Preview entry page is missing')
         text=files[entry+'/index.html'].decode()
+        # Release previews resolve mutable references from this release's frozen files.
+        from spikes.publication_shared import SharedContent
+        from spikes.metadata import parse_json
+        def shared_block(match):
+            tag,attributes,url=match.group(1),match.group(2),match.group(3)
+            address=urlsplit(url);key=address.hostname+address.path
+            if key not in files:return match.group(0)
+            item=parse_json(files[key],MAX_FILE)
+            if item['kind']=='logo':
+                image=urlsplit(item['payload']['src']);raw=files.get(image.hostname+image.path)
+                if raw is not None:item['payload']['src']='data:image/png;base64,'+base64.b64encode(raw).decode()
+            return '<'+tag+attributes+'>'+SharedContent.static(item)+'</'+tag+'>'
+        text=re.sub(r'<(header|footer|div|section)([^>]* data-shared-url="([^"]+)"[^>]*)>.*?</\1>',shared_block,text,flags=re.S)
         styles=''.join(re.findall(r'<style[^>]*>.*?</style>',text,re.S))
         body=re.search(r'<body[^>]*>(.*?)</body>',text,re.S).group(1)
         body=re.sub(r'<script\b[^>]*>.*?</script>','',body,flags=re.S|re.I)

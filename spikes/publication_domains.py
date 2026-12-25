@@ -47,6 +47,9 @@ class PublicationDomains:
         self.service._authorize(pid,manage=True);self.service._admin()
         state,site=self.service._site(pid,sid)
         hosts={s['hostname'] for s in site['config']['sites']}|{p['hostname'] for p in state[4].values() if p['schema']==schema.schema('page') and p['site_set_id']==sid and p['disclosure']=='candidate'}
+        from spikes.publication_shared import SharedContent
+        shared=SharedContent(self.service).projection(state,site)
+        if shared:hosts.add(shared['hostname'])
         require(hostname in hosts,'Domain is not an active candidate of this project')
         try:binding=self.deployment._binding()
         except FileNotFoundError:

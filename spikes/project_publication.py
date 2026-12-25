@@ -308,6 +308,13 @@ class ProjectPublications:
             snapshot['routing_hostnames']=sorted({s['hostname'] for s in site['config']['sites']}|{p['hostname'] for p in pages})
             require(len(snapshot['routing_hostnames'])<=32,'A release supports at most 32 domains')
             snapshot['routing_sha256']=self.cms._routing_inputs(snapshot)
+        from spikes.publication_shared import SharedContent
+        shared=SharedContent(self).projection(state,site)
+        if shared:
+            snapshot['shared_content']=shared
+            snapshot['routing_hostnames']=sorted(set(self.cms._hostnames(snapshot))|{shared['hostname']})
+            require(len(snapshot['routing_hostnames'])<=32,'A release supports at most 32 domains')
+            snapshot['routing_sha256']=self.cms._routing_inputs(snapshot)
         if publication_scope is not None:
             require(isinstance(publication_scope,dict) and set(publication_scope)=={'hostname','baseline_release_id'},
                     'Invalid single-domain publication scope')
@@ -335,6 +342,8 @@ class ProjectPublications:
         _, _, root, _, _ = self._module()
         with tempfile.TemporaryDirectory(prefix='publication-project-preview-', dir=self.cms._root()) as t:
             output = Path(t)/'sites'; self.cms._run(root, releases.encoded(site['config']), output, inputs=self._render_inputs(snapshot))
+            from spikes.publication_shared import SharedContent
+            SharedContent(self).render(output,snapshot,preview=True)
             require(hostname in self.cms._hostnames(snapshot), 'Unknown publication hostname')
             html = releases.read_file(output/hostname/'index.html', 1024*1024).decode('utf-8')
             contents=releases.files(output,self.cms._hostnames(snapshot))
@@ -386,6 +395,8 @@ class ProjectPublications:
             with tempfile.TemporaryDirectory(prefix='publication-project-build-', dir=self.cms._root()) as t:
                 output = Path(t)/'sites'
                 self.cms._run(root, releases.encoded(snapshot['config']), output, inputs=self._render_inputs(snapshot))
+                from spikes.publication_shared import SharedContent
+                SharedContent(self).render(output,snapshot)
                 if 'publication_scope' in snapshot:
                     import shutil
                     scope=snapshot['publication_scope']; host=scope['hostname']
@@ -455,6 +466,7 @@ class ProjectPublications:
                 'Public catalog permissions or inputs changed')
         current=self._inputs(release['project_id'],release['site_set_id'])[2]
         require(current.get('portfolio_projection')==inputs.get('portfolio_projection') and current.get('portfolio_asset_pins')==inputs.get('portfolio_asset_pins') and current['context'].get('editorial_pages')==context.get('editorial_pages') and self.cms._hostnames(current)==inputs.get('draft_routing_hostnames',self.cms._hostnames(inputs)),'Editorial pages, images or list rules changed after generation')
+        require(current.get('shared_content')==inputs.get('shared_content'),'Shared library changed after generation')
         if 'publication_scope' in inputs:
             scope=inputs['publication_scope'];baseline=scope['baseline_manifest'];host=scope['hostname']
             preserved=[a for a in release['manifest']['assets'] if a['path'].split('/')[0]!=host]
@@ -512,6 +524,9 @@ class ProjectPublications:
         self._admin(); self._authorize(request['project_id'], manage=True)
         state, site = self._site(request['project_id'], request['site_set_id'])
         hosts={s['hostname'] for s in site['config']['sites']}|{p['hostname'] for p in state[4].values() if p['schema']==schema.schema('page') and p['site_set_id']==site['id'] and p['disclosure']=='candidate'}
+        from spikes.publication_shared import SharedContent
+        shared=SharedContent(self).projection(state,site)
+        if shared:hosts.add(shared['hostname'])
         require(sorted(set(request['allowed_hostnames'])) == sorted(hosts),
                 'Target hosts must match the complete site set')
         with self.cms.deployment._writer(), self.cms._writer():
@@ -652,7 +667,7 @@ class ProjectPublications:
         raw=files[f"artifacts/{aid}/{entities[aid]['file']}"]
         require(len(raw)<=1024*1024,'Release preview exceeds size limit')
         html=raw.decode('utf-8')
-        if 'portfolio_projection' in records[release['input_id']]['snapshot']:
+        if {'portfolio_projection','shared_content'} & records[release['input_id']]['snapshot'].keys():
             from spikes.publication_pages import PublicationPages
             contents={}
             for path,asset_id in release['asset_ids'].items():

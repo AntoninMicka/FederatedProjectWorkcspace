@@ -404,6 +404,10 @@ APPLICATION_ROUTES = frozenset({
     '/v1/project-publication/domains/status',
     '/v1/project-publication/domains/preview',
     '/v1/project-publication/domains/confirm',
+    # Shared content uses native Workspace writes and the publication owner.
+    '/v1/project-publication/shared/list',
+    '/v1/project-publication/shared/save',
+    '/v1/project-publication/shared/configure',
     '/v1/project-publication/pages/list',
     '/v1/project-publication/pages/save',
     '/v1/project-publication/pages/preview',

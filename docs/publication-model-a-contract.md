@@ -145,3 +145,13 @@ přesný seznam kořenových a candidate adres. Hold je samostatný lokální n�
 ne veřejný release. Po změně stránek, seznamů, obrazu či privacy je nutné nové
 sestavení a kontrola před schválením. Schválení zveřejňuje pouze přesné odvozené
 assets; produkční cutover a DNS operace se potvrzují odděleně.
+
+## Dynamická knihovna sdílených prvků
+
+[Hlavičky, zápatí, loga a seznamy](publication-shared-content.md) mají stabilní
+identity a vlastní obsahovou doménu. Stránky načítají aktuální zveřejněnou
+projekci za běhu; změna obsahu vyžaduje publikovat knihovnu, změna přiřazení
+prvku také příslušnou stránku. Manifest vydání popisuje přesné soubory včetně
+loaderu a JSON, nikoli neměnný budoucí vzhled stránky s dynamickými referencemi.
+Historie prvku je volitelná a není veřejným endpointem. Aktualizace knihovny
+zachová ostatní publikované domény ze stávajícího přesného vydání.

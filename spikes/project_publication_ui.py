@@ -297,3 +297,7 @@ from spikes.publication_workspace_ui import HTML as WORKSPACE_HTML, CSS as WORKS
 HTML += WORKSPACE_HTML
 CSS += WORKSPACE_CSS
 JS += WORKSPACE_JS
+
+from spikes.publication_shared_ui import HTML as SHARED_HTML, JS as SHARED_JS
+HTML += SHARED_HTML
+JS += SHARED_JS

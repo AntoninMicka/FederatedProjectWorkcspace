@@ -10,6 +10,8 @@ from spikes.reference_schema import _version
 _WRITE = object()
 PREFIX = 'fpw-publication-'
 FIELDS = {
+    'shared-library': 'project_id site_set_id hostname bindings',
+    'shared-item': 'project_id site_set_id title kind versioned revision payload history',
     'page': 'project_id site_set_id slug hostname title status markdown images related disclosure placement source_pin',
     'site-set': 'project_id title portal_id config renderer template catalog origin',
     'input': 'project_id site_set_id snapshot input_digest',
@@ -45,7 +47,10 @@ def record(value):
         if key in value:
             require(isinstance(value[key], str) and len(value[key]) == 64
                     and all(c in '0123456789abcdef' for c in value[key]), 'Invalid publication digest')
-    if kind == 'page':
+    if kind in {'shared-library','shared-item'}:
+        from spikes.publication_shared import validate_record
+        validate_record(value, kind)
+    elif kind == 'page':
         collections(value.get('collections',[]))
         require(isinstance(value['slug'],str) and re.fullmatch(r'[a-z0-9][a-z0-9-]{0,62}',value['slug']), 'Invalid page slug')
         require(value['placement'] in {'page','home','profile','timeline'} and value['disclosure'] in {'candidate','hold'}, 'Invalid page scope')
@@ -162,6 +167,11 @@ def records(files, entities):
         result[id_] = value
     for value in result.values():
         kind=record(value)
+        if kind in {'shared-library','shared-item'}:
+            site=result.get(value['site_set_id'])
+            require(site and site['schema']==schema('site-set') and site['project_id']==value['project_id'], 'Shared library site set is missing')
+            from spikes.publication_shared import validate_links
+            validate_links(value, result, entities)
         if kind=='page':
             require(value['site_set_id'] in result and result[value['site_set_id']]['schema']==schema('site-set') and result[value['site_set_id']]['project_id']==value['project_id'], 'Page site set is missing')
             if value['disclosure']=='hold':require(entities[value['id']]['privacy']=='local-only', 'Held pages must stay local-only')
@@ -212,7 +222,7 @@ def protect(base, candidate, base_entities, entities, token):
     if changed:
         require(token is _WRITE, 'Publication records require the native publication service')
     for id_ in before:
-        if before[id_]['schema'] not in {schema('site-set'),schema('page')}:
+        if before[id_]['schema'] not in {schema('site-set'),schema('page'),schema('shared-library'),schema('shared-item')}:
             require(after.get(id_) == before[id_], 'Publication evidence and releases are immutable')
 
 

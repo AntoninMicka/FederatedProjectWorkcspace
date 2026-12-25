@@ -227,3 +227,24 @@ neměnného lokálního vydání. Provider version/deployment/tag musí zůstat 
 před i po čtení a také při následném preview/dispatch. Bez přesné bajtové shody
 se žádný web nepřepíše. Providerový souběh po posledním ověření zůstává stejným
 omezením jako u původního adaptéru; nejde o globální provider CAS.
+
+## Rozšíření: dynamicky sdílené prvky
+
+Přímé zadání uživatele doplňuje knihovnu hlaviček, zápatí, log a seznamů na
+samostatné obsahové doméně. Stránky načítají nejnovější zveřejněnou projekci
+přes stabilní identitu prvku; nové vydání každé používající stránky není při
+změně obsahu potřeba. Uchovávání verzí je vlastnost prvku, nikoli povinnost;
+interní Git historie zůstává zachovaná i u neverzovaných prvků.
+
+Tím se výslovně rozšiřuje kontrakt přesného vydání: manifest stále určuje
+přesné nasazované bajty, zatímco běhový vzhled stránky smí záviset na explicitně
+vybraných měnitelných veřejných referencích. Aktualizace knihovny má vlastní
+schválení a potvrzení deploymentu a zachovává bajty ostatních domén z aktivního
+vydání. Změna přiřazení prvku vyžaduje nové vydání používající stránky.
+Není přidána přímá veřejná cesta do projektového Gitu nebo privátního backendu.
+
+[Kontrakt knihovny](../publication-shared-content.md) popisuje uzavřená schémata,
+cache, interval načítání, historii, práva a neatomické první propojení webů.
+Projektové CAS/journal a existující provider recovery zůstávají beze změny;
+připravený build navíc kontroluje revizi hostitelského sdíleného rendereru.
+Implementace ve větvi není důkaz živého DNS, deploymentu ani lidské akceptace.
