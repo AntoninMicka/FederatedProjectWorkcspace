@@ -94,7 +94,7 @@ class PublicationPages:
                 images.append(dict(path=name,**{k:image[k] for k in ('alt','caption','role')}))
             pages.append(dict(collections=value.get('collections',[]),**{k:value[k] for k in ('slug','hostname','title','status','markdown','related','disclosure','placement')},images=images))
             proof.append(dict(page_id=value['id'],sha256=releases.digest(releases.encoded(value)),metadata_sha256=releases.digest(releases.encoded(state[3][value['id']]))))
-        require(len(assets)<=128 and sum(len(base64.b64decode(v)) for v in assets.values())<=16*1024*1024,'Site graph assets exceed limits')
+        require(len(assets)<=128 and sum(len(base64.b64decode(v)) for v in assets.values())<=releases.MAX_RELEASE,'Site graph assets exceed limits')
         return pages,assets,asset_pins,proof
 
     def preview(self,project_id,site_set_id,mode='candidate',hostname=None):
@@ -113,7 +113,7 @@ class PublicationPages:
             context=dict(project_id=project_id,site_set_id=site_set_id,project_head=state[1],pages=proof,mode=mode,public_selections=pins))
         entry=next((p['hostname'] for p in pages if p['placement']=='home'),site['config']['sites'][0]['hostname'] if mode=='candidate' else pages[0]['hostname'])
         snapshot.update(catalog_projection=catalog,portfolio_projection=dict(mode=mode,pages=pages,entry_host=entry),portfolio_assets=assets)
-        require(len(assets)<=128 and sum(len(base64.b64decode(v)) for v in assets.values())<=16*1024*1024,'Site graph assets exceed limits')
+        require(len(assets)<=128 and sum(len(base64.b64decode(v)) for v in assets.values())<=releases.MAX_RELEASE,'Site graph assets exceed limits')
         input_identity={k:v for k,v in snapshot.items() if k!='portfolio_assets'}
         require(len(releases.encoded(input_identity))<=MAX_FILE,'Site graph descriptor exceeds limits')
         hosts=sorted({p['hostname'] for p in pages}|({s['hostname'] for s in site['config']['sites']} if mode=='candidate' else set()))

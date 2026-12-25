@@ -74,3 +74,10 @@ lze upravovat i přes autorizované webové UI.
 Připojení poskytovatele se ověřuje samostatným read-only endpointem
 `/v1/publication-cms/connection/status`, bez generování nebo resolvování vydání.
 Úspěšné připojení není schválení obsahu ani potvrzení nasazení nové verze.
+
+Redakční galerie používá pro součet unikátních PNG stejný rozpočtový strop jako
+neměnné vydání (`publication_release.MAX_RELEASE`, nyní 25 MiB). Samostatný
+obrázek zůstává omezený na 8 MiB a 4096 × 4096 px. Konečný součet všech HTML
+a assetů nadále ověřuje manifest celého vydání; přidání galerie tento limit
+nezvyšuje. Tím může běžná stránka doplnit ilustrace i tehdy, když ostatní stránky
+již dohromady využívají přes 12 MiB obrázků.
