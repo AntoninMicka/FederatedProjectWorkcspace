@@ -49,7 +49,7 @@ class SharedContentTests(unittest.TestCase):
         _,_,release=self.generate();state=self.service._snapshot(self.pid)
         _,_,materialized=self.service._materialize_release(state,release);files=dict(materialized.contents)
         html=files['proofofidea.cz/index.html'].decode()
-        self.assertIn('data-shared-url="https://content.example.cz/artifacts/'+req['item_id']+'/latest.json"',html)
+        self.assertIn('data-shared-url="/_shared/content.example.cz/artifacts/'+req['item_id']+'/latest.json"',html)
         self.assertIn("cache:'no-store'",html);self.assertNotIn('Shared heading',html)
         public=json.loads(files['content.example.cz/artifacts/'+req['item_id']+'/latest.json'])
         self.assertEqual(public['payload']['text'],'Shared heading');self.assertNotIn('history',public)
@@ -152,7 +152,7 @@ class SharedContentTests(unittest.TestCase):
         self.assertIn('proofofidea.cz',SharedContent(self.service).list(self.pid,self.sid)['items'][0]['used_by'])
         self.assertNotIn('another.example',SharedContent(self.service).list(self.pid,self.sid)['items'][0]['used_by'])
         _,_,release=self.generate();files=dict(self.service._materialize_release(self.service._snapshot(self.pid),release)[2].contents)
-        self.assertIn(b'https://content.example.cz/layout.css',files['another.example/index.html'])
+        self.assertIn(b'/_shared/content.example.cz/layout.css',files['another.example/index.html'])
         self.assertNotIn(b'body{color:black}',files['another.example/index.html'])
         self.assertIn(b'PUBLIC_CANDIDATE',files['another.example/index.html'])
         directory=json.loads(files['content.example.cz/artifacts/'+generated_id(self.sid,'directory')+'/latest.json'])
@@ -188,3 +188,14 @@ class SharedContentTests(unittest.TestCase):
         with self.assertRaises(ValidationError):selected_article(html,'missing')
         req,_=self.page();self.configure(layout='generic')
         with self.assertRaises(ValidationError):self.configure(layout='generic',content_pages={'proofofidea.cz':req['page_id']})
+
+    def test_publishing_dependent_page_requires_existing_shared_files(self):
+        header,_=self.item();self.configure(header['item_id'],layout='generic')
+        with self.assertRaisesRegex(ValidationError,'shared library'):
+            self.service._inputs(self.pid,self.sid,dict(hostname='proofofidea.cz',baseline_release_id=None))
+        _,_,baseline=self.generate()
+        self.service._inputs(self.pid,self.sid,dict(hostname='proofofidea.cz',baseline_release_id=baseline['release_id']))
+        other,_=self.item(title='Unpublished shared header')
+        self.configure(other['item_id'],layout='generic')
+        with self.assertRaisesRegex(ValidationError,'shared library'):
+            self.service._inputs(self.pid,self.sid,dict(hostname='proofofidea.cz',baseline_release_id=baseline['release_id']))

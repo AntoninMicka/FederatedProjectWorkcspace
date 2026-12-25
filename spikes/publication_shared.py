@@ -246,12 +246,12 @@ class SharedContent:
                     main_text=re.sub(r'<h2>(.*?)</h2>',r'<h1>\1</h1>',main_text,count=1,flags=re.S)
                 title=re.search(r'<title[^>]*>.*?</title>',html,re.S|re.I)
                 description=re.search(r'<meta\b[^>]*name=[\"\']description[\"\'][^>]*>',html,re.I)
-                styles='<style>'+LAYOUT_CSS+'</style>' if preview else '<link rel="stylesheet" href="https://'+host+'/layout.css">'
+                styles='<style>'+LAYOUT_CSS+'</style>' if preview else '<link rel="stylesheet" href="/_shared/'+host+'/layout.css">'
                 html='<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+(title[0] if title else '<title>'+escape(hostname)+'</title>')+(description[0] if description else '')+styles+'</head><body class="shared-layout"><a class="skip-link" href="#page-content">Přejít na obsah</a><main id="page-content">'+main_text+'</main></body></html>'
             for slot in ('logo','header','navigation','lists','footer'):
                 for aid in slots.get(slot,[]):
                     tag={'header':'header','footer':'footer','logo':'div','navigation':'nav','lists':'section'}[slot]
-                    url='https://'+host+'/artifacts/'+aid+'/latest.json'
+                    url='/_shared/'+host+'/artifacts/'+aid+'/latest.json'
                     body=self.static(previews[aid]) if preview else 'Načítání sdíleného obsahu…'
                     block='<'+tag+(' aria-label="Weby a poddomény"' if slot=='navigation' else '')+' data-shared-url="'+escape(url,quote=True)+'" data-shared-kind="'+items[aid]['kind']+'" aria-live="polite">'+body+'</'+tag+'>'
                     pattern=r'<'+tag+r'\b[^>]*>.*?</'+tag+r'\s*>'
@@ -280,7 +280,7 @@ async function load(el){const generation=(generations.get(el)||0)+1;generations.
  if(!response.ok)throw Error('HTTP');const value=await response.json();if(value.kind!==el.dataset.sharedKind)throw Error('Type');
  if(generations.get(el)!==generation)return;
  const p=value.payload,fragment=document.createDocumentFragment();
- if(value.kind==='logo'){const img=document.createElement('img');img.src=safe(p.src);img.alt=p.alt;img.style.maxWidth='100%';img.style.maxHeight='120px';if(p.url){const a=document.createElement('a');a.href=safe(p.url);a.append(img);fragment.append(a);}else fragment.append(img);}
+ if(value.kind==='logo'){const img=document.createElement('img');const image=new URL(safe(p.src));const shared=new URL(el.dataset.sharedUrl,location.href).pathname.match(/^\/_shared\/([^/]+)\//);img.src=shared&&image.hostname===shared[1]&&/^\/assets\/[0-9a-f]{64}\.png$/.test(image.pathname)?'/_shared/'+shared[1]+image.pathname:image.href;img.alt=p.alt;img.style.maxWidth='100%';img.style.maxHeight='120px';if(p.url){const a=document.createElement('a');a.href=safe(p.url);a.append(img);fragment.append(a);}else fragment.append(img);}
  else{if(p.text){const text=document.createElement('p');text.textContent=p.text;fragment.append(text);}const ul=document.createElement('ul');for(const item of p.items){const li=document.createElement('li'),a=document.createElement('a');a.href=safe(item.url);a.textContent=item.label;li.append(a);if(item.description)li.append(document.createTextNode(' '+item.description));ul.append(li);}fragment.append(ul);}
  el.replaceChildren(fragment);el.removeAttribute('data-shared-error');
  }catch(_){if(generations.get(el)!==generation)return;el.textContent='Sdílený obsah je nyní nedostupný.';el.setAttribute('data-shared-error','true');}}
@@ -323,3 +323,12 @@ def selected_article(html, slug):
     parser=Article();parser.feed(html)
     require(parser.result is not None,'Selected root content was not rendered')
     return parser.result
+
+
+def shared_asset_key(url):
+    """Resolve public canonical or same-origin shared URLs against a manifest."""
+    address=urlsplit(url)
+    if address.scheme in {'http','https'} and address.hostname:return address.hostname+address.path
+    if not address.scheme and not address.netloc and address.path.startswith('/_shared/'):
+        return address.path[len('/_shared/'):]
+    return None

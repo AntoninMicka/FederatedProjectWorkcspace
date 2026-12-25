@@ -323,6 +323,11 @@ class ProjectPublications:
             snapshot['draft_routing_hostnames']=self.cms._hostnames(snapshot)
             baseline=publication_scope['baseline_release_id']
             old=releases.verify(self.cms._root()/'publication-releases'/baseline,baseline) if baseline else None
+            if shared and host!=shared['hostname']:
+                required={shared['hostname']+'/artifacts/'+aid+'/latest.json' for ids in shared['bindings'].get(host,{}).values() for aid in ids}
+                if shared.get('layout')=='generic':required.add(shared['hostname']+'/layout.css')
+                available={asset['path'] for asset in old.manifest['assets']} if old else set()
+                require(required<=available,'Publish the shared library before pages that depend on it')
             snapshot['publication_scope']=dict(publication_scope,baseline_manifest=old.manifest if old else None)
             snapshot['routing_hostnames']=sorted({host}|(set(old.manifest['hostnames']) if old else set()))
             snapshot['routing_sha256']=self.cms._routing_inputs(snapshot)

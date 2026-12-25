@@ -109,3 +109,40 @@ class SharedContentBrowserTests(unittest.TestCase):
                 page.fill('#publication-page-title','A simple page');page.fill('#publication-page-description','Short summary');page.fill('#publication-page-markdown','Only a title, description and plain text.')
                 page.click('#publication-page-save');page.wait_js("!publicationContext.pageDirty && publicationContext.pageData.pages.some(p=>p.hostname==='new.proofofidea.cz')",'new simple page saved')
                 self.assertEqual(page.exceptions,[])
+
+    def test_existing_www_aliases_redirect_only_to_published_canonical_hosts(self):
+        from spikes.publication_cloudflare import WORKER_SCRIPT
+        worker=WORKER_SCRIPT.replace('__HOSTS__',json.dumps(['proofofidea.cz','antoninmicka.cz','tonymicka.cz'])).replace('export default {','const worker = {')
+        with BrowserPage() as page:
+            page.wait_idle()
+            result=page.evaluate('(async()=>{'+worker+"let assetCalls=0;const env={ASSETS:{fetch:async()=>{assetCalls++;return new Response('asset');}}};const results=[];for(const host of ['www.proofofidea.cz','www.antoninmicka.cz','www.tonymicka.cz','www.unknown.example','proofofidea.cz']){const response=await worker.fetch(new Request('https://'+host+'/projects/?view=all'),env);results.push({host,status:response.status,location:response.headers.get('Location')});}return {results,assetCalls};})()")
+            for row in result['results'][:3]:
+                self.assertEqual(row['status'],308)
+                self.assertEqual(row['location'],'https://'+row['host'][4:]+'/projects/?view=all')
+            self.assertEqual(result['results'][3]['status'],404)
+            self.assertEqual(result['results'][4]['status'],200)
+            self.assertEqual(result['assetCalls'],1)
+            limited=WORKER_SCRIPT.replace('__HOSTS__',json.dumps(['proofofidea.cz'])).replace('export default {','const worker = {')
+            self.assertEqual(page.evaluate('(async()=>{'+limited+"return (await worker.fetch(new Request('https://www.antoninmicka.cz/'),{})).status;})()"),404)
+            explicit=WORKER_SCRIPT.replace('__HOSTS__',json.dumps(['www.proofofidea.cz','proofofidea.cz'])).replace('export default {','const worker = {')
+            self.assertEqual(page.evaluate('(async()=>{'+explicit+"return (await worker.fetch(new Request('https://www.proofofidea.cz/'),{ASSETS:{fetch:async()=>new Response('own page')}})).status;})()"),200)
+
+    def test_shared_aliases_use_same_origin_and_reject_unknown_hosts_and_paths(self):
+        from spikes.publication_cloudflare import WORKER_SCRIPT
+        worker=WORKER_SCRIPT.replace('__HOSTS__',json.dumps(['page.example.test','content.example.test'])).replace('export default {','const worker = {')
+        with BrowserPage() as page:
+            page.wait_idle()
+            result=page.evaluate('(async()=>{'+worker+"const calls=[];const env={ASSETS:{fetch:async r=>{calls.push(r.url);return new Response('asset',{headers:{'Content-Type':'text/css'}});}}};const paths=['/_shared/content.example.test/layout.css','/_shared/content.example.test/artifacts/00000000-0000-4000-8000-000000000001/latest.json','/_shared/content.example.test/assets/'+ 'a'.repeat(64)+'.png','/_shared/unknown.example/layout.css','/_shared/content.example.test/index.html','/_shared/content.example.test/layout.css/extra'];const responses=[];for(const path of paths){const r=await worker.fetch(new Request('https://page.example.test'+path),env);responses.push({status:r.status,cache:r.headers.get('Cache-Control')});}return {calls,responses};})()")
+            self.assertEqual([r['status'] for r in result['responses']],[200,200,200,404,404,404])
+            self.assertTrue(all(u.startswith('https://page.example.test/content.example.test/') for u in result['calls']))
+            self.assertEqual(result['responses'][0]['cache'],'no-store')
+            self.assertEqual(result['responses'][1]['cache'],'no-store')
+
+    def test_logo_loader_rebases_library_image_without_using_content_dns(self):
+        with BrowserPage() as page:
+            page.wait_idle()
+            page.evaluate("(()=>{const el=document.createElement('div');el.id='shared-logo-check';el.dataset.sharedUrl='/_shared/content.example.test/artifacts/test/latest.json';el.dataset.sharedKind='logo';document.body.append(el);window.sharedRequest=null;window.fetch=async url=>{window.sharedRequest=url;return {ok:true,json:async()=>({kind:'logo',payload:{src:'https://content.example.test/assets/'+ 'a'.repeat(64)+'.png',alt:'Shared logo',url:''}})};};})()")
+            page.evaluate(LOADER)
+            page.wait_js("Boolean(document.querySelector('#shared-logo-check img'))",'same-origin shared logo')
+            self.assertEqual(page.evaluate('sharedRequest'),'/_shared/content.example.test/artifacts/test/latest.json')
+            self.assertEqual(page.evaluate("new URL(document.querySelector('#shared-logo-check img').src).origin"),page.server.origin)

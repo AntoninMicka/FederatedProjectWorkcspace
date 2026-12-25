@@ -270,6 +270,7 @@ class PublicationWorkflow:
 
 def publication_error(error):
     messages={
+        'Publish the shared library before pages that depend on it':('shared-library-unpublished','Nejprve publikujte sdílenou knihovnu. Vybraná stránka odkazuje na dosud nevydané společné prvky.'),
         'Legacy publication preparation must be renewed':('preparation-outdated','Příprava vznikla pro starý společný postup. Spusťte Publikovat znovu pro vybranou doménu.'),
         'Published content cannot be identified safely':('baseline-unidentified','Živou verzi webu nelze spolehlivě určit. Publikování neproběhlo.'),
         'Published legacy bytes do not match an available immutable release':('legacy-baseline-unavailable','Živé weby se liší od uloženého vydání. Jejich obsah nebyl přepsán.'),

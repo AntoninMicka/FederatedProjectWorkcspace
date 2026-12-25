@@ -2075,3 +2075,9 @@ v knihovně. Přesný obsah článku extrahuje standardní `HTMLParser` z výstu
 reviewovaného modulu, včetně vnořených karet; nevzniká další Markdown renderer.
 Původní šablona a zdroje zůstávají v projektu a historii. Nativní Workspace
 transakce zajišťuje atomický zápis souvisejících redakčních změn i jejich replay.
+
+Oprava veřejného načítání **adaptuje** host-based Worker a jeho asset binding:
+relativní veřejné cesty mapuje na přesné soubory společné knihovny ve stejném
+vydání. Zachovává nativní scoped publish, ověřený baseline manifest a unknown
+recovery. **Reject:** kopírování knihovny do jednotlivých stránek, veřejná proxy
+do Workspace, nové DNS operace a neomezené přesměrování libovolných www hostů.

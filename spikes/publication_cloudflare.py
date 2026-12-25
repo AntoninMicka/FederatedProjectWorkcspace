@@ -31,15 +31,35 @@ MAX_ASSET_BYTES = 25 * 1024 * 1024
 ACCOUNT_ID = re.compile(r'[0-9a-f]{32}')
 WORKER_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,62}')
 WORKER_SCRIPT = r'''const HOSTS = new Set(__HOSTS__);
+const WWW = new Map([
+  ["www.proofofidea.cz", "proofofidea.cz"],
+  ["www.antoninmicka.cz", "antoninmicka.cz"],
+  ["www.tonymicka.cz", "tonymicka.cz"]
+]);
 export default {
   async fetch(request, env) {
     if (request.method !== "GET" && request.method !== "HEAD")
       return new Response("Method not allowed", {status: 405});
     const url = new URL(request.url);
     const hostname = url.hostname.toLowerCase();
-    if (!HOSTS.has(hostname)) return new Response("Unknown host", {status: 404});
-    const path = url.pathname === "/" ? "/index.html" : url.pathname;
-    const assetUrl = new URL("/" + hostname + path, url.origin);
+    if (!HOSTS.has(hostname)) {
+      const canonical = WWW.get(hostname);
+      if (!canonical || !HOSTS.has(canonical))
+        return new Response("Unknown host", {status: 404});
+      url.hostname = canonical;
+      url.protocol = "https:";
+      return Response.redirect(url.href, 308);
+    }
+    let path = url.pathname === "/" ? "/index.html" : url.pathname;
+    let assetHost = hostname;
+    if (path.startsWith("/_shared/")) {
+      const shared = path.match(/^\/_shared\/([^/]+)(\/(?:layout\.css|artifacts\/[0-9a-f-]{36}\/latest\.json|assets\/[0-9a-f]{64}\.png))$/);
+      if (!shared || !HOSTS.has(shared[1]))
+        return new Response("Unknown shared asset", {status: 404});
+      assetHost = shared[1];
+      path = shared[2];
+    }
+    const assetUrl = new URL("/" + assetHost + path, url.origin);
     const response = await env.ASSETS.fetch(new Request(assetUrl, {method: request.method, headers: request.headers}));
     if (path === '/layout.css' || /^\/artifacts\/[0-9a-f-]{36}\/latest\.json$/.test(path)) {
       const headers = new Headers(response.headers);

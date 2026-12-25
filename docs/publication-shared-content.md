@@ -150,8 +150,8 @@ přiřazení je nutné poprvé publikovat na každém dotčeném webu. Potom zm�
 sdíleného obsahu a generovaného seznamu vyžaduje publikovat jen knihovnu;
 HTML ostatních domén zůstává stejné.
 
-Veřejné generické stránky odkazují na společný `/layout.css` na doméně knihovny
-s `no-store`. Nový styl se uplatní při dalším načtení stránky; běžící stránka
+Veřejné generické stránky odkazují na společný `/layout.css` knihovny přes
+relativní cestu na hostname stránky s `no-store`. Nový styl se uplatní při dalším načtení stránky; běžící stránka
 neprovádí pravidelný refresh stylesheetu. Soukromý náhled i náhled přesného
 vydání používají uložené CSS bez externí sítě. Přepnutí layoutu a změna CSS nejsou
 slibem atomické aktualizace všech otevřených browserů. Bez dostupného CSS
@@ -187,3 +187,33 @@ jednou nativní Workspace transakcí s expected HEAD a stejným operation ID pro
 recovery/replay. Zdrojový Git drží implementaci, nikoli kopii živých webových
 textů. Lokální náhledy ověřují draft; k veřejné změně je stále nutné samostatné
 publikování příslušných domén a knihovny.
+
+## Načítání knihovny přes hostname stránky
+
+Veřejné generické stránky používají pro styly a runtime JSON relativní adresy
+`/_shared/<content-host>/layout.css` a
+`/_shared/<content-host>/artifacts/<uuid>/latest.json`. Worker je mapuje na stejné
+soubory knihovny ve svém asset bindingu; neprovádí síťový fetch na obsahovou
+doménu a nevytváří druhou kopii obsahu. Změna vydané knihovny se proto projeví
+stejně jako dříve, bez závislosti stránky na DNS cache jiné poddomény. Kanonické
+adresy na `content` zůstávají dostupné pro přímé použití a zachovávají veřejné
+CORS. Logo z kanonického JSON se při načtení přepíše na stejnou interní cestu.
+
+Přístup je omezen na hostnames přesného vydání a na CSS layoutu, runtime JSON
+prvků a obrazové PNG soubory pojmenované hashem. Jiný hostname, další cesta či
+index jiného webu se touto cestou nezpřístupňuje. Request z neznámého hostname
+je nadále odmítnut. Náhledy rozumějí kanonickým i relativním adresám a zobrazují
+přesné soubory vydání bez externí sítě.
+
+Při samostatném publikování používající stránky příprava ověří, že aktivní
+výchozí vydání obsahuje požadovaný společný CSS a JSON vybraných prvků. Pokud
+chybí, zobrazí pokyn nejprve publikovat knihovnu. Nevydá stránku s odkazy na
+dosud nevydané soubory. Samotné plné lokální sestavení může nadále obsahovat
+stránky i knihovnu společně.
+
+Tři dříve připojené aliasy `www.proofofidea.cz`, `www.antoninmicka.cz` a
+`www.tonymicka.cz` přesměruje Worker pomocí HTTPS 308 na příslušnou hlavní adresu,
+včetně cesty a query. Přesměrování platí jen tehdy, když je hlavní hostname
+součástí konkrétního vydání; pokud je alias sám explicitním webem vydání,
+zachová jeho vlastní obsah. Nejde o obecné povolení dalších poddomén ani změnu
+DNS nebo Worker Custom Domains.

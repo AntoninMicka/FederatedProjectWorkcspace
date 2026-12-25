@@ -278,3 +278,18 @@ vybraná redakční projekce nahrazuje jejich původní pevné sekce ve výsledn
 webu. Validace odmítá hold, cizí celek, nesprávný hostname i negenerický layout.
 [Konverzní kontrakt](../publication-shared-content.md#převod-původních-hlavních-prezentací-na-textové-stránky)
 nezakládá souhlas s veřejným deploymentem ani automatickou akceptaci úkolu.
+
+### Oprava www a závislosti na DNS obsahové poddomény
+
+Živá kontrola po převodu reprodukovala `404 Unknown host` na třech již
+připojených www aliasech a chybějící styly/společné prvky při negativní DNS cache
+obsahové poddomény. Oprava přidává omezené kanonické přesměrování těchto aliasů
+a relativní cesty `/_shared/<content-host>/...` uvnitř stejného Worker asset
+bindingu. Schválený obsah knihovny se nekopíruje a nečte se privátní backend.
+
+Input a release manifest nadále připínají přesný Worker script hash i soubory.
+Při publikování závislé stránky musí být požadovaný CSS/JSON již v aktivním
+výchozím vydání; změna struktury odkazů vyžaduje nové vydání dané stránky.
+DNS operace ani rozšíření množiny publikovaných hostnames nejsou součástí opravy.
+Nativní journal, CAS a prepared/unknown recovery zůstávají beze změny.
+Podrobnosti: [kontrakt sdíleného načítání](../publication-shared-content.md#načítání-knihovny-přes-hostname-stránky).

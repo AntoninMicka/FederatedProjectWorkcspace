@@ -153,11 +153,11 @@ class PublicationPages:
         require(entry in hosts,'Preview entry page is missing')
         text=files[entry+'/index.html'].decode()
         # Release previews resolve mutable references from this release's frozen files.
-        from spikes.publication_shared import SharedContent
+        from spikes.publication_shared import SharedContent,shared_asset_key
         from spikes.metadata import parse_json
         def shared_block(match):
             tag,attributes,url=match.group(1),match.group(2),match.group(3)
-            address=urlsplit(url);key=address.hostname+address.path
+            key=shared_asset_key(url)
             if key not in files:return match.group(0)
             item=parse_json(files[key],MAX_FILE)
             if item['kind']=='logo':
@@ -166,7 +166,7 @@ class PublicationPages:
             return '<'+tag+attributes+'>'+SharedContent.static(item)+'</'+tag+'>'
         text=re.sub(r'<(header|footer|div|nav|section)([^>]* data-shared-url="([^"]+)"[^>]*)>.*?</\1>',shared_block,text,flags=re.S)
         for href in re.findall(r'<link[^>]*href="([^"]+/layout\.css)"[^>]*>',text):
-            address=urlsplit(href);key=address.hostname+address.path
+            key=shared_asset_key(href)
             if key in files:text+='<style>'+files[key].decode()+'</style>'
         styles=''.join(re.findall(r'<style[^>]*>.*?</style>',text,re.S))
         body=re.search(r'<body[^>]*>(.*?)</body>',text,re.S).group(1)
