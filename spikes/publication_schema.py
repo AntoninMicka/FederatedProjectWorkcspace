@@ -36,7 +36,7 @@ def record(value):
     require(kind is not None, 'Unknown publication schema')
     _version(name, PREFIX + kind + '-', (1,), 'publication')
     expected={'schema','id',*FIELDS[kind].split()}
-    require(expected<=set(value)<=expected|({'collections'} if kind=='page' else set()),'Invalid publication record fields')
+    require(expected<=set(value)<=expected|({'collections','description'} if kind=='page' else {'layout','defaults'} if kind=='shared-library' else set()),'Invalid publication record fields')
     for key in ('id', 'project_id', 'source_project_id', 'recipient_project_id', 'site_set_id',
                 'input_id', 'release_artifact_id', 'approval_id', 'selection_id', 'operation_id',
                 'approved_by', 'revoked_by', 'generated_by'):
@@ -52,6 +52,7 @@ def record(value):
         validate_record(value, kind)
     elif kind == 'page':
         collections(value.get('collections',[]))
+        require(isinstance(value.get('description',''),str) and len(value.get('description',''))<=512 and '\0' not in value.get('description',''),'Invalid page description')
         require(isinstance(value['slug'],str) and re.fullmatch(r'[a-z0-9][a-z0-9-]{0,62}',value['slug']), 'Invalid page slug')
         require(value['placement'] in {'page','home','profile','timeline'} and value['disclosure'] in {'candidate','hold'}, 'Invalid page scope')
         require(isinstance(value['hostname'],str) and re.fullmatch(r'[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]',value['hostname']) and '..' not in value['hostname'], 'Invalid page hostname')

@@ -15,6 +15,7 @@ HTML='''<section id="project-publication-panel" hidden>
 <label>Identifikátor stránky <input id="publication-page-slug" maxlength="63"></label>
 <label>Návrhová adresa <input id="publication-page-hostname" maxlength="253"></label>
 <label>Umístění <select id="publication-page-placement"><option value="page">Samostatná stránka</option><option value="home">Doplnění úvodní stránky</option><option value="profile">Doplnění profilu</option><option value="timeline">Doplnění časové osy</option></select></label>
+<label>Krátký popis pro společný seznam <input id="publication-page-description" maxlength="512"></label>
 <label>Stav projektu <input id="publication-page-status" maxlength="512"></label>
 <p id="publication-page-disclosure"></p>
 <label>Text stránky (Markdown) <textarea id="publication-page-markdown" rows="18" maxlength="131072"></textarea></label>
@@ -252,7 +253,7 @@ async function publicationLoadPages(){
  document.querySelector('#publication-page-message').textContent=`Obsahové stránky: ${data.pages.length}. Výběr nevytváří veřejné schválení.`;
 }
 function publicationShowPage(page){
- const ctx=publicationScope();ctx.editPage=structuredClone(page);
+ const ctx=publicationScope();ctx.editPage=structuredClone(page);document.querySelector('#publication-page-description').value=page.description||'';
  for(const field of ['title','slug','hostname','status','placement','markdown'])document.querySelector('#publication-page-'+field).value=page[field];
  document.querySelector('#publication-page-disclosure').textContent=page.disclosure==='hold'?'Pozastaveno pro soukromou revizi. Tato stránka není součástí běžného kandidáta.':'Redakční kandidát. Dosud není schválený pro veřejné zveřejnění.';
  const related=document.querySelector('#publication-page-related');related.replaceChildren();for(const item of ctx.pageData?.pages||[]){if(item.id===page.id||item.disclosure==='hold'&&page.disclosure!=='hold')continue;const option=new Option(item.title,item.slug);option.selected=page.related.includes(item.slug);related.append(option);}
@@ -273,7 +274,7 @@ document.querySelector('#publication-page-new').addEventListener('click',()=>pub
 document.querySelector('#publication-page-image-add').addEventListener('click',()=>{const ctx=publicationScope(),id=document.querySelector('#publication-page-image-source').value;if(!ctx.editPage||!id)return;ctx.editPage.images.push({pin:{artifact_id:id},alt:'Popište obsah obrázku',caption:'Návrh k revizi',role:'gallery'});ctx.pageDirty=true;publicationRenderPageImages();});
 async function publicationSavePage(){
  const ctx=publicationScope(),page=ctx.editPage;if(!page)throw Error('Vyberte nebo vytvořte stránku.');
- const request={site_set_id:ctx.site.id,page_id:page.id,expected_head:ctx.head,operation_id:crypto.randomUUID(),disclosure:page.disclosure,source_artifact_id:page.source_pin?.artifact_id||null,collections:page.collections||[],images:page.images.map(i=>({artifact_id:i.pin.artifact_id,alt:i.alt,caption:i.caption,role:i.role})),related:[...document.querySelector('#publication-page-related').selectedOptions].map(o=>o.value)};
+ const request={description:document.querySelector('#publication-page-description').value,site_set_id:ctx.site.id,page_id:page.id,expected_head:ctx.head,operation_id:crypto.randomUUID(),disclosure:page.disclosure,source_artifact_id:page.source_pin?.artifact_id||null,collections:page.collections||[],images:page.images.map(i=>({artifact_id:i.pin.artifact_id,alt:i.alt,caption:i.caption,role:i.role})),related:[...document.querySelector('#publication-page-related').selectedOptions].map(o=>o.value)};
  for(const field of ['title','slug','hostname','status','placement','markdown'])request[field]=document.querySelector('#publication-page-'+field).value;
  const result=await publicationRequest('pages/save',request);ctx.head=result.commit_id;activeProject.head=result.commit_id;ctx.pageDirty=false;ctx.selectedHost=request.hostname;ctx.selectedPageId=request.page_id;await publicationLoadPages();document.querySelector('#publication-page-message').textContent='Stránka je uložená v projektu.';const message=document.querySelector('#publication-list-message');if(message)message.textContent='Pravidla seznamů jsou uložená v projektu.';
 }

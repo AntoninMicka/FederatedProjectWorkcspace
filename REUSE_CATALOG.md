@@ -2059,3 +2059,12 @@ zůstávají projektovými artefakty; veřejný JSON vzniká až v přesném vyd
 textů mezi weby a vykonávání libovolného HTML/JS uloženého v prvku. Soukromá
 inventura byla zkontrolována; externí kód ani assety se nepřenášely.
 Rozsah a recovery: [sdílený obsah](docs/publication-shared-content.md).
+
+
+Doplnění generického layoutu a automatických položek **adaptuje** stejný
+`SharedContent` snapshot, nativní `shared/configure`, metadata redakčních
+stránek a již bezpečně vyrenderovaný `<main>` z reviewovaného publikačního
+modulu. Společný CSS a odvozené JSON vstupují do existujícího přesného vydání.
+**Reject:** nový CMS store, druhý Markdown parser, čtení DNS jako zdroje
+obsahových popisů a automatické přepsání stávajících prezentačních webů.
+Dědění a recovery: [knihovna](docs/publication-shared-content.md).

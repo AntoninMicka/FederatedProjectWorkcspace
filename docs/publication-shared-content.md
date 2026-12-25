@@ -33,8 +33,9 @@ V Projekt → Výstupy → Webové stránky otevřete **Sdílená knihovna**:
 Po prvním publikování používajících stránek už změna obsahu prvku vyžaduje
 publikovat pouze knihovnu. Hlavička či zápatí nahradí první existující HTML
 prvek příslušného typu; pokud chybí, vloží se na začátek či konec těla stránky.
-Logo se vloží před obsah, seznamy za obsah před zápatí. Styly dědí ze stránky;
-nejde o editor libovolných HTML/JavaScript komponent.
+Logo se vloží před obsah, seznamy za obsah před zápatí. Ve volbě Zachovat současný vzhled styly dědí ze stránky. Generický layout
+používá společný styl z knihovny. Nejde o editor libovolných HTML/JavaScript
+komponent.
 
 ## Dynamické načítání a cache
 
@@ -51,7 +52,7 @@ bez credentials, a desetisekundový timeout; opožděná starší odpověď nesm
 přepsat novější. Při selhání ukáže nedostupnost a odstraní předchozí obsah.
 Bez JavaScriptu zůstává informace o načítání; offline kopie se nedodává.
 
-Worker pro adresy `latest.json` přidává `Cache-Control: no-store`, veřejné CORS
+Worker pro adresy `latest.json` a `/layout.css` přidává `Cache-Control: no-store`, veřejné CORS
 bez credentials a `nosniff`. Ostatní soubory včetně obrazů zachovávají stávající
 obsluhu. PNG mají adresy odvozené od hashe přesných bajtů. Loader používá DOM
 API a textContent; odkazy přijímají pouze HTTPS bez přihlašovacích údajů.
@@ -62,7 +63,9 @@ nepředstírá, že jde o právě pozorovaný živý obsah knihovny.
 
 ## Autorita, oprávnění a obnova
 
-`fpw-publication-shared-library-v1` drží doménu a mapování domén na sloty.
+`fpw-publication-shared-library-v1` drží doménu, mapování domén na sloty
+a volitelně `layout` a společné `defaults`. Starší záznamy bez těchto polí
+zachovávají existující vzhled i původní přiřazení.
 `fpw-publication-shared-item-v1` drží typ, režim, aktuální obsah, pořadí revize
 a případnou interní historii. Oba jsou běžné artefakty `publication.json`.
 Nativní API `shared/list`, `shared/save`, `shared/configure` je pod
@@ -100,3 +103,63 @@ Crash boundaries se přebírají z [ADR 0091](adr/0091-project-publication-model
 Návrhový směr rozšiřuje předchozí čistě sestavované stránky podle přímého
 upřesnění uživatele. Nepřebírá schválení cizích projektových výstupů, nepovoluje
 automatický deployment a nemění autoritu plánování ve Workspace.
+
+
+## Automatické prvky, dědění a generický layout
+
+Knihovna automaticky sestavuje tři prvky se stabilními ID odvozenými od celku:
+společnou hlavičku, zápatí a **Weby a poddomény**. Jsou to odvozené položky bez
+vlastního zápisu a historie verzí; nejsou upravitelné ručním editorem prvku.
+Generovaný obsah se sestaví při čtení knihovny, náhledu a sestavení vydání.
+Na veřejnou adresu `latest.json` se dostane až potvrzenou publikací knihovny.
+
+Seznam obsahuje deklarované kořenové weby a samostatné candidate stránky
+stejného celku, seřazené podle hostname. Neprovádí DNS discovery a netvrdí,
+že jsou návrhové adresy již připojené nebo dostupné. Vynechává obsahovou doménu,
+hold stránky a stránky či zdrojové vazby s nepřípustnou privacy. Zobrazuje
+název, HTTPS adresu a popis. U kořenů čerpá popis z konfigurace webu; u stránek
+z nového volitelného pole `description` (nejvýše 512 znaků), jinak z úvodního
+odstavce textu. Veřejná publikace seznamu může zveřejnit i názvy a popisy
+candidate stránek, které ještě nemají vlastní veřejné vydání; před potvrzením
+je proto třeba zkontrolovat náhled knihovny a vydání.
+
+V nastavení knihovny zvolte **Generický layout – text a sdílené prvky**.
+Získáte společnou responzivní strukturu, navigaci a styl. Knihovna nabídne
+výchozí generovanou hlavičku, seznam webů jako navigaci a generované zápatí.
+Můžete je nahradit vlastními prvky a přidat společné logo nebo další seznamy.
+Při zapnutém generickém layoutu akce Přidat doménu vytvoří návrh jednoduché
+obsahové stránky, která se uloží až po doplnění textu; nepřidává další kopii
+kořenové prezentace. Samotná stránka dál vlastní svůj název, popis a Markdown text; adresa, stav,
+obrázky a související obsah zůstávají dostupné v rozbalovacím nastavení.
+
+Chybějící slot v mapování stránky znamená **Dědit z knihovny**. Explicitní
+prázdný výběr znamená **Bez prvku**, tedy potlačení děděné hodnoty. Vlastní
+výběr přepíše společnou hodnotu pouze pro danou doménu. Přehled použití ručních
+prvků započítává i dědění. Slot `navigation` přijímá jeden seznam; `lists`
+přijímá více seznamů. Výchozí volby se ukládají do `defaults`, konkrétní výjimky
+do `bindings`. Nově vytvořená knihovna v editoru nabízí generický layout;
+existující knihovna se nepřepne automaticky. Starší API request bez nových
+polí zachovává jejich dosavadní uložené hodnoty.
+
+Generický renderer zachová již bezpečně vyrenderovaný obsah `<main>` a vloží
+jej do společné struktury. Markdown, galerie a seznamy dál zpracovává stávající
+reviewovaný modul; nevzniká druhý Markdown renderer. Původní šablony a artefakty
+se nepřepisují. Generický vzhled se při publikování zvolené domény uplatní také
+na původní prezentační web, pokud je pro celek zapnutý. Změnu struktury nebo
+přiřazení je nutné poprvé publikovat na každém dotčeném webu. Potom změna
+sdíleného obsahu a generovaného seznamu vyžaduje publikovat jen knihovnu;
+HTML ostatních domén zůstává stejné.
+
+Veřejné generické stránky odkazují na společný `/layout.css` na doméně knihovny
+s `no-store`. Nový styl se uplatní při dalším načtení stránky; běžící stránka
+neprovádí pravidelný refresh stylesheetu. Soukromý náhled i náhled přesného
+vydání používají uložené CSS bez externí sítě. Přepnutí layoutu a změna CSS nejsou
+slibem atomické aktualizace všech otevřených browserů. Bez dostupného CSS
+zůstává sémantické HTML čitelné; globální přepis všech webů se neprovádí.
+
+Nová pole používají stejný nativní `shared/configure` zápis, expected HEAD,
+Workspace journal a recovery. Generovaný seznam ani CSS nemají samostatný
+persistentní writer. Input snapshot zahrnuje jejich aktuální projekci a revizi
+hostitelského rendereru; změny vstupů blokují staré schválení. Při publikování
+samotné knihovny se stále přebírají přesné bajty ostatních domén z aktivního
+vydání podle ADR 0091.

@@ -33,7 +33,7 @@ class PublicationPages:
 
     def save(self,request):
         required={'project_id','site_set_id','expected_head','operation_id','page_id','slug','hostname','title','status','markdown','images','related','disclosure','placement','source_artifact_id'}
-        require(isinstance(request,dict) and required<=set(request)<=required|{'collections'},'Invalid editorial page request')
+        require(isinstance(request,dict) and required<=set(request)<=required|{'collections','description'},'Invalid editorial page request')
         service=self.service;self.pid=request['project_id'];service._authorize(self.pid,write=True)
         replay=service._replay('page-save',request)
         if replay:return replay
@@ -56,6 +56,8 @@ class PublicationPages:
             images.append(dict(pin=self._pin(state,image['artifact_id']),**{k:image[k] for k in ('alt','caption','role')}))
         source=self._pin(state,request['source_artifact_id']) if request['source_artifact_id'] else None
         value={k:request[k] for k in ('project_id','site_set_id','slug','hostname','title','status','markdown','related','disclosure','placement')}
+        if 'description' in request:value['description']=request['description']
+        elif old and 'description' in old:value['description']=old['description']
         if 'collections' in request:value['collections']=schema.collections(request['collections'])
         elif old and 'collections' in old:value['collections']=old['collections']
         value.update(schema=schema.schema('page'),id=request['page_id'],images=images,source_pin=source)
@@ -162,7 +164,10 @@ class PublicationPages:
                 image=urlsplit(item['payload']['src']);raw=files.get(image.hostname+image.path)
                 if raw is not None:item['payload']['src']='data:image/png;base64,'+base64.b64encode(raw).decode()
             return '<'+tag+attributes+'>'+SharedContent.static(item)+'</'+tag+'>'
-        text=re.sub(r'<(header|footer|div|section)([^>]* data-shared-url="([^"]+)"[^>]*)>.*?</\1>',shared_block,text,flags=re.S)
+        text=re.sub(r'<(header|footer|div|nav|section)([^>]* data-shared-url="([^"]+)"[^>]*)>.*?</\1>',shared_block,text,flags=re.S)
+        for href in re.findall(r'<link[^>]*href="([^"]+/layout\.css)"[^>]*>',text):
+            address=urlsplit(href);key=address.hostname+address.path
+            if key in files:text+='<style>'+files[key].decode()+'</style>'
         styles=''.join(re.findall(r'<style[^>]*>.*?</style>',text,re.S))
         body=re.search(r'<body[^>]*>(.*?)</body>',text,re.S).group(1)
         body=re.sub(r'<script\b[^>]*>.*?</script>','',body,flags=re.S|re.I)
@@ -182,4 +187,4 @@ class PublicationPages:
             if path.startswith(prefix) and path.endswith('.png'):
                 body=body.replace('src="'+path[len(prefix):]+'"','src="data:image/png;base64,'+base64.b64encode(raw).decode()+'"')
         csp="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
-        return '<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="'+escape(csp,quote=True)+'"><title>'+escape(entry)+' – neveřejný náhled</title>'+styles+'</head><body>'+body+'</body></html>'
+        return '<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="'+escape(csp,quote=True)+'"><title>'+escape(entry)+' – neveřejný náhled</title>'+styles+'</head><body'+(' class="shared-layout"' if 'class="shared-layout"' in text else '')+'>'+body+'</body></html>'

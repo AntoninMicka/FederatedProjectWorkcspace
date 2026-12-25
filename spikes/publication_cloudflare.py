@@ -41,7 +41,7 @@ export default {
     const path = url.pathname === "/" ? "/index.html" : url.pathname;
     const assetUrl = new URL("/" + hostname + path, url.origin);
     const response = await env.ASSETS.fetch(new Request(assetUrl, {method: request.method, headers: request.headers}));
-    if (/^\/artifacts\/[0-9a-f-]{36}\/latest\.json$/.test(path)) {
+    if (path === '/layout.css' || /^\/artifacts\/[0-9a-f-]{36}\/latest\.json$/.test(path)) {
       const headers = new Headers(response.headers);
       headers.set("Access-Control-Allow-Origin", "*");
       headers.set("Cache-Control", "no-store");

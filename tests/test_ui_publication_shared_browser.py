@@ -38,7 +38,7 @@ class SharedContentBrowserTests(unittest.TestCase):
                 page.fill('#shared-text','Second shared heading');page.click('#shared-save')
                 page.wait_js('publicationContext.shared.items[0].revision===2','new shared revision')
                 self.assertEqual(page.evaluate('publicationContext.shared.items[0].history.length'),1)
-                page.evaluate("document.querySelector('[data-shared-slot=header]').value=publicationContext.shared.items[0].id")
+                page.evaluate("document.querySelector('#shared-bindings [data-shared-slot=header]').value=publicationContext.shared.items[0].id")
                 selected=page.evaluate('publicationContext.selectedHost');page.click('#shared-bind-save')
                 page.wait_js('Boolean(publicationContext.shared.library.bindings['+json.dumps(selected)+']?.header?.length)','shared binding saved')
                 page.click('#shared-open-domain')
@@ -68,3 +68,44 @@ class SharedContentBrowserTests(unittest.TestCase):
             page.wait_idle()
             value=page.evaluate('(async()=>{'+worker+"const request=new Request('https://content.example.test/artifacts/00000000-0000-4000-8000-000000000001/latest.json');const response=await worker.fetch(request,{ASSETS:{fetch:async()=>new Response('{}',{headers:{'Content-Type':'application/json','ETag':'test'}})}});return {status:response.status,cache:response.headers.get('Cache-Control'),cors:response.headers.get('Access-Control-Allow-Origin'),etag:response.headers.get('ETag')};})()")
             self.assertEqual(value,dict(status=200,cache='no-store',cors='*',etag='test'))
+            css=page.evaluate('(async()=>{'+worker+"const response=await worker.fetch(new Request('https://content.example.test/layout.css'),{ASSETS:{fetch:async()=>new Response('body{}',{headers:{'Content-Type':'text/css'}})}});return {cache:response.headers.get('Cache-Control'),type:response.headers.get('Content-Type')};})()")
+            self.assertEqual(css,dict(cache='no-store',type='text/css'))
+
+    def test_generic_layout_has_generated_navigation_and_simple_text_editor(self):
+        import hashlib
+        from spikes.publication_pages import PublicationPages
+        from tests import test_publication_pages as page_fixtures
+        with tempfile.TemporaryDirectory(prefix='generic-browser-') as temp:
+            base=Path(temp);node=base/'node.json'
+            pid=ProjectCreation(node).create('Generic pages',str(base/'project'),str(uuid4()))['id']
+            module,reviewed,config=cms_module(base)
+            renderer=module/'src/publication_registry/sitegen.py';renderer.write_text(page_fixtures.GENERATOR)
+            manifest=json.loads(reviewed.read_text());manifest['runtime_files']['src/publication_registry/sitegen.py']=hashlib.sha256(renderer.read_bytes()).hexdigest();reviewed.write_text(json.dumps(manifest))
+            with BrowserPage(node=node) as page:
+                cms=PublicationCms(page.server.chat_service.state_dir,reviewed_sources=reviewed,module_roots=(base,));page.server.publication_cms=cms
+                cms.configure(dict(module_id='cz.proofofidea.publication-experiment-registry',enabled=True))
+                service=ProjectPublications(node,cms);sid=str(uuid4());head=lambda:service._snapshot(pid)[1]
+                service.save(dict(project_id=pid,site_set_id=sid,expected_head=head(),operation_id=str(uuid4()),title='Shared family',config=config,catalog=[]))
+                aid=str(uuid4());PublicationPages(service).save(dict(project_id=pid,site_set_id=sid,expected_head=head(),operation_id=str(uuid4()),page_id=aid,slug='article',hostname='article.proofofidea.cz',title='Article',description='Short introduction',status='Project',placement='page',markdown='Plain text of article.',images=[],related=[],source_artifact_id=None,disclosure='candidate'))
+                page.wait_idle();page.evaluate('openRegisteredProject('+json.dumps(pid)+')');page.wait_idle();page.click('#presentations-tab');page.wait_idle();page.click('#sidebar-websites-open')
+                page.wait_js('Boolean(publicationContext?.shared)','shared library loaded')
+                page.click('[data-publication-view="shared"]');page.wait_idle();page.fill('#shared-hostname','content.proofofidea.cz')
+                self.assertEqual(page.evaluate("document.querySelector('#shared-layout').value"),'generic')
+                page.click('#shared-configure');page.wait_js("publicationContext.shared.library?.layout==='generic'",'common layout saved')
+                self.assertTrue(page.evaluate("document.querySelector('#shared-generated').textContent.includes('Short introduction')"))
+                self.assertEqual(page.evaluate('publicationContext.shared.generated_items.length'),3)
+                page.evaluate("publicationOpenHost('article.proofofidea.cz')");page.click('[data-publication-view="content"]')
+                self.assertFalse(page.evaluate("document.querySelector('#publication-page-advanced').open"))
+                self.assertEqual(page.evaluate("document.querySelector('#publication-page-description').value"),'Short introduction')
+                page.fill('#publication-page-markdown','Only the updated page text.');page.fill('#publication-page-description','Updated summary')
+                page.click('#publication-page-save');page.wait_js("!publicationContext.pageDirty && publicationContext.pageData.pages.some(p=>p.description==='Updated summary')",'simple page save')
+                page.click('#publication-graph-preview');page.wait_js("Boolean(publicationContext.preview?.html)",'generic preview')
+                html=page.evaluate('publicationContext.preview.html');self.assertIn('Only the updated page text.',html);self.assertIn('Weby a poddomény',html);self.assertIn('Shared family',html);self.assertIn('class="shared-layout"',html)
+                roots=page.evaluate('cmsConfig.sites.length')
+                page.evaluate("document.querySelector('.publication-add-domain').open=true")
+                page.fill('#publication-domain-new-name','new.proofofidea.cz');page.click('#publication-domain-new')
+                self.assertEqual(page.evaluate('cmsConfig.sites.length'),roots)
+                self.assertEqual(page.evaluate('publicationContext.editPage.placement'),'page')
+                page.fill('#publication-page-title','A simple page');page.fill('#publication-page-description','Short summary');page.fill('#publication-page-markdown','Only a title, description and plain text.')
+                page.click('#publication-page-save');page.wait_js("!publicationContext.pageDirty && publicationContext.pageData.pages.some(p=>p.hostname==='new.proofofidea.cz')",'new simple page saved')
+                self.assertEqual(page.exceptions,[])

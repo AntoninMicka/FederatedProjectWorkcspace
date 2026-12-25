@@ -18,6 +18,7 @@ class SharedContentTests(unittest.TestCase):
     generate=fixtures.ProjectPublicationTests.generate
     approve=fixtures.ProjectPublicationTests.approve
     source=page_fixtures.PublicationPageTests.source
+    page=page_fixtures.PublicationPageTests.page
 
     def item(self,**changes):
         request=dict(project_id=self.pid,site_set_id=self.sid,expected_head=self.head(),operation_id=str(uuid4()),item_id=str(uuid4()),title='Navigation',kind='header',versioned=True,payload=dict(text='Shared heading',items=[dict(label='Home',url='https://proofofidea.cz/',description='')]))
@@ -126,3 +127,56 @@ class SharedContentTests(unittest.TestCase):
         result=SharedContent(self.service).save(changed)
         self.assertEqual(result,SharedContent(self.service).save(changed))
         self.assertEqual(result['records'][0]['revision'],2)
+
+    def test_generated_directory_uses_descriptions_and_excludes_hold_and_content(self):
+        from spikes.publication_shared import generated_id
+        page,_=self.page();self.page(True);page=dict(page,description='A clear description',expected_head=self.head(),operation_id=str(uuid4()));self.pages.save(page)
+        self.configure()
+        shared=SharedContent(self.service);before=self.head();data=shared.list(self.pid,self.sid)
+        self.assertEqual(self.head(),before,'Reading generated items must not write the project')
+        directory=next(v for v in data['generated_items'] if v['id']==generated_id(self.sid,'directory'))
+        self.assertEqual(next(v for v in directory['payload']['items'] if v['url']=='https://another.example/')['description'],'A clear description')
+        self.assertNotIn('study.example',json.dumps(directory));self.assertNotIn('content.example.cz',json.dumps(directory))
+        self.assertTrue(any(v['url']=='https://proofofidea.cz/' for v in directory['payload']['items']))
+        with self.assertRaisesRegex(ValidationError,'read-only'):self.item(item_id=directory['id'],kind='list')
+        self.pages.save(dict(page,description='Changed description',expected_head=self.head(),operation_id=str(uuid4())))
+        changed=next(v for v in shared.list(self.pid,self.sid)['generated_items'] if v['id']==directory['id'])
+        self.assertNotEqual(directory['payload'],changed['payload']);self.assertEqual(directory['id'],changed['id'])
+
+    def test_generic_layout_inherits_common_elements_and_domain_can_override_them(self):
+        from spikes.publication_shared import generated_id
+        page,_=self.page();header,_=self.item();self.configure(layout='generic',defaults={'header':[header['item_id']]},bindings={'another.example':{'header':[]}})
+        root=self.service.preview(self.pid,self.sid,'proofofidea.cz')['html'];child=self.service.preview(self.pid,self.sid,'another.example')['html']
+        self.assertIn('class="shared-layout"',root);self.assertIn('Shared heading',root);self.assertNotIn('Shared heading',child)
+        self.assertIn('PUBLIC_CANDIDATE',child);self.assertIn('Weby a poddomény',child)
+        self.assertIn('proofofidea.cz',SharedContent(self.service).list(self.pid,self.sid)['items'][0]['used_by'])
+        self.assertNotIn('another.example',SharedContent(self.service).list(self.pid,self.sid)['items'][0]['used_by'])
+        _,_,release=self.generate();files=dict(self.service._materialize_release(self.service._snapshot(self.pid),release)[2].contents)
+        self.assertIn(b'https://content.example.cz/layout.css',files['another.example/index.html'])
+        self.assertNotIn(b'body{color:black}',files['another.example/index.html'])
+        self.assertIn(b'PUBLIC_CANDIDATE',files['another.example/index.html'])
+        directory=json.loads(files['content.example.cz/artifacts/'+generated_id(self.sid,'directory')+'/latest.json'])
+        self.assertTrue(directory['payload']['items'])
+        exact=self.service.release_preview(self.pid,self.sid,release['id'],'another.example')['html']
+        self.assertIn('.shared-layout',exact);self.assertIn('class="shared-layout"',exact);self.assertIn('Weby a poddomény',exact)
+
+    def test_layout_and_defaults_validation_and_legacy_requests_preserve_new_settings(self):
+        header,_=self.item();self.configure(layout='generic',defaults={'header':[header['item_id']]})
+        self.configure(bindings={'proofofidea.cz':{}})
+        lib=SharedContent(self.service).list(self.pid,self.sid)['library']
+        self.assertEqual(lib['layout'],'generic');self.assertEqual(lib['defaults']['header'],[header['item_id']])
+        for fields in (dict(layout='unknown'),dict(layout=[]),dict(defaults={'footer':[header['item_id']]}),dict(defaults={'unknown':[]})):
+            with self.assertRaises(ValidationError):self.configure(**fields)
+
+    def test_generated_content_update_keeps_published_page_html_unchanged(self):
+        from spikes.publication_shared import generated_id
+        page,_=self.page();self.configure(layout='generic');_,_,baseline=self.generate()
+        old=dict(self.service._materialize_release(self.service._snapshot(self.pid),baseline)[2].contents)
+        self.pages.save(dict(page,description='New public description',expected_head=self.head(),operation_id=str(uuid4())))
+        scope=dict(hostname='content.example.cz',baseline_release_id=baseline['release_id']);state,_,_,identity,_=self.service._inputs(self.pid,self.sid,scope)
+        result=self.service.generate(dict(project_id=self.pid,site_set_id=self.sid,expected_head=state[1],operation_id=str(uuid4()),input_digest=identity,publication_scope=scope,approved=True))
+        release=next(v for v in result['records'] if v['schema']==schema('release'))
+        files=dict(self.service._materialize_release(self.service._snapshot(self.pid),release)[2].contents)
+        self.assertEqual(old['another.example/index.html'],files['another.example/index.html'])
+        self.assertIn(b'New public description',files['content.example.cz/artifacts/'+generated_id(self.sid,'directory')+'/latest.json'])
+        self.approve(release)

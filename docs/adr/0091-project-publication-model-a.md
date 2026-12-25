@@ -248,3 +248,23 @@ cache, interval načítání, historii, práva a neatomické první propojení w
 Projektové CAS/journal a existující provider recovery zůstávají beze změny;
 připravený build navíc kontroluje revizi hostitelského sdíleného rendereru.
 Implementace ve větvi není důkaz živého DNS, deploymentu ani lidské akceptace.
+
+
+### Automatický seznam a společný layout
+
+Následné přímé zadání rozšiřuje knihovnu o automaticky odvozený seznam názvů,
+HTTPS adres a popisů deklarovaných webů/poddomén a generované výchozí hlavičky
+a zápatí. Generované položky mají stabilní ID, nejsou další autoritou a jejich
+čtení nezapisuje do projektu. Soukromé/hold stránky se nezveřejňují.
+
+Volitelný generický layout používá společnou strukturu a CSS z obsahové domény.
+Projektové `defaults` definují společné sloty, jednotlivé `bindings` je mohou
+nahradit nebo potlačit. Vlastní stránka může zůstat názvem, krátkým popisem a
+textem; stávající modul dál odpovídá za Markdown, obrázky a datové seznamy.
+Původní prezentace se nepřepínají automaticky. První změna struktury vyžaduje
+publikovat dotčenou doménu; další změny sdíleného obsahu jen knihovnu.
+
+Persistence/recovery hranice se nemění. Záznam knihovny má zpětně kompatibilní
+volitelná pole `layout` a `defaults`, stránka volitelný krátký `description`.
+Podrobnosti včetně veřejnosti návrhových adres a cache zachycuje
+[kontrakt knihovny](../publication-shared-content.md#automatické-prvky-dědění-a-generický-layout).
