@@ -561,6 +561,8 @@ def _validate_snapshot(files, *, metadata_cache=None):
     relation_records(files, entities)
     from spikes.task_record_schema import records as task_records
     task_records(files, entities)
+    from spikes.publication_schema import records as publication_records
+    publication_records(files, entities)
     return entities
 
 

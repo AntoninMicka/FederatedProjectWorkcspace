@@ -30,6 +30,8 @@ def fixture(root):
         'docs/public-source-reader-acceptance.md', 'docs/public-sources-research.md',
         'docs/release-0.1.0.md', 'docs/roadmap-visualization.md', 'docs/task-planning.md',
         'docs/project-chat-sync.md', 'docs/julia-runner.md', 'docs/ide-file-bridge.md',
+        'docs/publication-model-a-contract.md', 'docs/publication-model-a-verification.md',
+        'docs/publication-model-a-design-handoff.md', 'docs/publication-reference-comparison.md',
         'extensions/workspace-bridge/package.json', 'extensions/workspace-bridge/extension.js',
         'extensions/workspace-bridge/bridge.js', 'extensions/workspace-bridge/README.md',
         'extensions/workspace-bridge/LICENSE', 'tests/ide_bridge.test.js', 'tests/ide_bridge_host.cjs',

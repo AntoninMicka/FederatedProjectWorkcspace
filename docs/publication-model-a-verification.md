@@ -1,0 +1,163 @@
+<!--
+SPDX-FileCopyrightText: 2026 Antonín Mička
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# PUB-A — implementační předání a ověření
+
+Stav: implementace k review v izolované větvi `feature/publication-model-a-design`;
+produkční cutover a veřejný deployment nejsou provedené ani tímto předáním povolené.
+Zdrojový základ implementace je `0f6ad3e`; změny hosta i modulu jsou necommitnuté.
+Samostatný modulový checkout používá větev `feature/publication-model-a` z `446d980`
+a verzi 0.5.0. Původní modul a jeho produkční povolení 0.4.0 zůstaly nedotčené.
+
+Uživatel dne 25. 12. 2026 výslovně povolil pokračovat celou etapou A bez průběžných
+merge. Kanonická autorita plánu: Workspace projekt
+`c898b941-8eb0-4406-8dad-6e2b96c06d59`, etapa PUB-A a úkoly PUB-A-00-01 až PUB-A-06-01.
+Před závěrečným předáním ověřen export revision
+`4e266d255675f5c29baefc2732f2b0ff2e962d99f65e1447de482905b09302bf`,
+projektový HEAD `17547e39718d7f2f448f8b1dd786d73f9c9e9895`, shodný s uloženým exportem.
+Tento dokument není druhý živý plán ani automatická lidská akceptace.
+
+## Rozsah a důkazy
+
+| Rozsah | Implementace / ověření |
+| --- | --- |
+| PUB-A-00: architektura | ADR 0091 k přijetí, implementovaný kontrakt, reuse evidence |
+| PUB-A-01: přesné vydání | publication_release; zmrazené vstupy, všechny assety, neměnná cache a zachycené upload bytes; test_publication_cms |
+| PUB-A-02: projektová autorita | ProjectPublications + publication_schema; standardní Workspace.transact/CAS/recovery; generic writer a forged approval odmítnuté |
+| PUB-A-03: katalog | Nativní output proof + explicitní projection-only public-selection, recipient/site-set scope, pinned resolver, revokace; modul 0.5.0 explicitně nečte registry |
+| PUB-A-04: rozhraní | Projekt → Výstupy → Webové stránky; původní editor; oddělená konfigurace provider credentials; Chromium desktop i HTTPS včetně potvrzení proti testovacímu adaptéru |
+| PUB-A-05: migrace | Preview/import/cutover-preview/cutover/rollback, privátní backup s právy; idempotence, drift, unknown a neprázdný registry fail-closed |
+| PUB-A-06: bezpečnost/recovery | Role, privacy inheritance, local-only HTTP/replay, změna template privacy, revokace před dispatch, zrušení prepared bez uploadu, pět generation crash boundaries a skutečná smrt procesu po authority transition |
+
+Přesné implementované kontrakty viz [specifikace](publication-model-a-contract.md),
+uživatelský a migrační postup viz [návod](project-publication.md).
+
+## Parita skutečné konfigurace
+
+Na izolované kopii node-local konfigurace byl použit skutečný reviewovaný modul
+0.5.0 a nový dočasný projekt. Preview porovnalo výstupy s původním `dist/sites`;
+proběhl nativní import a replay stejným operation ID. Všechny soubory byly
+bajtově stejné, původní konfigurace zůstala stejná, provider nebyl volán.
+Nejde jen o fake-generator fixture.
+
+| Soubor | Bajtů | SHA-256 |
+| --- | ---: | --- |
+| antoninmicka.cz/index.html | 5324 | `7bc4474eadd36e448fc18dfa5a58974cc3e3cc1264909cde114176511d147fee` |
+| proofofidea.cz/index.html | 8329 | `0413eb4be16a5dff9d858a8c649bbd786df6bcd9937fbdb9f0e6f50c24ff5453` |
+| tonymicka.cz/index.html | 5333 | `9d7042cb21f4288db3e019407e1c3ac4769b4948d40e82e34787dafff71713fd` |
+
+Read-only HTTPS kontrola dne 25. 12. 2026 vrátila u všech tří webů 200, cache HIT
+a přesně uvedené bajty. Read-only Cloudflare status potvrdil `exists=true`,
+`drifted=false`, version `b81f5b22-e4d4-474c-9fdb-ff61b9e09daa`, deployment
+`445aa43c-e051-4d77-9943-589850603c88` a historický release tag
+`46465cf5933abe03023f228426363188e3c18a06ce9580ec28fd54db7a78564f`.
+Tento tag není release vytvořený novým mechanismem. Žádné provider mutace nebyly provedeny.
+
+## Uživatelem potvrzená původní stránka
+
+Uživatel doplnil původní index.html a výslovně potvrdil přesný obsah/vzhled pro
+proofofidea.cz, zatímco ostatní weby mají své sekce. Předloha má SHA-256
+`2f6375548de424fd8f72fe6ced823819d9b3d4055140c387f16b7e6a8dda458c`.
+Po izolované legacy migraci bylo nativně uloženo nové nastavení původní varianty
+a vygenerováno nové projektové vydání. Jeho hlavní HTML je přesně shodné
+s dodaným souborem; oba ostatní weby jsou stále bajtově totožné s legacy výstupy.
+Přechod na tento vzhled není zaměněn za migrační paritu dřívějšího vydání.
+
+Přesnou shodu ověřuje také modulový test s hashem uživatelovy předlohy.
+Desktopový i HTTPS Chromium test ověřil tlačítko původního vzhledu, uložení,
+generování, schválení, simulovaný deployment i návrat k dříve uloženému celku.
+Porovnání a konkrétní pravidla: [původní předloha](publication-reference-comparison.md).
+
+## Umístění v desktopu a instalovaný balík
+
+Po uživatelově korekci byl původně ponechaný legacy editor z globálního nastavení
+odstraněn. V HTML je fyzicky pod Výstupy projektu už před spuštěním JavaScriptu;
+reset projektu ani povolení modulu jej nepřesune do nastavení. Nastavení obsahuje
+pouze modul a provider connection, s odděleným stavovým prvkem. Globální stav
+modulu nepřebírá ani nevykresluje obsahovou konfiguraci. Pět reálných browser testů
+ověřilo toto umístění před otevřením projektu, po enable/disable, při návratu do
+nastavení a ve skutečném projektovém preview/generate/approval/deployment toku.
+
+Uživatel výslovně potvrdil spouštění lokální pracovní kopie. Hlavní checkout
+zůstal na `feature/project-search-01` a publikační změny nenese; opravené UI je
+v `.worktrees/publication-model-a` na `feature/publication-model-a-design`.
+Po zavření běžícího okna se tato lokální kopie spustí příkazem:
+
+```bash
+/home/antonin/Projects/FederatedProjectWorkcspace/.worktrees/publication-model-a/run.sh desktop
+```
+
+Runtime této kopie byl ověřen importem Qt WebEngine, PyYAML 6.0.3 a Segno.
+Existence systémového balíku `0.1.1~m0` není důkazem, že jej uživatel spouští;
+původní tvrzení o běžícím systémovém desktopu nebylo doložené. Systémová instalace
+se neprovádí a není podmínkou spuštění opravené lokální kopie. Připravené `.deb`
+balíky a záloha systémových aplikačních souborů jsou pouze vedlejší ověřené
+artefakty, nikoli provedená instalace nebo předání aktivní běžící instance.
+Hlavní checkout ani původní modulový checkout nebyly změněny.
+
+## Testovací brána
+
+Závěrečný běh hosta probíhá přes všechny čtyři deterministické CI shardy;
+jejich inventura pokrývá všech 252 top-level testovacích modulů právě jednou.
+Všechny čtyři shardy prošly: celkem 2720 testů, z toho 74
+přeskočených podle existujících podmínek testů. Lokální běh: Linux, Python 3.14;
+vzdálená CI nebyla spuštěna. Samostatně prošlo 13 Python testů modulu a Node worker
+suite (1/1). Chromium scénáře ověřují testovací
+provider transport, nikoli živé nasazení. Sandbox zakazoval lokální sockety;
+HTTP/HTTPS/Chromium ověření proto běží s rozšířeným oprávněním lokálního procesu.
+
+Průběžný osmishardový běh odhalil chybějící podpůrné dokumenty v syntetické
+licenční balicí fixture; fixture byla doplněna a jejích 12 testů prošlo.
+Jeden existující IDE souběhový test při osmiparalelním zatížení zaznamenal timeout;
+cílené opakování i finální úplný běh se čtyřmi předepsanými shardy prošly.
+Timeout nebyl zvýšen a test nebyl vypnut.
+
+## Recovery a zbývající hranice
+
+Přechod autority je jediná SQLite transakce target záznamu. Master migration intent
+předchází změně; po pádu mezi target commitem a receipt se oba publikační writery
+zastaví do opakování původního cutover requestu. Počáteční target assignment sdílí také CMS writer lock, takže nemůže převzít
+autoritu uprostřed prvního legacy generování. Před potvrzením nové provider
+operace se pod target lockem kontrolují současné role, binding a approval.
+Dispatching/unknown se automaticky neopakuje; observed content neprokazuje
+účinek konkrétní ztracené operace. Úplná tabulka hranic je ve specifikaci.
+
+Nový projekt Proof of Idea `0de0a6a4-7d61-4a1e-b192-a61618cc7d32` je založený;
+produkční data do něj tímto ověřením nebyla importována a autorita nebyla převedena.
+Před skutečným přechodem je nutné review kontraktů/modulu, explicitní enable 0.5.0,
+preview/import do tohoto projektu a samostatná kontrola vydání. Cutover a případný
+deployment potřebují samostatný souhlas uživatele. Verze 0.4.0 se nesmí tiše
+považovat za povolení nového runtime.
+
+Scénář je záměrně same-node. Přenesený JSON approval bez lokálního nativního receipt
+není důvěryhodný grant; federovaný důkaz autority a převod deployera zůstávají
+budoucí prací. Mezi zdrojovými projekty není globální distribuovaný CAS; piny,
+aktuální oprávnění a source HEAD se opakovaně kontrolují. Model B, doménové granty,
+DNS, nové Workery, failover a další veřejné weby se neimplementují.
+
+Podklady pro pozdější B: owner prezentace je oddělený od node-local provozovatele;
+site-set a exact release nejsou spojeny s credentials. Budoucí delegace musí
+samostatně doložit authority doménového prostoru, revokace a scope grantů.
+Existující target s přesnými hostnames není DNS delegace ani tento budoucí grant.
+
+## Následné lokální nasazení na výslovný pokyn uživatele
+
+Po požadavku „ne, nasaď to!“ byly otestované změny přeneseny do hlavní lokální
+kopie `/home/antonin/Projects/FederatedProjectWorkcspace`. Ta je nyní na větvi
+`feature/publication-model-a-design`; lokální modul na `feature/publication-model-a`.
+Původní větve vyhledávání a modulu zůstaly zachované. Původní worktrees jsou
+ponechané odpojené na stejných HEAD s kompletními změnami jako recovery kopie.
+Přenos má uložený intent, patche a kontrolní hashe mimo zdrojový Git.
+
+V rámci požadovaného lokálního nasazení byla povolena a ověřena reviewovaná
+verze modulu 0.5.0. Konfigurace webů a provider binding mají shodné bajty před
+nasazením i po něm. Autorita produkční publikace nebyla přepnuta a neproběhla
+žádná mutace Cloudflare ani instalace systémového balíku. Nebyl vytvořen zdrojový
+commit, stash nebo reset.
+
+Přímo přes běžné `./run.sh test` hlavní kopie prošlo všech pět publikačních
+browser scénářů za 29.254 s. Kód odpovídá dříve ověřené kompletní čtyřshardové
+sadě; mění se umístění pracovní kopie, nikoli implementace. Staré běžící Qt okno
+má kód v paměti, takže UI změna vyžaduje zavření a nové `./run.sh desktop`.

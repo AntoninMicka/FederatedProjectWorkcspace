@@ -84,7 +84,9 @@ ochrana generic editor/importu, anti-rollback a negativní testy jsou povinné
 implementační podmínky. Prověřená funkčnost starého CMS je nenahrazuje.
 
 Přijetí návrhu a review návrhové dávky se eviduje odděleně od doručení zdrojů.
-Navazující implementační dávka začíná ze začleněného základu podle AGENTS;
-tento návrh není oprávnění přeskočit merge závislosti ani vytvořit stacked PR.
+Následně uživatel dne 25. 12. 2026 výslovně povolil pokračovat celou etapou A
+v jediné feature větvi bez průběžných merge. Původní návrhový stav výše je
+historický; aktuální implementační kontrakt je v propojeném dokumentu.
+Modul 0.5.0 se vyvíjí v izolovaném checkoutu; produkční enable nebyl změněn.
 K přepnutí produkční autority a ke skutečnému deploymentu je nadále nutné
 samostatné potvrzení uživatele.

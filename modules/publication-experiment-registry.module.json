@@ -6,7 +6,6 @@
   },
   "capabilities": [
     {
-      "execution_boundary": "same-node",
       "errors": [
         "invalid-request",
         "unauthorized",
@@ -14,6 +13,7 @@
         "unavailable",
         "incompatible"
       ],
+      "execution_boundary": "same-node",
       "id": "experiments.read",
       "idempotency": "read-only",
       "input_schema": "module://cz.proofofidea.publication-experiment-registry/schemas/experiment-query-v1.json",
@@ -40,7 +40,6 @@
       "version": "1.0"
     },
     {
-      "execution_boundary": "same-node",
       "errors": [
         "invalid-request",
         "unauthorized",
@@ -48,6 +47,7 @@
         "unavailable",
         "incompatible"
       ],
+      "execution_boundary": "same-node",
       "id": "sandbox.config.read",
       "idempotency": "read-only",
       "input_schema": "module://cz.proofofidea.publication-experiment-registry/schemas/sandbox-config-query-v1.json",
@@ -72,13 +72,13 @@
       "version": "1.0"
     },
     {
-      "execution_boundary": "same-node",
       "errors": [
         "invalid-request",
         "unauthorized",
         "unavailable",
         "incompatible"
       ],
+      "execution_boundary": "same-node",
       "id": "publication-sites.preview",
       "idempotency": "read-only",
       "input_schema": "module://cz.proofofidea.publication-experiment-registry/schemas/publication-sites-preview-v1.json",
@@ -100,16 +100,16 @@
         "completed",
         "failed"
       ],
-      "version": "3.0"
+      "version": "3.1"
     },
     {
-      "execution_boundary": "same-node",
       "errors": [
         "invalid-request",
         "unauthorized",
         "unavailable",
         "incompatible"
       ],
+      "execution_boundary": "same-node",
       "id": "publication-sites.generate",
       "idempotency": "operation-id",
       "input_schema": "module://cz.proofofidea.publication-experiment-registry/schemas/publication-sites-generate-v1.json",
@@ -131,13 +131,13 @@
         "completed",
         "failed"
       ],
-      "version": "3.0"
+      "version": "3.1"
     }
   ],
   "dependencies": [],
   "display_name": "Publication & Experiment Registry",
   "module_id": "cz.proofofidea.publication-experiment-registry",
-  "module_version": "0.4.0",
+  "module_version": "0.5.0",
   "roadmap": "ROADMAP.md",
   "schema_version": 1
 }

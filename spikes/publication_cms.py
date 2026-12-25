@@ -19,7 +19,8 @@ import tempfile
 
 from spikes.metadata import MAX_METADATA, parse_json, require, uuid
 from spikes.module_manifest import read_module_manifest
-from spikes.publication_cloudflare import PublicationDeployment
+from spikes.publication_cloudflare import PublicationDeployment, WORKER_SCRIPT
+from spikes import publication_release as releases
 
 
 MAX_CONFIG = 256 * 1024
@@ -39,25 +40,8 @@ def _canonical(value):
 
 
 def _atomic_write(path, data):
-    path = Path(path)
-    temporary = path.parent / ('.' + path.name + '.tmp')
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-    fd = os.open(temporary, flags, 0o600)
-    try:
-        with os.fdopen(fd, 'wb', closefd=False) as stream:
-            stream.write(data); stream.flush(); os.fsync(stream.fileno())
-        os.close(fd); fd = -1
-        os.replace(temporary, path)
-        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
-    finally:
-        if fd >= 0:
-            os.close(fd)
-        if temporary.exists():
-            temporary.unlink()
+    from spikes.publication_release import atomic_write
+    return atomic_write(path, data)
 
 
 class PublicationCms:
@@ -74,7 +58,7 @@ class PublicationCms:
         self.python_executable = python_executable
         self.checkpoint = checkpoint
         self.deployment = PublicationDeployment(
-            self.state_dir, self._deployment_release, deployment_transport)
+            self.state_dir, self._deployment_release, deployment_transport, checkpoint=checkpoint)
 
     def _root(self):
         if not os.path.lexists(self.state_dir):
@@ -260,6 +244,27 @@ class PublicationCms:
                 self.binding_path.unlink()
         return self.status()
 
+    def _project_mode(self):
+        from spikes.publication_cloudflare import read_project_target
+        target=read_project_target(self._root())
+        migrations=self._root()/'publication-migrations'
+        if migrations.exists():
+            require(migrations.resolve()==migrations and migrations.is_dir(),'Unsafe migration journal directory')
+            intents=list(migrations.glob('*/intent.json'))
+            require(len(intents)<=128,'Publication authority history exceeds review limit')
+            for path in intents:
+                value=self._load_json(path,4*1024*1024)
+                if value.get('cutover_plan') and not value.get('rollback'):
+                    require(target is not None and target['mode']=='project'
+                            and target.get('migration_id')==value['request']['operation_id'],
+                            'Recover the prepared publication authority transition before writing')
+                    require(value.get('cutover_receipt') is not None,
+                            'Finish publication authority recovery before writing')
+        return bool(target and target['mode']=='project')
+
+    def _legacy_write(self):
+        require(not self._project_mode(), 'Content authority belongs to the project; legacy CMS writes are disabled')
+
     def _config(self, root):
         path = self.config_path if self.config_path.exists() else root / 'data' / 'sites.json'
         value = self._load_json(path)
@@ -277,43 +282,74 @@ class PublicationCms:
             value['schema_version'] = 2
         return value
 
-    def _digest(self, config, module_version, runtime_revision):
-        raw = _canonical(config)
-        require(len(raw) <= MAX_CONFIG, 'CMS config exceeds size limit')
-        identity = f'{MODULE_ID}\0{module_version}\0{runtime_revision}'.encode()
-        return hashlib.sha256(identity + b'\0' + raw).hexdigest(), raw
+    def _inputs(self, root, config, module_version, runtime_revision, *, context=None,
+                registry=None, template=None):
+        registry = registry if registry is not None else releases.read_file(root / 'data' / 'registry.json', 1024 * 1024)
+        template = template if template is not None else releases.read_file(root / 'templates' / 'site.html', MAX_HTML)
+        value, _ = releases.freeze(config, registry, template, module_version, runtime_revision, context=context)
+        value['routing_sha256'] = self._routing(config)
+        return value, releases.digest(releases.encoded(value))
 
-    def _run(self, root, raw, output):
+    @staticmethod
+    def _routing(config):
+        hosts = sorted(item['hostname'] for item in config['sites'])
+        return hashlib.sha256(WORKER_SCRIPT.replace('__HOSTS__', json.dumps(hosts)).encode()).hexdigest()
+
+    def _run(self, root, raw, output, *, inputs=None):
         with tempfile.TemporaryDirectory(prefix='publication-cms-', dir=self._root()) as temp:
-            sites = Path(temp) / 'sites.json'
-            sites.write_bytes(raw)
+            sites = Path(temp) / 'sites.json'; sites.write_bytes(raw)
+            registry = root / 'data' / 'registry.json'
+            template = root / 'templates' / 'site.html'
+            if inputs is not None:
+                registry = Path(temp) / 'registry.json'; registry.write_text(inputs['registry'], encoding='utf-8')
+                template = Path(temp) / 'site.html'; template.write_text(inputs['template'], encoding='utf-8')
+            extra = []
+            if inputs is not None and 'catalog_projection' in inputs:
+                catalog = Path(temp) / 'catalog.json'; catalog.write_bytes(releases.encoded(inputs['catalog_projection']))
+                extra = ['--catalog-projection', str(catalog)]
             env = {'PATH': os.environ.get('PATH', ''), 'LANG': 'C.UTF-8'}
             bootstrap = ('import runpy,sys;root=sys.argv.pop(1);sys.path.insert(0,root);'
                          "runpy.run_module('publication_registry.sitegen',run_name='__main__')")
             result = subprocess.run([
                 self.python_executable, '-I', '-c', bootstrap, str(root / 'src'),
-                '--registry', str(root / 'data' / 'registry.json'),
-                '--sites', str(sites), '--template', str(root / 'templates' / 'site.html'),
-                '--output', str(output),
+                '--registry', str(registry), '--sites', str(sites), '--template', str(template),
+                '--output', str(output), *extra,
             ], cwd=root, env=env, capture_output=True, timeout=30, check=False)
             require(result.returncode == 0, 'CMS module rejected the site configuration')
 
+    def _publish_build(self, inputs, digest, output):
+        hostnames = sorted(item['hostname'] for item in inputs['config']['sites'])
+        routing = self._routing(inputs['config'])
+        require(inputs.get('routing_sha256') == routing, 'Prepared publication routing changed')
+        return releases.publish(self._root() / 'publication-releases', digest, output, hostnames, routing)
+
     def _complete(self, db, operation_id, request, root, module_version, runtime_revision):
-        digest, raw = self._digest(request['config'], module_version, runtime_revision)
-        require(digest == request['preview_sha256'], 'CMS preview is stale or belongs to another module version')
+        inputs = request.get('inputs')
+        require(isinstance(inputs, dict), 'Legacy prepared generation requires explicit migration review')
+        require(inputs['module_version'] == module_version and inputs['runtime_revision'] == runtime_revision,
+                'Prepared CMS renderer changed')
+        digest = releases.digest(releases.encoded(inputs)); raw = _canonical(inputs['config'])
+        require(digest == request['preview_sha256'], 'Prepared CMS input snapshot changed')
         output = root / 'dist' / 'sites'
-        self._run(root, raw, output)
-        hostnames = sorted(item['hostname'] for item in request['config']['sites'])
-        for child in output.iterdir():
-            if child.name not in hostnames:
-                require(child.is_dir() and not child.is_symlink(),
-                        'Unexpected file in derived CMS output')
-                shutil.rmtree(child)
+        require(output.absolute() == output.resolve(), 'Unsafe derived CMS output path')
+        # dist is retained only as a derived compatibility view, never as upload input.
+        with tempfile.TemporaryDirectory(prefix='publication-build-', dir=self._root()) as temp:
+            built = Path(temp) / 'sites'; self._run(root, raw, built, inputs=inputs)
+            release = self._publish_build(inputs, digest, built)
+            self.checkpoint('release-published')
+            if output.exists():
+                require(output.is_dir() and not output.is_symlink(), 'Unsafe derived CMS output')
+                shutil.rmtree(output)
+            shutil.copytree(built, output)
+        hostnames = release.manifest['hostnames']
         self.checkpoint('output-generated')
         _atomic_write(self.config_path, raw)
+        _atomic_write(self._root() / 'publication-active-release.json', _canonical({
+            'release_id': release.release_id, 'input_digest': digest}))
         self.checkpoint('config-saved')
         receipt = {'operation_id': operation_id, 'state': 'completed',
-                   'preview_sha256': digest, 'module_version': module_version,
+                   'preview_sha256': digest, 'input_digest': digest,
+                   'release_sha256': release.release_id, 'module_version': module_version,
                    'generated_hostnames': hostnames, 'output': 'dist/sites'}
         db.execute("UPDATE operations SET state='completed',receipt_json=? "
                    "WHERE operation_id=? AND state='prepared'",
@@ -353,7 +389,7 @@ class PublicationCms:
             with self._writer():
                 self._recover(root, module_version, runtime_revision)
             return {'binding': binding, 'modules': modules, 'compatible': True,
-                    'config': self._config(root),
+                    'config': None if self._project_mode() else self._config(root),
                     'message': f'Publikační CMS modul {module_version} je povolený a připravený.'}
         except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
             return {'binding': locals().get('binding'), 'modules': locals().get('modules', []),
@@ -363,11 +399,13 @@ class PublicationCms:
     def preview(self, request):
         require(isinstance(request, dict) and set(request) == {'config', 'hostname'},
                 'Invalid CMS preview request')
+        self._legacy_write()
         _, _, root, module_version, runtime_revision = self._enabled_module()
-        digest, raw = self._digest(request['config'], module_version, runtime_revision)
+        inputs, digest = self._inputs(root, request['config'], module_version, runtime_revision)
+        raw = _canonical(request['config'])
         with tempfile.TemporaryDirectory(prefix='publication-preview-', dir=self._root()) as temp:
             output = Path(temp) / 'sites'
-            self._run(root, raw, output)
+            self._run(root, raw, output, inputs=inputs)
             target = output / request['hostname'] / 'index.html'
             require(target.is_file() and target.parent.parent == output,
                     'Requested CMS hostname is not present in the preview')
@@ -382,36 +420,37 @@ class PublicationCms:
                 and request['approved'] is True, 'Invalid or unconfirmed CMS generation request')
         uuid(request['operation_id'])
         _, _, root, module_version, runtime_revision = self._enabled_module()
-        digest, _ = self._digest(request['config'], module_version, runtime_revision)
-        require(digest == request['preview_sha256'], 'CMS preview is stale or changed')
         request_json = json.dumps(request, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
         request_sha = hashlib.sha256(request_json.encode()).hexdigest()
         with self._writer(), self._database() as db:
-            row = db.execute('SELECT request_sha256,state,receipt_json FROM operations WHERE operation_id=?',
+            self._legacy_write()
+            row = db.execute('SELECT request_sha256,state,receipt_json,request_json FROM operations WHERE operation_id=?',
                              (request['operation_id'],)).fetchone()
             if row:
                 require(row[0] == request_sha, 'CMS operation ID belongs to another request')
                 if row[1] == 'completed':
                     return json.loads(row[2])
+                stored = json.loads(row[3])
             else:
+                inputs, digest = self._inputs(root, request['config'], module_version, runtime_revision)
+                require(digest == request['preview_sha256'], 'CMS preview is stale or changed')
+                stored = dict(request, inputs=inputs)
                 db.execute('INSERT INTO operations VALUES(?,?,?,?,NULL)',
-                           (request['operation_id'], request_sha, request_json, 'prepared'))
-                db.commit()
-                self.checkpoint('prepared')
-            return self._complete(db, request['operation_id'], request, root,
+                           (request['operation_id'], request_sha, json.dumps(stored), 'prepared'))
+                db.commit(); self.checkpoint('prepared')
+            return self._complete(db, request['operation_id'], stored, root,
                                   module_version, runtime_revision)
 
     def _deployment_release(self):
+        self._legacy_write()
         _, _, root, module_version, runtime_revision = self._enabled_module()
         require(self.config_path.is_file(),
                 'Generate the publication release before checking deployment')
-        config = self._config(root)
-        digest, _ = self._digest(config, module_version, runtime_revision)
-        hostnames = sorted(item['hostname'] for item in config['sites'])
-        output = root / 'dist' / 'sites'
-        require(output.is_dir() and not output.is_symlink(),
-                'Generated publication output is unavailable')
-        return digest, hostnames, output
+        pointer = self._load_json(self._root() / 'publication-active-release.json')
+        release = releases.verify(self._root() / 'publication-releases' / pointer['release_id'], pointer['release_id'])
+        _, digest = self._inputs(root, self._config(root), module_version, runtime_revision)
+        require(digest == release.manifest['input_digest'], 'Publication inputs changed after generation')
+        return release.release_id, release.manifest['hostnames'], release
 
     def deployment_configure(self, request):
         return self.deployment.configure(request)
@@ -423,4 +462,5 @@ class PublicationCms:
         return self.deployment.preview(request)
 
     def deployment_confirm(self, request):
+        self._legacy_write()
         return self.deployment.deploy(request)

@@ -1,0 +1,593 @@
+# SPDX-FileCopyrightText: 2026 Antonín Mička
+# SPDX-License-Identifier: MPL-2.0
+"""Project-owned publication model A. No implicit public grant or direct Git writer."""
+from contextlib import closing
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import stat
+import tempfile
+from uuid import UUID, uuid5
+
+from spikes.administration import Administration, AccessDenied
+from spikes.configuration import committed_project, parse_node, read_config
+from spikes.cross_references import CrossReferences
+from spikes.metadata import MAX_FILE, require, uuid, validate_snapshot
+from spikes.project_creation import ProjectCreation
+from spikes.project_relations import ProjectRelations
+from spikes.project_relation_resolver import ProjectRelationResolver
+from spikes.project_output_publication import publications, model_ready
+from spikes.publication_cms import _atomic_write
+from spikes.publication_cloudflare import PublicationDeployment, read_project_target
+from spikes import publication_schema as schema
+from spikes import publication_release as releases
+from spikes.sqlite_ownership import bounded_connect
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec='microseconds').replace('+00:00', 'Z')
+
+
+def identifier(namespace, name):
+    return str(uuid5(UUID(namespace), name))
+
+
+class ProjectPublications:
+    def __init__(self, node, cms, *, user_id=None, allowed_projects=None, writable_projects=None,
+                 checkpoint=lambda stage: None, boundary='same-node'):
+        self.node, self.cms = Path(node), cms
+        self.references = CrossReferences(node, user_id=user_id, allowed_projects=allowed_projects,
+                                          writable_projects=writable_projects)
+        self.lifecycle = ProjectRelations(node, user_id=self.references.user_id,
+            allowed_projects=allowed_projects, writable_projects=writable_projects)
+        self.resolver = ProjectRelationResolver(node, user_id=self.references.user_id, allowed_projects=allowed_projects)
+        self.artifacts = self.references.artifacts
+        self.user_id = self.references.user_id
+        self.checkpoint = checkpoint
+        require(boundary in {'same-node','private-network'}, 'Publication supports only local or authenticated web access')
+        self.boundary = boundary
+
+    def _authorize(self, pid, *, write=False, manage=False):
+        return self.lifecycle._authorize(pid, manage=True) if manage else self.references.authorize(pid, write=write)
+
+    def _module(self):
+        try: return self.cms._enabled_module()
+        except (ValueError,OSError):
+            raise ValueError('Publication module is not enabled or requires compatibility review') from None
+
+    def _admin(self):
+        if self.user_id == ProjectCreation(self.node).author_id(): return
+        with Administration(self.node).read_locked() as state:
+            actor = next((u for u in state['users'] if u['id'] == self.user_id and u['active']), None)
+            if not actor or not Administration.is_admin(actor):
+                raise AccessDenied('External publication requires a node administrator')
+
+    @staticmethod
+    def _known(ws, db, head):
+        for (raw,) in db.execute("SELECT record FROM operations WHERE done=1 AND record LIKE '%publication_lifecycle%'"):
+            r = json.loads(raw)
+            if r.get('publication_lifecycle'):
+                require(not ws.git.run('merge-base', '--is-ancestor', r['commit_id'], head, check=False).returncode,
+                        'Known publication history is missing; restore project history')
+
+    @staticmethod
+    def _trusted(ws, db, head, value):
+        op = value.get('operation_id')
+        if not op: return False
+        row = db.execute('SELECT record FROM operations WHERE id=? AND done=1', (op,)).fetchone()
+        if not row: return False
+        r = json.loads(row[0]); path = f"artifacts/{value['id']}/publication.json"
+        return bool(r.get('publication_lifecycle') and path in r['paths']
+            and not ws.git.run('merge-base', '--is-ancestor', r['commit_id'], head, check=False).returncode
+            and ws.git.snapshot(r['commit_id']).get(path) == releases.encoded(value))
+
+    def _snapshot(self, pid, *, public_pin=None):
+        def authorize():
+            if public_pin is None:
+                return self._authorize(pid)
+            require(public_pin.get('source',{}).get('project_id') == pid, 'Public source scope differs')
+            read = self.resolver.read(public_pin, boundary=self.boundary)
+            require(read['privacy'] == 'public' and read.get('newer') is None, 'Public source is unavailable')
+        authorize()
+        ws = self.artifacts.workspace(pid); ws.repair_index()
+        with ws.journal.lock(shared=True), ws.journal.connect() as db:
+            ws._read_shared(db); head = ws.git.head(); committed_project(ws.git, head, pid)
+            self._known(ws, db, head)
+            files = ws.git.snapshot(head); entities = validate_snapshot(files)
+            records = schema.records(files, entities)
+            require(all(v.get('project_id', v.get('source_project_id')) == pid for v in records.values()),
+                    'Publication record belongs to another project')
+            trusted = {id_ for id_, v in records.items() if self._trusted(ws, db, head, v)}
+            if public_pin is None: self._authorize(pid)
+            require(ws.git.head() == head, 'Publication project changed')
+        authorize()
+        return ws, head, files, entities, records, trusted
+
+    def _metadata(self, id_, filename, title, *, privacy='project', tags=()):
+        return dict(schema_version=1, id=id_, title=title[:200], kind='document',
+                    created_at=now(), author_id=self.user_id, privacy=privacy, provenance='user',
+                    file=filename, tags=list(tags))
+
+    def _readable(self, meta):
+        return self.boundary == 'same-node' or meta['privacy'] != 'local-only'
+
+    def _record_changes(self, value, *, title=None, privacy='project'):
+        schema.record(value); id_ = value['id']; prefix = f'artifacts/{id_}/'
+        return {prefix+'publication.json': releases.encoded(value),
+                prefix+'metadata.json': releases.encoded(self._metadata(id_, 'publication.json', title or value['schema'],
+                                                                      tags=[value['schema']], privacy=privacy))}
+
+    def _intent(self, action, request):
+        return dict(action='project-publication-'+action, actor_id=self.user_id, request=request)
+
+    def _replay(self, action, request):
+        pid = request['project_id']; self._authorize(pid, write=True); uuid(request['operation_id'])
+        ws = self.artifacts.workspace(pid)
+        with ws.journal.lock(shared=True), ws.journal.connect() as db:
+            known = db.execute('SELECT 1 FROM operations WHERE id=?', (request['operation_id'],)).fetchone()
+        if not known: return None
+        def never(_): raise ValueError('Publication intent is missing')
+        r = ws.transact(request['operation_id'], self._intent(action, request), never,
+                        expected_head=request['expected_head'], _publication_write=schema._WRITE)
+        return self._result(pid, r)
+
+    def _result(self, pid, receipt):
+        ws = self.artifacts.workspace(pid); files = ws.git.snapshot(receipt['commit_id'])
+        records = schema.records(files, validate_snapshot(files))
+        entities=validate_snapshot(files)
+        made = [v for i, v in records.items() if f'artifacts/{i}/publication.json' in receipt['paths']]
+        require(all(self._readable(entities[v['id']]) for v in made), 'Publication result is unavailable at this boundary')
+        for build in list(made):
+            if build['schema'] == schema.schema('build'):
+                release = records[build['release_artifact_id']]
+                for value in (release, records[release['input_id']]):
+                    if not any(v['id'] == value['id'] for v in made): made.append(value)
+        current=self._snapshot(pid)[3]
+        require(all(v['id'] in current and self._readable(entities[v['id']]) and self._readable(current[v['id']]) for v in made),
+                'Publication result is unavailable at this boundary')
+        return dict(project_id=pid, commit_id=receipt['commit_id'], operation_id=receipt['operation_id'], records=made)
+
+    def _write(self, action, request, changes, *, source_heads=None, relax=False):
+        manage = action in {'approve','public-selection','revoke','migrate-origin'}
+        pid = request['project_id']; self._authorize(pid, write=True, manage=manage)
+        ws = self.artifacts.workspace(pid)
+        def prepare(workspace):
+            self._authorize(pid, write=True, manage=manage)
+            if action.startswith('migrate'): self._admin()
+            require(workspace.git.head() == request['expected_head'], 'Project changed; request a fresh publication preview')
+            for source, head in (source_heads or {}).items():
+                require(self.artifacts.workspace(source).git.head() == head, 'Publication source changed')
+            return changes, 'Local workspace author', self.user_id+'@local.invalid', 'Project publication: '+action
+        r = ws.transact(request['operation_id'], self._intent(action, request), prepare,
+            expected_head=request['expected_head'], allow_privacy_relaxation=relax,
+            checkpoint=self.checkpoint, _publication_write=schema._WRITE)
+        return self._result(pid, r)
+
+    def _site(self, pid, site_id):
+        state = self._snapshot(pid); site = state[4].get(site_id)
+        require(site and site['schema'] == schema.schema('site-set') and self._readable(state[3][site_id])
+                and site.get('template',{}).get('artifact_id') in state[3]
+                and self._readable(state[3][site['template']['artifact_id']]), 'Publication site set is unavailable')
+        return state, site
+
+    def status(self, project_id):
+        _, head, _, entities, records, trusted = self._snapshot(project_id)
+        visible_sites={v['id'] for v in records.values() if v['schema']==schema.schema('site-set')
+            and self._readable(entities[v['id']]) and self._readable(entities[v['template']['artifact_id']])}
+        return dict(project_id=project_id, expected_head=head,
+                    site_sets=[v for v in records.values() if v['schema'] == schema.schema('site-set') and v['id'] in visible_sites],
+                    releases=[dict(v, approved=any(a['schema'] == schema.schema('release-approval')
+                        and a['release_id'] == v['release_id'] and a['id'] in trusted and entities[a['id']]['privacy'] in {'project','public'}
+                        and not any(r['schema'] == schema.schema('release-revocation') and r['approval_id'] == a['id']
+                                    and r['id'] in trusted for r in records.values()) for a in records.values()))
+                        for v in records.values() if v['schema'] == schema.schema('release')
+                        and v['site_set_id'] in visible_sites and self._readable(entities[v['id']])
+                        and self._readable(entities[v['input_id']]) and all(self._readable(entities[a]) for a in v['asset_ids'].values())])
+
+    def save(self, request):
+        require(set(request) == {'project_id','site_set_id','expected_head','operation_id','title','config','catalog'},
+                'Invalid publication site-set request')
+        self._authorize(request['project_id'], write=True)
+        replay = self._replay('save', request)
+        if replay: return replay
+        _, _, root, version, runtime = self._module()
+        uuid(request['site_set_id'])
+        _, head, files, entities, records, _ = self._snapshot(request['project_id'])
+        require(head == request['expected_head'], 'Publication project changed')
+        allowed = {s['hostname'] for s in self.cms._load_json(root/'data/sites.json')['sites']}
+        require({s['hostname'] for s in request['config']['sites']} <= allowed,
+                'This stage only supports the administrator-managed existing domains')
+        template_raw = releases.read_file(root/'templates/site.html', 1024*1024)
+        template_id = identifier(request['site_set_id'], 'template:'+releases.digest(template_raw))
+        template = dict(artifact_id=template_id, sha256=releases.digest(template_raw), size=len(template_raw))
+        renderer = dict(module_id='cz.proofofidea.publication-experiment-registry', module_version=version, runtime_revision=runtime)
+        old = records.get(request['site_set_id'])
+        value = dict(schema=schema.schema('site-set'), id=request['site_set_id'], project_id=request['project_id'],
+            title=request['title'], portal_id='main', config=request['config'], renderer=renderer,
+            template=template, catalog=request['catalog'], origin=old['origin'] if old else None)
+        snapshot, _ = self.cms._inputs(root, value['config'], version, runtime, registry=b'{}')
+        snapshot['catalog_projection'] = []
+        with tempfile.TemporaryDirectory(prefix='publication-validate-', dir=self.cms._root()) as t:
+            self.cms._run(root, releases.encoded(value['config']), Path(t)/'sites', inputs=snapshot)
+        changes = self._record_changes(value, title=value['title'])
+        if old: changes[f"artifacts/{value['id']}/metadata.json"] = files[f"artifacts/{value['id']}/metadata.json"]
+        if template_id not in entities:
+            changes[f'artifacts/{template_id}/template.html'] = template_raw
+            changes[f'artifacts/{template_id}/metadata.json'] = releases.encoded(self._metadata(template_id, 'template.html', 'Reviewed publication template'))
+        return self._write('save', request, changes)
+
+    def public_selection(self, request):
+        require(set(request) == {'project_id','expected_head','operation_id','source_artifact_id',
+                                 'recipient_project_id','site_set_id','projection'}, 'Invalid public selection request')
+        pid = request['project_id']; self._authorize(pid, manage=True)
+        replay = self._replay('public-selection', request)
+        if replay: return replay
+        ws, head, files, entities, _, _ = self._snapshot(pid)
+        require(head == request['expected_head'], 'Public source changed')
+        path, raw, meta = self.references.content(files, entities, request['source_artifact_id'])
+        require(meta['privacy'] == 'public' and model_ready(meta, raw), 'Source is not an approved public output')
+        with ws.journal.lock(shared=True), ws.journal.connect() as db:
+            proofs = publications(ws, db, pid, head, files, entities).get(meta['id'], [])
+        require(proofs, 'Internet approval requires a native output publication proof')
+        value = dict(schema=schema.schema('public-selection'), id=identifier(request['operation_id'], 'selection'),
+            source_project_id=pid, recipient_project_id=request['recipient_project_id'], site_set_id=request['site_set_id'],
+            source=self.references.pinned(pid, head, path, raw, meta), range=dict(start=0,end=len(raw)), projection=request['projection'], scope='catalog-projection-only',
+            output_proof=proofs[0], approved_by=self.user_id, approved_at=now(), operation_id=request['operation_id'])
+        return self._write('public-selection', request, self._record_changes(value))
+
+    def _catalog(self, pid, site):
+        projected, pins, heads = [], [], {}
+        for selected in site['catalog']:
+            require(isinstance(selected, dict) and set(selected) == {'source_project_id','selection_id','authorization','hostnames'},
+                    'Invalid explicit catalog selection')
+            authorization = selected['authorization']
+            require(authorization.get('recipient_project_id') == pid
+                    and authorization.get('source',{}).get('project_id') == selected['source_project_id'],
+                    'Catalog input belongs to another project')
+            read = self.resolver.read(authorization, boundary=self.boundary)
+            require(read['privacy'] == 'public' and read.get('newer') is None, 'Selected public output changed')
+            ws, head, files, entities, records, trusted = self._snapshot(selected['source_project_id'], public_pin=authorization)
+            value = records.get(selected['selection_id'])
+            require(value and value['schema'] == schema.schema('public-selection')
+                    and value['id'] in trusted and value['recipient_project_id'] == pid
+                    and value['site_set_id'] == site['id'], 'Internet source approval is unavailable')
+            require(not any(v['schema'] == schema.schema('selection-revocation') and v['selection_id'] == value['id']
+                            and v['id'] in trusted for v in records.values()), 'Public selection was revoked')
+            require(entities[value['id']]['privacy'] in {'project','public'}, 'Source approval requires privacy review')
+            source = value['source']; pinned = authorization['source']
+            require(all(source[k] == pinned[k] for k in ('project_id','artifact_id','path','sha256','metadata_sha256')),
+                    'Public approval is for another source revision')
+            path, raw, meta = self.references.content(files, entities, source['artifact_id'])
+            require(meta['privacy'] == 'public' and len(raw) == value['range']['end'] and releases.digest(raw) == source['sha256']
+                    and releases.digest(releases.encoded(meta)) == source['metadata_sha256'], 'Public source changed')
+            with ws.journal.lock(shared=True), ws.journal.connect() as db:
+                require(value['output_proof'] in publications(ws,db,selected['source_project_id'],head,files,entities).get(source['artifact_id'],()),
+                        'Source output publication was revoked')
+            require(isinstance(selected['hostnames'], list) and set(selected['hostnames']) <= {s['hostname'] for s in site['config']['sites']},
+                    'Catalog targets an unconfigured hostname')
+            projected.append(dict(value['projection'], hostnames=selected['hostnames']))
+            pins.append(dict(selection=dict(id=value['id'],source_project_id=value['source_project_id'],source=value['source'],
+                scope=value['scope'],range=value['range'],projection=value['projection']),
+                authorization=authorization,sha256=releases.digest(releases.encoded(value))))
+            heads[selected['source_project_id']] = head
+        return projected, pins, heads
+
+    def _inputs(self, pid, site_id):
+        state, site = self._site(pid, site_id); _, head, files, entities, _, _ = state
+        _, _, root, version, runtime = self._module()
+        require(site['renderer']['module_version'] == version and site['renderer']['runtime_revision'] == runtime,
+                'Review the site-set renderer version before generating')
+        template_id = site['template']['artifact_id']; require(template_id in entities, 'Project template is missing')
+        require(self._readable(entities[template_id]), 'Template is unavailable at this boundary')
+        template_raw = files[f"artifacts/{template_id}/{entities[template_id]['file']}"]
+        require(releases.digest(template_raw) == site['template']['sha256']
+                and template_raw == releases.read_file(root/'templates/site.html'), 'Project template requires runtime review')
+        projection, pins, heads = self._catalog(pid, site)
+        # No implicit module registry authority; explicit public projections only.
+        registry_raw = b'{}'  # Explicit projection mode never reads the module's experiment registry.
+        config_path = f'artifacts/{site_id}/publication.json'
+        from spikes.reporting_schema import PRIVACY
+        privacy=max(('project',entities[site_id]['privacy'],entities[template_id]['privacy']),key=PRIVACY.get)
+        context = dict(project_id=pid, site_set_id=site_id,input_privacy=privacy,
+            configuration_pin=self.references.pinned(pid, state[0].git.run('log','-1','--format=%H',head,'--',config_path,f'artifacts/{site_id}/metadata.json').stdout.strip(), config_path, files[config_path], entities[site_id]),
+            public_selections=pins, template_sha256=releases.digest(template_raw))
+        snapshot, _ = self.cms._inputs(root, site['config'], version, runtime,
+            registry=registry_raw, template=template_raw, context=context)
+        require(len(releases.encoded(projection)) <= 256*1024, 'Public catalog projection exceeds module limits')
+        snapshot['catalog_projection'] = projection
+        require(len(releases.encoded(snapshot)) <= MAX_FILE, 'Publication input snapshot exceeds project limits')
+        return state, site, snapshot, releases.digest(releases.encoded(snapshot)), heads
+
+    def preview(self, project_id, site_set_id, hostname):
+        self._authorize(project_id, write=True)
+        state, site, snapshot, input_digest, _ = self._inputs(project_id, site_set_id)
+        _, _, root, _, _ = self._module()
+        with tempfile.TemporaryDirectory(prefix='publication-project-preview-', dir=self.cms._root()) as t:
+            output = Path(t)/'sites'; self.cms._run(root, releases.encoded(site['config']), output, inputs=snapshot)
+            require(hostname in {s['hostname'] for s in site['config']['sites']}, 'Unknown publication hostname')
+            html = releases.read_file(output/hostname/'index.html', 1024*1024).decode('utf-8')
+        return dict(project_id=project_id, site_set_id=site_set_id, expected_head=state[1], hostname=hostname,
+                    html=html, preview_sha256=input_digest, input_digest=input_digest, module_version=snapshot['module_version'])
+
+    def _build_db(self):
+        path = self.cms._root()/'publication-project-builds.sqlite'
+        fd = os.open(path, os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW, 0o600)
+        info = os.fstat(fd); os.close(fd)
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1 and not info.st_mode & 0o077,
+                'Unsafe publication build journal')
+        db = bounded_connect(path, timeout=30); db.execute('PRAGMA synchronous=FULL')
+        db.execute('CREATE TABLE IF NOT EXISTS builds (operation_id TEXT PRIMARY KEY, actor TEXT NOT NULL, '
+                   'request_hash TEXT NOT NULL, snapshot TEXT NOT NULL, receipt TEXT)'); db.commit()
+        return db
+
+    def generate(self, request):
+        require(set(request) == {'project_id','site_set_id','expected_head','operation_id','input_digest','approved'}
+                and request['approved'] is True, 'Exact publication generation must be confirmed')
+        self._authorize(request['project_id'], write=True)
+        replay = self._replay('generate', request)
+        if replay:
+            with closing(self._build_db()) as db:
+                db.execute('UPDATE builds SET receipt=? WHERE operation_id=?', (json.dumps(replay),request['operation_id'])); db.commit()
+            return replay
+        request_hash = releases.digest(releases.encoded(self._intent('generate', request)))
+        with self.cms._writer(), closing(self._build_db()) as db:
+            row = db.execute('SELECT actor,request_hash,snapshot FROM builds WHERE operation_id=?', (request['operation_id'],)).fetchone()
+            if row:
+                require(row[0] == self.user_id and row[1] == request_hash, 'Build operation belongs to another request')
+                snapshot = json.loads(row[2]); heads = {}
+            else:
+                state, _, snapshot, input_digest, heads = self._inputs(request['project_id'], request['site_set_id'])
+                require(state[1] == request['expected_head'] and input_digest == request['input_digest'], 'Publication preview is stale')
+                db.execute('INSERT INTO builds VALUES(?,?,?,?,NULL)', (request['operation_id'],self.user_id,request_hash,json.dumps(snapshot)))
+                db.commit(); self.checkpoint('project-input-prepared')
+            require(releases.digest(releases.encoded(snapshot)) == request['input_digest'], 'Build input snapshot changed')
+            _, _, root, version, runtime = self._module()
+            require(snapshot['module_version'] == version and snapshot['runtime_revision'] == runtime,
+                    'Prepared publication renderer changed')
+            with tempfile.TemporaryDirectory(prefix='publication-project-build-', dir=self.cms._root()) as t:
+                output = Path(t)/'sites'
+                self.cms._run(root, releases.encoded(snapshot['config']), output, inputs=snapshot)
+                materialized = self.cms._publish_build(snapshot, request['input_digest'], output)
+            self.checkpoint('project-release-materialized')
+            _, _, files, entities, records, _ = self._snapshot(request['project_id'])
+            pid, site_id = request['project_id'], request['site_set_id']
+            input_id = identifier(site_id, 'input:'+request['input_digest'])
+            inputs = dict(schema=schema.schema('input'), id=input_id, project_id=pid, site_set_id=site_id,
+                          snapshot=snapshot, input_digest=request['input_digest'])
+            privacy=snapshot['context']['input_privacy']
+            changes = {} if records.get(input_id) == inputs else self._record_changes(inputs,privacy=privacy)
+            asset_ids = {}
+            for path, raw in materialized.contents:
+                aid = identifier(site_id, 'asset:'+privacy+':'+path+':'+releases.digest(raw)); asset_ids[path] = aid
+                filename = 'content'+(Path(path).suffix or '.bin')
+                if aid not in entities:
+                    changes[f'artifacts/{aid}/{filename}'] = raw
+                    changes[f'artifacts/{aid}/metadata.json'] = releases.encoded(self._metadata(aid, filename, path,privacy=privacy))
+                else:
+                    require(files[f"artifacts/{aid}/{entities[aid]['file']}"] == raw, 'Release artifact identity collision')
+            release_id = identifier(site_id, 'release:'+materialized.release_id)
+            value = dict(schema=schema.schema('release'), id=release_id, project_id=pid, site_set_id=site_id,
+                         input_id=input_id, input_digest=request['input_digest'], release_id=materialized.release_id,
+                         manifest=materialized.manifest, asset_ids=asset_ids)
+            if records.get(release_id) != value: changes.update(self._record_changes(value,privacy=privacy))
+            build = dict(schema=schema.schema('build'),id=identifier(request['operation_id'],'build'),
+                project_id=pid,site_set_id=site_id,release_artifact_id=release_id,release_id=materialized.release_id,
+                input_digest=request['input_digest'],generated_by=self.user_id,generated_at=now(),operation_id=request['operation_id'])
+            changes.update(self._record_changes(build,privacy=privacy))
+            result = self._write('generate', request, changes, source_heads=heads)
+            db.execute('UPDATE builds SET receipt=? WHERE operation_id=?', (json.dumps(result),request['operation_id'])); db.commit()
+            return result
+
+    def _current(self, state, release):
+        _, _, files, entities, records, _ = state
+        require(self._readable(entities[release['id']]) and self._readable(entities[release['input_id']]),
+                'Release is unavailable at this boundary')
+        inputs = records[release['input_id']]['snapshot']; context = inputs['context']
+        require(inputs.get('routing_sha256') == release['manifest']['routing_sha256']
+                == self.cms._routing(inputs['config']), 'Publication routing changed')
+        require(context['input_privacy'] in {'project','public'}, 'Protected inputs require explicit privacy review before public publication')
+        pin = context['configuration_pin']; path = pin['path']
+        require(path in files and releases.digest(files[path]) == pin['sha256']
+                and releases.digest(releases.encoded(entities[pin['artifact_id']])) == pin['metadata_sha256'],
+                'Publication configuration changed after generation')
+        site = records[release['site_set_id']]
+        template_id = site['template']['artifact_id']
+        require(all(entities[i]['privacy'] in {'project','public'} for i in
+                    (release['id'],release['input_id'],template_id)),
+                'Protected publication metadata requires explicit privacy review')
+        require(releases.digest(files[f"artifacts/{template_id}/{entities[template_id]['file']}"]) == context['template_sha256'],
+                'Publication template changed after generation')
+        projected, pins, _ = self._catalog(release['project_id'], site)
+        require(projected == inputs['catalog_projection'] and pins == context['public_selections'],
+                'Public catalog permissions or inputs changed')
+        _, _, _, version, runtime = self._module()
+        require(version == inputs['module_version'] and runtime == inputs['runtime_revision'], 'Publication renderer changed')
+
+    def approve(self, request):
+        require(set(request) == {'project_id','site_set_id','expected_head','operation_id','release_artifact_id','release_id','approved'}
+                and request['approved'] is True, 'Exact public release approval is required')
+        pid = request['project_id']; self._authorize(pid, manage=True)
+        replay = self._replay('approve', request)
+        if replay: return replay
+        state = self._snapshot(pid); _, head, files, entities, records, trusted = state
+        value = records.get(request['release_artifact_id'])
+        require(value and value['schema'] == schema.schema('release') and value['site_set_id'] == request['site_set_id']
+                and value['release_id'] == request['release_id'] and head == request['expected_head'], 'Release approval is stale')
+        require(any(v['schema'] == schema.schema('build') and v['release_artifact_id'] == value['id']
+                    and v['release_id'] == value['release_id'] and v['input_digest'] == value['input_digest']
+                    and v['id'] in trusted for v in records.values()), 'Generate and verify this release natively before approving it')
+        require(all(entities[aid]['privacy'] in {'project','public'} for aid in value['asset_ids'].values()),
+                'Use the explicit privacy review before publishing protected assets')
+        self._current(state, value)
+        approval = dict(schema=schema.schema('release-approval'), id=identifier(request['operation_id'], 'approval'),
+            project_id=pid, site_set_id=value['site_set_id'], release_artifact_id=value['id'], release_id=value['release_id'],
+            input_digest=value['input_digest'], approved_by=self.user_id, approved_at=now(), operation_id=request['operation_id'])
+        changes = self._record_changes(approval)
+        # Explicit approval reclassifies only the exact rendered assets, never private source data.
+        for aid in value['asset_ids'].values():
+            meta = dict(entities[aid], privacy='public'); changes[f'artifacts/{aid}/metadata.json'] = releases.encoded(meta)
+        return self._write('approve', request, changes, relax=True)
+
+    def revoke(self, request):
+        require(set(request) == {'project_id','expected_head','operation_id','artifact_id','reason'}, 'Invalid publication revocation')
+        pid = request['project_id']; self._authorize(pid, manage=True)
+        replay = self._replay('revoke', request)
+        if replay: return replay
+        _, _, _, _, records, trusted = self._snapshot(pid); original = records.get(request['artifact_id'])
+        require(original and original['id'] in trusted, 'Native publication approval is unavailable')
+        kind = 'release-revocation' if original['schema'] == schema.schema('release-approval') else 'selection-revocation'
+        require(original['schema'] in {schema.schema('release-approval'),schema.schema('public-selection')}, 'Not a revocable approval')
+        value = dict(schema=schema.schema(kind), id=identifier(request['operation_id'], 'revocation'),
+                     revoked_by=self.user_id, revoked_at=now(), reason=request['reason'], operation_id=request['operation_id'])
+        value.update({'project_id':pid,'approval_id':original['id']} if kind == 'release-revocation' else
+                     {'source_project_id':pid,'selection_id':original['id']})
+        return self._write('revoke', request, self._record_changes(value))
+
+    def _read_target(self):
+        return read_project_target(self.cms._root())
+
+    def target_configure(self, request):
+        require(set(request) == {'project_id','site_set_id','allowed_hostnames','confirmed'} and request['confirmed'] is True,
+                'Target configuration needs explicit administrator confirmation')
+        self._admin(); self._authorize(request['project_id'], manage=True)
+        _, site = self._site(request['project_id'], request['site_set_id'])
+        require(sorted(set(request['allowed_hostnames'])) == sorted(s['hostname'] for s in site['config']['sites']),
+                'Target hosts must match the complete site set')
+        with self.cms.deployment._writer(), self.cms._writer():
+            require(not self.cms.deployment._has_pending(), 'Reconcile pending external operations first')
+            binding = self.cms.deployment._binding()
+            node = parse_node(read_config(self.node), location=self.node)
+            previous = self._read_target() or {}
+            require(previous.get('mode') != 'project' or (previous['project_id'] == request['project_id'] and previous['site_set_id'] == request['site_set_id']),
+                    'Changing the active publication owner requires a separate migration')
+            value = dict(schema='fpw-publication-project-target-v1',project_id=request['project_id'],site_set_id=request['site_set_id'],
+                         allowed_hostnames=sorted(request['allowed_hostnames']),deployer_node_id=node['id'],
+                         binding_sha256=releases.digest(releases.encoded(binding)),revision=previous.get('revision',0)+1,
+                         mode=previous.get('mode', 'legacy' if self.cms.config_path.exists() else 'project'))
+            value.update({k:previous[k] for k in ('migration_id','cutover_sha256') if k in previous})
+            if previous and all(previous.get(k)==v for k,v in value.items() if k!='revision'):
+                value=previous
+            else:
+                self.cms.deployment._put_project_target(value)
+        return dict(configured=True, target=value)
+
+    def _target(self, pid, site_id, *, external=False):
+        target = self._read_target()
+        require(target is not None, 'Configure the project publication target in node administration')
+        require(target.get('schema') == 'fpw-publication-project-target-v1'
+                and target['project_id'] == pid and target['site_set_id'] == site_id,
+                'This project is not assigned to the publication target')
+        node = parse_node(read_config(self.node), location=self.node)
+        require(target['deployer_node_id'] == node['id'], 'This node is not the assigned publication deployer')
+        require(target['binding_sha256'] == releases.digest(releases.encoded(self.cms.deployment._binding())),
+                'Provider connection changed; explicitly review the project target binding')
+        if external:
+            require(target['mode'] == 'project' and self.cms._project_mode(), 'Complete the separately confirmed migration cutover first')
+        return target
+
+    def _release(self, pid, site_id, release_artifact_id, *, approval_required=True):
+        target = self._target(pid, site_id, external=approval_required)
+        state = self._snapshot(pid); _, _, files, entities, records, trusted = state
+        release = records.get(release_artifact_id)
+        require(release and release['schema'] == schema.schema('release') and release['site_set_id'] == site_id,
+                'Project release is unavailable')
+        self._current(state, release)
+        require(set(release['manifest']['hostnames']) <= set(target['allowed_hostnames']), 'Release exceeds target host policy')
+        if approval_required:
+            approvals = [v for v in records.values() if v['schema'] == schema.schema('release-approval')
+                         and v['release_artifact_id'] == release_artifact_id and v['release_id'] == release['release_id'] and v['id'] in trusted
+                         and entities[v['id']]['privacy'] in {'project','public'}
+                         and not any(r['schema'] == schema.schema('release-revocation') and r['approval_id'] == v['id']
+                                     and r['id'] in trusted for r in records.values())]
+            require(approvals, 'Release needs an active native public approval')
+            require(all(entities[aid]['privacy'] == 'public' for aid in release['asset_ids'].values()), 'Release asset privacy changed')
+        # Reconstruct a lost cache only from project-owned exact asset bytes, never by rerendering live sources.
+        with tempfile.TemporaryDirectory(prefix='publication-project-materialize-', dir=self.cms._root()) as t:
+            output = Path(t)/'sites'; output.mkdir()
+            for asset in release['manifest']['assets']:
+                aid = release['asset_ids'][asset['path']]; raw = files[f"artifacts/{aid}/{entities[aid]['file']}"]
+                path = output/asset['path']; path.parent.mkdir(parents=True,exist_ok=True); path.write_bytes(raw)
+            materialized = releases.publish(self.cms._root()/'publication-releases', release['input_digest'], output,
+                                            release['manifest']['hostnames'], release['manifest']['routing_sha256'])
+        require(materialized.release_id == release['release_id'], 'Project release identity differs from materialization')
+        return release['release_id'], release['manifest']['hostnames'], materialized
+
+    def _plan_context(self, pid, sid, rid):
+        self._admin()
+        target = self._target(pid, sid, external=True)
+        state = self._snapshot(pid); records, trusted, entities = state[4], state[5], state[3]
+        approvals = [dict(id=v['id'],sha256=releases.digest(releases.encoded(v))) for v in records.values()
+                     if v['schema'] == schema.schema('release-approval') and v['release_artifact_id'] == rid and v['id'] in trusted
+                     and entities[v['id']]['privacy'] in {'project','public'}
+                     and not any(r['schema'] == schema.schema('release-revocation') and r['approval_id'] == v['id']
+                                 and r['id'] in trusted for r in records.values())]
+        require(approvals, 'Public release approval is unavailable')
+        return dict(project_id=pid,site_set_id=sid,release_artifact_id=rid,
+                    approvals=sorted(approvals,key=lambda x:x['id']),target_sha256=releases.digest(releases.encoded(target)),
+                    access_revision=self._authorize(pid,manage=True),actor_id=self.user_id)
+
+    def deployment(self, action, request):
+        require({'project_id','site_set_id','release_artifact_id'} <= set(request), 'Project release scope is required')
+        pid, sid, rid = (request[k] for k in ('project_id','site_set_id','release_artifact_id'))
+        self._authorize(pid)
+        require(action in {'status','preview','confirm','cancel'}, 'Unknown publication deployment action')
+        if action != 'status': self._admin(); self._authorize(pid, manage=True)
+        service = PublicationDeployment(self.cms.state_dir,
+            lambda:self._release(pid,sid,rid,approval_required=action!='status'), self.cms.deployment.transport,
+            checkpoint=self.checkpoint,
+            plan_context=(lambda:self._plan_context(pid,sid,rid)) if action!='status' else None)
+        if action == 'cancel':
+            require(set(request)=={'project_id','site_set_id','release_artifact_id','operation_id','confirmed'}
+                    and request['confirmed'] is True,'Prepared cancellation requires explicit confirmation')
+            return service.cancel_prepared(request['operation_id'],
+                dict(project_id=pid,site_set_id=sid,release_artifact_id=rid),self.user_id)
+        if action == 'status':
+            result = service.status()
+            result.pop('binding',None)
+            try:
+                self._admin()
+                result['pending_operation']=service.pending(dict(project_id=pid,site_set_id=sid,release_artifact_id=rid))
+            except AccessDenied: pass
+            return result
+        if action == 'preview': return service.preview({})
+        return service.deploy({k:v for k,v in request.items() if k not in {'project_id','site_set_id','release_artifact_id'}})
+
+    def candidates(self, project_id, site_set_id):
+        self._authorize(project_id, write=True)
+        self._site(project_id,site_set_id)
+        result=[]
+        for item in self.resolver.catalog(project_id,boundary=self.boundary)['items']:
+            if item['privacy']!='public' or not item['available']: continue
+            pid, aid = item['source_project_id'],item['artifact_id']
+            pin=self.resolver.pin(project_id,pid,aid,boundary=self.boundary)
+            ws,head,files,entities,records,trusted=self._snapshot(pid,public_pin=pin)
+            with ws.journal.lock(shared=True),ws.journal.connect() as db:
+                proof=publications(ws,db,pid,head,files,entities).get(aid)
+            if not proof: continue
+            approvals=[v for v in records.values() if v['schema']==schema.schema('public-selection')
+                and v['source']['artifact_id']==aid and v['id'] in trusted
+                and v['recipient_project_id']==project_id and v['site_set_id']==site_set_id
+                and entities[v['id']]['privacy'] in {'project','public'}
+                and not any(r['schema']==schema.schema('selection-revocation') and r['selection_id']==v['id']
+                            and r['id'] in trusted for r in records.values())]
+            result.append(dict(source_project_id=pid,source_artifact_id=aid,source_head=head,
+                title=item['title'],source=pin['source'],authorization=pin,
+                approvals=[dict(id=v['id'],projection=v['projection'],scope=v['scope'],sha256=releases.digest(releases.encoded(v))) for v in approvals]))
+        require(len(result)<=1000 and len(releases.encoded(result))<=1024*1024,'Public candidate coverage exceeds limits')
+        return dict(project_id=project_id,site_set_id=site_set_id,items=result)
+
+    def release_preview(self,project_id,site_set_id,release_artifact_id,hostname):
+        _,_,files,entities,records,_=self._snapshot(project_id)
+        release=records.get(release_artifact_id)
+        require(release and release['schema']==schema.schema('release') and release['site_set_id']==site_set_id
+                and self._readable(entities[release['id']]) and self._readable(entities[release['input_id']])
+                and hostname in release['manifest']['hostnames'],'Release preview is outside this project/site set')
+        path=hostname+'/index.html';aid=release['asset_ids'][path]
+        require(self._readable(entities[aid]), 'Asset is unavailable at this boundary')
+        raw=files[f"artifacts/{aid}/{entities[aid]['file']}"]
+        require(len(raw)<=1024*1024,'Release preview exceeds size limit')
+        return dict(project_id=project_id,site_set_id=site_set_id,release_artifact_id=release_artifact_id,
+                    release_id=release['release_id'],hostname=hostname,html=raw.decode('utf-8'),assets=release['manifest']['assets'])

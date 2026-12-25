@@ -20,6 +20,7 @@ import stat
 from urllib.parse import quote
 
 from spikes.metadata import require, uuid
+from spikes.publication_release import VerifiedRelease
 
 
 API_HOST = 'api.cloudflare.com'
@@ -59,23 +60,8 @@ def _canonical(value):
 
 
 def _atomic_write(path, data):
-    temporary = path.parent / ('.' + path.name + '.tmp')
-    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    try:
-        with os.fdopen(fd, 'wb', closefd=False) as stream:
-            stream.write(data); stream.flush(); os.fsync(stream.fileno())
-        os.close(fd); fd = -1
-        os.replace(temporary, path)
-        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
-    finally:
-        if fd >= 0:
-            os.close(fd)
-        if temporary.exists():
-            temporary.unlink()
+    from spikes.publication_release import atomic_write
+    return atomic_write(path, data)
 
 
 class CloudflareTransport:
@@ -152,28 +138,19 @@ class CloudflareTransport:
 
     @staticmethod
     def _assets(output, hostnames):
+        if isinstance(output, VerifiedRelease):
+            require(hostnames == output.manifest['hostnames'], 'Release hostnames changed')
+            content = dict(output.contents)
+        else:
+            # Direct transport callers must still validate their whole file set.
+            from spikes.publication_release import files
+            content = files(output, sorted(hostnames))
         result = {}
-        total = 0
-        for hostname in hostnames:
-            root = output / hostname
-            require(root.is_dir() and not root.is_symlink(),
-                    'Generated site output is unavailable')
-            for path in sorted(root.rglob('*')):
-                if path.is_dir():
-                    continue
-                require(path.is_file() and not path.is_symlink()
-                        and path.resolve().is_relative_to(root.resolve()),
-                        'Generated site output contains an unsafe file')
-                data = path.read_bytes(); total += len(data)
-                require(len(result) < MAX_ASSETS and total <= MAX_ASSET_BYTES,
-                        'Publication assets exceed adapter limits')
-                relative = path.relative_to(root).as_posix()
-                extension = path.suffix.lstrip('.')
-                digest = hashlib.sha256(base64.b64encode(data) + extension.encode()).hexdigest()[:32]
-                result['/' + hostname + '/' + relative] = {
-                    'hash': digest, 'size': len(data), 'data': data,
-                    'content_type': mimetypes.guess_type(path.name)[0] or 'application/octet-stream'}
-        require(bool(result), 'Publication release has no generated assets')
+        for path, data in sorted(content.items()):
+            extension = Path(path).suffix.lstrip('.')
+            digest = hashlib.sha256(base64.b64encode(data) + extension.encode()).hexdigest()[:32]
+            result['/' + path] = {'hash': digest, 'size': len(data), 'data': data,
+                                 'content_type': mimetypes.guess_type(path)[0] or 'application/octet-stream'}
         return result
 
     @staticmethod
@@ -235,10 +212,12 @@ class CloudflareTransport:
 
 class PublicationDeployment:
     """Node-local binding, credentials and irreversible operation journal."""
-    def __init__(self, state_dir, release_resolver, transport=None):
+    def __init__(self, state_dir, release_resolver, transport=None, *, checkpoint=lambda stage: None, plan_context=None):
         self.state_dir = Path(state_dir).absolute()
         self.release_resolver = release_resolver
         self.transport = transport or CloudflareTransport()
+        self.checkpoint = checkpoint
+        self.plan_context = plan_context
 
     def _root(self):
         info = self.state_dir.lstat()
@@ -265,6 +244,7 @@ class PublicationDeployment:
         db.execute('PRAGMA synchronous=FULL')
         db.execute('CREATE TABLE IF NOT EXISTS credentials ('
                    'portal_id TEXT PRIMARY KEY, secret TEXT NOT NULL, revision INTEGER NOT NULL)')
+        db.execute('CREATE TABLE IF NOT EXISTS publication_target (portal_id TEXT PRIMARY KEY, value_json TEXT NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS operations ('
                    'operation_id TEXT PRIMARY KEY, request_sha256 TEXT NOT NULL, '
                    'request_json TEXT NOT NULL, state TEXT NOT NULL, receipt_json TEXT, error TEXT)')
@@ -276,6 +256,10 @@ class PublicationDeployment:
         fd = os.open(self._root() / 'publication-deployments.lock',
                      os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
+            info = os.fstat(fd)
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                    and info.st_nlink == 1 and not info.st_mode & 0o077,
+                    'Unsafe publication deployment lock')
             bounded_flock(fd, fcntl.LOCK_EX, resource='CMS deployment'); yield
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN); os.close(fd)
@@ -321,7 +305,7 @@ class PublicationDeployment:
             and not any(char in request['api_token'] for char in '\0\r\n'),
             'Invalid Cloudflare publication binding')
         with self._writer(), self._database() as db:
-            pending = db.execute("SELECT 1 FROM operations WHERE state IN ('dispatching','unknown') LIMIT 1").fetchone()
+            pending = db.execute("SELECT 1 FROM operations WHERE state IN ('prepared','dispatching','unknown') LIMIT 1").fetchone()
             require(not pending, 'Resolve the unknown deployment before changing its binding')
             row = db.execute('SELECT revision FROM credentials WHERE portal_id=?', (PORTAL_ID,)).fetchone()
             revision = (row[0] + 1) if row else 1
@@ -365,18 +349,26 @@ class PublicationDeployment:
                                'release_sha256': request['release_sha256'],
                                'version_id': provider.get('version_id'),
                                'deployment_id': provider.get('deployment_id'),
-                               'reconciled': True}
+                               'reconciled': True, 'content_observed_current': True,
+                               'operation_effect_proven': False}
                     db.execute("UPDATE operations SET state='completed',receipt_json=?,error=NULL "
                                "WHERE operation_id=? AND state IN ('dispatching','unknown')",
                                (json.dumps(receipt, sort_keys=True), operation_id))
             db.commit()
 
+    def _has_pending(self):
+        with self._database() as db:
+            return db.execute("SELECT 1 FROM operations WHERE state IN ('prepared','dispatching','unknown') LIMIT 1").fetchone() is not None
+
     def _has_unknown(self):
         with self._database() as db:
-            return db.execute("SELECT 1 FROM operations WHERE state IN ('dispatching','unknown') "
-                              "LIMIT 1").fetchone() is not None
+            return db.execute("SELECT 1 FROM operations WHERE state IN ('dispatching','unknown') LIMIT 1").fetchone() is not None
 
     def status(self):
+        with self._writer():
+            return self._status()
+
+    def _status(self):
         try:
             binding = self._binding()
         except FileNotFoundError:
@@ -389,6 +381,8 @@ class PublicationDeployment:
             result = self._summary(provider, release_sha256, hostnames)
             if self._has_unknown():
                 result['state'] = 'unknown'
+            elif self._has_pending():
+                result['state'] = 'prepared'
             return {'configured': True,
                     'binding': {key: binding[key] for key in ('portal_id', 'provider', 'account_id', 'worker_name')},
                     **result, 'message': 'Stav byl načten přímo z Cloudflare.'}
@@ -423,6 +417,8 @@ class PublicationDeployment:
                 'expected_version_id': summary.get('version_id'),
                 'expected_deployment_id': summary.get('deployment_id'),
                 'custom_domains': 'unchanged', 'dns': 'unchanged'}
+        if self.plan_context is not None:
+            plan['context'] = self.plan_context()
         return {'preview_sha256': hashlib.sha256(_canonical(plan)).hexdigest(),
                 'plan': plan, 'current': summary}
 
@@ -431,47 +427,118 @@ class PublicationDeployment:
             'operation_id', 'preview_sha256', 'approved'} and request['approved'] is True,
             'Invalid or unconfirmed deployment request')
         uuid(request['operation_id'])
-        with self._database() as db:
-            existing = db.execute('SELECT request_json,state,receipt_json FROM operations '
-                                  'WHERE operation_id=?', (request['operation_id'],)).fetchone()
-        if existing:
-            original = json.loads(existing[0])
-            require(all(original.get(key) == request[key]
-                        for key in ('operation_id', 'preview_sha256', 'approved')),
-                    'Deployment operation ID belongs to another request')
-            if existing[1] == 'completed':
-                return json.loads(existing[2])
-            raise CloudflareUnknown('Deployment outcome is unknown; refresh provider status')
-        preview = self.preview({}); plan = preview['plan']
-        require(request['preview_sha256'] == preview['preview_sha256'],
-                'Deployment preview is stale or binding changed')
-        stored = {**request, 'release_sha256': plan['release_sha256'], 'plan': plan}
-        raw = json.dumps(stored, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
-        digest = hashlib.sha256(raw.encode()).hexdigest()
-        binding = self._binding(); secret = self._credential(binding)
-        release_sha256, hostnames, output = self.release_resolver()
-        with self._writer(), self._database() as db:
-            db.execute('INSERT INTO operations VALUES(?,?,?,?,NULL,NULL)',
-                       (request['operation_id'], digest, raw, 'prepared')); db.commit()
-            changed = db.execute("UPDATE operations SET state='dispatching' "
-                                 "WHERE operation_id=? AND state='prepared'",
-                                 (request['operation_id'],))
-            require(changed.rowcount == 1, 'Deployment state changed before dispatch'); db.commit()
-            try:
-                provider_receipt = self.transport.deploy(
-                    binding, secret, output, hostnames, release_sha256,
-                    plan['compatibility_date'])
-            except Exception as exc:
-                db.execute("UPDATE operations SET state='unknown',error=? "
+        with self._writer():
+            with self._database() as db:
+                existing = db.execute('SELECT request_json,state,receipt_json FROM operations '
+                                      'WHERE operation_id=?', (request['operation_id'],)).fetchone()
+            if existing:
+                original = json.loads(existing[0])
+                if self.plan_context is not None:
+                    require(original['plan'].get('context') == self.plan_context(), 'Deployment project authority changed')
+                require(all(original.get(key) == request[key]
+                            for key in ('operation_id', 'preview_sha256', 'approved')),
+                        'Deployment operation ID belongs to another request')
+                if existing[1] == 'completed':
+                    return json.loads(existing[2])
+                require(existing[1] not in {'abandoned','failed'}, 'Deployment operation was cancelled before dispatch')
+                if existing[1] != 'prepared':
+                    raise CloudflareUnknown('Deployment outcome is unknown; refresh provider status')
+            require(existing is not None or not self._has_pending(), 'Resolve the unknown deployment before starting another')
+            preview = self.preview({}); plan = preview['plan']
+            if existing:
+                plan['compatibility_date'] = original['plan']['compatibility_date']
+                preview['preview_sha256'] = hashlib.sha256(_canonical(plan)).hexdigest()
+            self.checkpoint('deployment-plan-ready')
+            require(request['preview_sha256'] == preview['preview_sha256'],
+                    'Deployment preview is stale or binding changed')
+            stored = {**request, 'release_sha256': plan['release_sha256'], 'plan': plan}
+            raw = json.dumps(stored, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+            digest = hashlib.sha256(raw.encode()).hexdigest()
+            binding = self._binding(); secret = self._credential(binding)
+            release_sha256, hostnames, output = self.release_resolver()
+            require(release_sha256 == plan['release_sha256'] and hostnames == plan['hostnames']
+                    and all(binding[key] == plan[key] for key in ('account_id', 'worker_name', 'credential_revision')),
+                    'Deployment inputs or binding changed after preview')
+            if self.plan_context is not None:
+                require(plan.get('context') == self.plan_context(), 'Publication authority changed after preview')
+            require(isinstance(output, VerifiedRelease), 'Deployment requires an immutable publication snapshot')
+            require(output.manifest['routing_sha256'] == plan['worker_script_sha256'],
+                    'Deployment routing differs from the approved release')
+            self.checkpoint('deployment-snapshot-ready')
+            with self._database() as db:
+                if not existing:
+                    db.execute('INSERT INTO operations VALUES(?,?,?,?,NULL,NULL)',
+                               (request['operation_id'], digest, raw, 'prepared')); db.commit()
+                self.checkpoint('deployment-prepared')
+                if self.plan_context is not None:
+                    require(plan.get('context') == self.plan_context(), 'Publication authority changed before dispatch')
+                changed = db.execute("UPDATE operations SET state='dispatching' "
+                                     "WHERE operation_id=? AND state='prepared'",
+                                     (request['operation_id'],))
+                require(changed.rowcount == 1, 'Deployment state changed before dispatch'); db.commit()
+                try:
+                    provider_receipt = self.transport.deploy(
+                        binding, secret, output, hostnames, release_sha256,
+                        plan['compatibility_date'])
+                except Exception as exc:
+                    db.execute("UPDATE operations SET state='unknown',error=? "
+                               "WHERE operation_id=? AND state='dispatching'",
+                               ('Cloudflare mutation outcome is unknown', request['operation_id'])); db.commit()
+                    raise CloudflareUnknown(
+                        'Cloudflare deployment outcome is unknown; do not retry automatically') from exc
+                receipt = {'operation_id': request['operation_id'], 'state': 'completed',
+                           'release_sha256': release_sha256, **provider_receipt,
+                           'hostnames': hostnames, 'custom_domains': 'unchanged', 'dns': 'unchanged'}
+                db.execute("UPDATE operations SET state='completed',receipt_json=? "
                            "WHERE operation_id=? AND state='dispatching'",
-                           ('Cloudflare mutation outcome is unknown', request['operation_id'])); db.commit()
-                raise CloudflareUnknown(
-                    'Cloudflare deployment outcome is unknown; do not retry automatically') from exc
-            receipt = {'operation_id': request['operation_id'], 'state': 'completed',
-                       'release_sha256': release_sha256, **provider_receipt,
-                       'hostnames': hostnames, 'custom_domains': 'unchanged', 'dns': 'unchanged'}
-            db.execute("UPDATE operations SET state='completed',receipt_json=? "
-                       "WHERE operation_id=? AND state='dispatching'",
-                       (json.dumps(receipt, ensure_ascii=False, sort_keys=True),
-                        request['operation_id'])); db.commit()
+                           (json.dumps(receipt, ensure_ascii=False, sort_keys=True),
+                            request['operation_id'])); db.commit()
+                return receipt
+
+    def pending(self, scope):
+        with self._database() as db:
+            rows=db.execute("SELECT request_json,state FROM operations WHERE state IN ('prepared','dispatching','unknown') ORDER BY rowid").fetchall()
+        for raw,state in rows:
+            request=json.loads(raw);context=request.get('plan',{}).get('context',{})
+            if all(context.get(k)==v for k,v in scope.items()):
+                return dict(operation_id=request['operation_id'],preview_sha256=request['preview_sha256'],state=state,plan=request['plan'])
+        return None
+
+    def cancel_prepared(self, operation_id, scope, actor_id):
+        uuid(operation_id);uuid(actor_id)
+        with self._writer(),self._database() as db:
+            row=db.execute('SELECT request_json,state,receipt_json FROM operations WHERE operation_id=?',(operation_id,)).fetchone()
+            require(row is not None,'Deployment operation is unavailable')
+            request=json.loads(row[0]);context=request.get('plan',{}).get('context',{})
+            require(all(context.get(k)==v for k,v in scope.items()),'Deployment operation belongs to another project release')
+            if row[1]=='abandoned':return json.loads(row[2])
+            require(row[1]=='prepared','Only a prepared operation with no dispatched effect can be cancelled')
+            receipt=dict(operation_id=operation_id,state='abandoned',dispatched=False,cancelled_by=actor_id)
+            db.execute("UPDATE operations SET state='abandoned',receipt_json=? WHERE operation_id=? AND state='prepared'",
+                       (json.dumps(receipt),operation_id));db.commit()
             return receipt
+
+    def _put_project_target(self,value):
+        # Caller holds the target lock. One SQLite commit is the authority transition.
+        with self._database() as db:
+            db.execute('INSERT INTO publication_target VALUES(?,?) ON CONFLICT(portal_id) DO UPDATE SET value_json=excluded.value_json',
+                       (PORTAL_ID,json.dumps(value,ensure_ascii=False,sort_keys=True)));db.commit()
+
+
+def read_project_target(state_dir):
+    path=Path(state_dir)/'publication-deployments.sqlite'
+    if not path.exists():
+        require(not (Path(state_dir)/'publication-deployment-binding.json').exists(),
+                'The authoritative deployment store is missing; restore node-local state')
+        return None
+    require(path.absolute()==path.resolve(),'Unsafe publication authority store')
+    info=path.stat()
+    require(stat.S_ISREG(info.st_mode) and info.st_uid==os.getuid() and info.st_nlink==1 and not info.st_mode&0o077,
+            'Unsafe publication authority store')
+    with sqlite3.connect(path.as_uri()+'?mode=ro',uri=True) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='publication_target'").fetchone():return None
+        row=db.execute('SELECT value_json FROM publication_target WHERE portal_id=?',(PORTAL_ID,)).fetchone()
+    if not row:return None
+    value=json.loads(row[0]);require(isinstance(value,dict) and value.get('schema')=='fpw-publication-project-target-v1'
+        and value.get('mode') in {'legacy','project'},'Publication authority requires recovery')
+    return value

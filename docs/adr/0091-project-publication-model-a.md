@@ -6,8 +6,8 @@ SPDX-License-Identifier: MPL-2.0
 # ADR 0091 — Projektová publikace modelu A a přesná vydání
 
 Stav: **navrženo k přijetí pro PUB-A-00**. Datový kontrakt a migrační hranice
-popisuje [specifikace](../publication-model-a-contract.md). Žádná z níže
-uvedených změn chování ještě není tímto dokumentem implementována.
+popisuje [specifikace](../publication-model-a-contract.md). Implementace je ve
+feature větvi; přijetí ADR ani produkční cutover nejsou tímto dokumentem doloženy.
 
 ## Kontext a rozsah
 
@@ -103,7 +103,7 @@ zůstává journalem, nikoli projekcí indexu. Konkrétní hranice a očekávan�
 | Provider úspěch před lokálním receiptem | Journal zůstává autoritou nejistého běhu; reconciliation oddělí obsahovou shodu a prokázaný účinek operace |
 | Lokální receipt před projektovým souhrnem | Souhrn pozorování se může nativně doplnit opakovatelně; jeho absence nezpůsobí nový upload |
 | Pád při migraci před cutoverem | Původní globální autorita zůstává aktivní; nový projektový obsah není druhý writer |
-| Pád při cutoveru | Durable node-local authority marker určuje jediný writer; jeho recovery je součástí migrace |
+| Pád při cutoveru | Transakční node-local authority záznam určuje jediný writer; jeho recovery je součástí migrace |
 
 Pending zdroj, ztracená práva, neověřitelný souhlas a neznámé schéma blokují
 novou přípravu/dispatch. Recovery již připraveného projektového intentu
@@ -130,9 +130,9 @@ tři nezávislé operace. Poslední dvě tento návrh ani souhlas se založením
 projektu neopravňují provést. Před cutoverem musí být doloženo bezpečné
 opakování, rollback a nulové nedokončené operace v původním stavu.
 
-Modulový runtime se nepřepisuje kvůli migraci UI. Pokud zůstane beze změny,
-zůstává reviewovaná verze 0.4.0; host může použít jeho existující explicitní CLI
-parametry nad snapshotem. Jakákoli skutečná změna modulu znamená novou verzi,
+Implementace používá modul 0.5.0 s explicitní katalogovou projekcí; v tomto
+režimu generátor nečte legacy registry. Legacy invocation zůstává kompatibilní.
+Změna modulu znamená novou verzi,
 kontrakty, runtime review a allowlist a vyžaduje nové explicitní enable;
 starý binding se pro novou neověřenou verzi automaticky nepoužije.
 
@@ -159,3 +159,15 @@ Při implementaci musí testy doložit změny všech vstupů i assetů, generic-
 injekci approval, revokace/rollback, souběh bindingu/build/dispatch, pádové hranice,
 paritu tří webů a browser průchody desktopu i webu. Celá současná sada je až
 závěrečná implementační brána podle AGENTS, nikoli náhrada parity a lidské review.
+
+## Upřesnění původní předlohy uživatelem
+
+Během implementace uživatel poskytl původní index.html a potvrdil přesný obsah
+a vzhled pro proofofidea.cz; ostatní dva weby mají své sekce. Rozlišuje se proto
+bajtově kompatibilní import současného nasazení od následného nového vydání
+původní prezentace. Reviewovaná varianta proof-of-idea-original vrací přesný
+původní dokument ze společné projektově připnuté šablony. Při prázdném katalogu
+nic nepřidává; explicitní výběr schválených položek představuje další obsahovou
+změnu. Legacy renderer zůstává reprodukovatelný. Toto upřesnění neautorizuje
+produkční přepnutí nebo deployment. Podrobnosti:
+[původní předloha](../publication-reference-comparison.md).

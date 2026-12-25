@@ -992,7 +992,7 @@ Obecný plugin loader, shell příkaz z konfigurace a přímý zápis do projekt
 Gitu byly odmítnuty.
 Rozhodnutí: [ADR 0027](docs/adr/0027-pinned-publication-cms-invocation.md).
 
-Publikační model A, návrh PUB-A-00, **reuse/adaptuje** `Workspace.transact`,
+Publikační model A, etapa PUB-A, **reuse/adaptuje** `Workspace.transact`,
 existující artifact layout, snapshot/transition validaci, nativní receipts,
 `CrossReferences`, projektový vztahový resolver, `project_output_publication`,
 stávající CMS editor a generátor a Cloudflare transport. `output_execution`
@@ -1000,8 +1000,9 @@ poskytuje použitelný vzor atomické materializace a manifestové kontroly, jeh
 provozní store se však nestává projektovou CMS databází. Soukromá inventura byla
 zohledněna bez přebírání kódu či detailů. Per-project kopie globální DB, zápisy
 modulem přímo do Gitu, živý `dist/sites` jako autorita vydání a univerzální
-publikační registry jsou **reject**. Toto je návrhové rozhodnutí, nikoli nová
-implementace nebo nové licenční ověření externího zdroje. Kontrakty k review:
+publikační registry jsou **reject**. Implementace adaptuje modul 0.5.0 pro
+explicitní katalogovou projekci a zachovává samostatný verzovaný checkout;
+neprovádí nové licenční ověření externího zdroje. Kontrakty k review:
 [ADR 0091](docs/adr/0091-project-publication-model-a.md).
 
 M0-06b **reuse** stávající launcher a desktopový kód ve zdrojovém archivu. Samostatný allowlist zdrojové distribuce zahrnuje testy a veřejné dokumenty; užší allowlist Omnia deploye zůstává oddělený, protože nepřenáší celý vývojový balíček. Nezavádí se bundler ani kopie Qt runtime.

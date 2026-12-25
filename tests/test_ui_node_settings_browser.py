@@ -186,100 +186,58 @@ class PublicationCmsTests(UiFlowCase):
             PublicationCms, reviewed_sources=reviewed, module_roots=(module.parent,))))
 
     def open_cms(self, api=None):
-        page = self.start(configure_search=False, api=api)
-        page.evaluate("openSettings('settings-cms-tab')")
-        page.wait_idle()
-        page.click('#cms-enable')
-        page.wait_js("!document.querySelector('#cms-editor').hidden", 'CMS editor')
-        page.wait_idle()
+        page=self.start(configure_search=False,api=api)
+        page.evaluate("openSettings('settings-cms-tab')");page.wait_idle();page.click('#cms-enable');page.wait_idle()
         return page
 
-    def test_module_is_enabled_explicitly_and_needs_one_section(self):
-        page = self.start(configure_search=False)
-        page.evaluate("openSettings('settings-cms-tab')")
-        page.wait_idle()
-        self.assertEqual(page.text('#cms-status'), 'Publikační CMS modul je dostupný, ale není povolený.')
+    def assert_node_settings_only(self,page):
+        self.assertFalse(page.evaluate("document.querySelector('#settings-cms-panel').contains(document.querySelector('#cms-editor'))"))
+        self.assertTrue(page.evaluate("document.querySelector('#outputs-overview-panel').contains(document.querySelector('#cms-editor'))"))
         self.assertTrue(page.evaluate("document.querySelector('#cms-editor').hidden"))
-        page.click('#cms-enable')
-        page.wait_js("!document.querySelector('#cms-editor').hidden", 'CMS editor')
-        enable = self.requests('/v1/publication-cms/configure')[0]['body']
-        self.assertEqual(enable, {'module_id': 'cz.proofofidea.publication-experiment-registry', 'enabled': True})
-        for section in ('profile', 'cv', 'timeline'):
-            page.evaluate(f"""(()=>{{const box=document.querySelector('#cms-section-{section}');
-              if(box.checked){{box.checked=false;box.dispatchEvent(new Event('change'));}}}})()""")
-        self.assertEqual(page.evaluate("['profile','cv','timeline'].filter(n=>document.querySelector('#cms-section-'+n).checked).length"), 1)
-        self.assertEqual(page.text('#cms-status'), 'Každá doména musí mít povolenou alespoň jednu část.')
-        page.fill('#cms-new-hostname', 'https://example.org/x')
-        page.click('#cms-add-domain')
-        self.assertEqual(page.text('#cms-status'), 'Zadejte platnou doménu bez protokolu a cesty.')
-        page.fill('#cms-new-hostname', 'novy.example.org')
-        page.click('#cms-add-domain')
-        self.assertEqual(page.evaluate("document.querySelector('#cms-hostname').value"), 'novy.example.org')
-        page.click('#cms-disable')
-        page.wait_js("document.querySelector('#cms-editor').hidden", 'module disabled')
-        self.assertEqual(self.requests('/v1/publication-cms/configure')[-1]['body']['enabled'], False)
+        self.assertTrue(page.evaluate("document.querySelector('#settings-cms-panel').contains(document.querySelector('#cms-deployment-form'))"))
 
-    def test_preview_is_sandboxed_and_generation_needs_its_exact_digest(self):
-        api = FakeApi()
-        api.route('/v1/publication-cms/generate', lambda body: {
-            'generated_hostnames': [site['hostname'] for site in body['config']['sites']],
-            'module_version': '0.4.0', 'output': 'dist/sites'})
-        page = self.open_cms(api)
-        page.fill('#cms-title', '<img src=x onerror=window.__pwned=1>Titulek')
-        page.click('#cms-preview-button')
-        page.wait_js("!document.querySelector('#cms-preview').hidden", 'CMS preview')
-        frame = page.evaluate("""(()=>{const frame=document.querySelector('#cms-preview-frame');
-          return {sandbox:frame.getAttribute('sandbox'),srcdoc:frame.srcdoc.length>0,
-                  parent:document.querySelectorAll('#cms-preview img').length};})()""")
-        self.assertEqual(frame['sandbox'], '')
-        self.assertTrue(frame['srcdoc'])
-        self.assertEqual(frame['parent'], 0)
+    def test_module_enable_disable_never_opens_a_workspace_content_editor(self):
+        page=self.start(configure_search=False)
+        page.evaluate("openSettings('settings-cms-tab')");page.wait_idle()
+        self.assertEqual(page.text('#cms-status'),'Publikační CMS modul je dostupný, ale není povolený.')
+        self.assert_node_settings_only(page)
+        page.click('#cms-enable');page.wait_idle();self.assert_node_settings_only(page)
+        self.assertEqual(self.requests('/v1/publication-cms/configure')[0]['body'],
+                         {'module_id':'cz.proofofidea.publication-experiment-registry','enabled':True})
+        page.click('#cms-disable');page.wait_idle();self.assert_node_settings_only(page)
+        self.assertFalse(self.requests('/v1/publication-cms/configure')[-1]['body']['enabled'])
+
+    def test_project_preview_and_generation_use_project_scope_and_sandbox(self):
+        page=self.open_cms();self.assert_node_settings_only(page)
+        page.evaluate('openRegisteredProject('+json.dumps(self.project_id)+')');page.wait_idle()
+        page.click('#presentations-tab');page.wait_idle();page.click('#sidebar-websites-open')
+        page.wait_js('publicationContext?.status?.module_ready','project publication module')
+        page.click('#project-publication-new')
+        for section in ('profile','cv','timeline'):
+            page.evaluate(f"(()=>{{const box=document.querySelector('#cms-section-{section}');if(box.checked){{box.checked=false;box.dispatchEvent(new Event('change'));}}}})()")
+        self.assertEqual(page.evaluate("['profile','cv','timeline'].filter(n=>document.querySelector('#cms-section-'+n).checked).length"),1)
+        self.assertEqual(page.text('#cms-editor-status'),'Každá doména musí mít povolenou alespoň jednu část.')
+        page.fill('#cms-title','<img src=x onerror=window.__pwned=1>Titulek')
+        page.click('#cms-preview-button');page.wait_js('Boolean(publicationContext?.preview?.input_digest)','project preview')
+        self.assertEqual(page.evaluate("document.querySelector('#cms-preview-frame').getAttribute('sandbox')"),'')
         self.assertIsNone(page.evaluate('window.__pwned ?? null'))
-        preview = self.requests('/v1/publication-cms/preview')[0]
-        digest = page.response_json(preview)['preview_sha256']
-        self.assertIn(digest, page.text('#cms-request-preview'))
-        self.assertTrue(page.evaluate("document.querySelector('#cms-generate-button').disabled"))
-        page.click('#cms-confirm')
-        page.click('#cms-generate-button')
-        page.wait(lambda: self.requests('/v1/publication-cms/generate'), 'generate request')
-        generated = self.requests('/v1/publication-cms/generate')[0]['body']
-        self.assertEqual((generated['preview_sha256'], generated['approved']), (digest, True))
-        page.wait_idle()
-        self.assertIn('Vygenerováno', page.text('#cms-status'))
+        self.assertEqual(self.requests('/v1/publication-cms/preview'),[])
+        page.click('#cms-confirm');page.click('#cms-generate-button')
+        page.wait_js('Boolean(publicationContext.reviewedReleaseId)','stored project release')
+        self.assertEqual(self.requests('/v1/publication-cms/generate'),[])
+        self.assertEqual(self.requests('/v1/project-publication/generate')[0]['body']['project_id'],self.project_id)
+        page.evaluate("openSettings('settings-cms-tab')");page.wait_idle();self.assert_node_settings_only(page)
 
-    def test_deployment_token_is_not_kept_and_release_needs_confirmation(self):
-        api = FakeApi()
-        status = {'configured': True, 'state': 'outdated', 'domains': [
-            {'hostname': 'proofofidea.cz', 'content': 'outdated', 'custom_domain': 'active'}]}
-        api.route('/v1/publication-cms/deployment/status', status)
-        api.route('/v1/publication-cms/deployment/configure', {'message': 'Konfigurace uložena.'})
-        api.route('/v1/publication-cms/deployment/preview', {
-            'preview_sha256': 'd' * 64, 'release': {'files': 3}, 'domains': status['domains']})
-        api.route('/v1/publication-cms/deployment/confirm', Reply({'message': 'Nasazeno.', 'state': 'current'}))
-        page = self.open_cms(api)
-        page.evaluate("openSettings('settings-cms-tab')")  # status of an enabled module
-        page.wait_idle()
-        self.assertIn('proofofidea.cz · obsah: outdated · Custom Domain: active',
-                      page.text('#cms-deployment-domains'))
-        page.fill('#cms-deployment-form [name=api_token]', 'secret-token-123')
+    def test_node_connection_clears_token_and_never_offers_content_deployment(self):
+        api=FakeApi();api.route('/v1/publication-cms/deployment/status',dict(configured=True,state='outdated',domains=[],message='Připojení dostupné'))
+        api.route('/v1/publication-cms/deployment/configure',{'message':'Konfigurace uložena.'})
+        page=self.open_cms(api);self.assert_node_settings_only(page)
+        page.fill('#cms-deployment-form [name=api_token]','secret-token-123')
+        page.evaluate("document.querySelector('#cms-deployment-form').requestSubmit()");page.settle()
+        self.assertEqual(self.requests('/v1/publication-cms/deployment/configure'),[])
+        page.fill('#cms-deployment-form [name=account_id]','a'*32);page.fill('#cms-deployment-form [name=worker_name]','portal')
         page.evaluate("document.querySelector('#cms-deployment-form').requestSubmit()")
-        page.settle()
-        self.assertEqual(self.requests('/v1/publication-cms/deployment/configure'), [],
-                         'Required account and worker are enforced before sending')
-        page.fill('#cms-deployment-form [name=account_id]', 'a' * 32)
-        page.fill('#cms-deployment-form [name=worker_name]', 'portal')
-        page.evaluate("document.querySelector('#cms-deployment-form').requestSubmit()")
-        page.wait(lambda: self.requests('/v1/publication-cms/deployment/configure'), 'configure')
-        page.wait_idle()
-        sent = self.requests('/v1/publication-cms/deployment/configure')[0]['body']
-        self.assertEqual((sent['api_token'], sent['account_id'], sent['provider']),
-                         ('secret-token-123', 'a' * 32, 'cloudflare'))
-        self.assertEqual(page.evaluate("document.querySelector('#cms-deployment-form [name=api_token]').value"), '')
-        page.click('#cms-deployment-preview-button')
-        page.wait_js("!document.querySelector('#cms-deployment-preview').hidden", 'deployment preview')
-        self.assertTrue(page.evaluate("document.querySelector('#cms-deployment-run').disabled"))
-        page.click('#cms-deployment-confirm')
-        page.click('#cms-deployment-run')
-        page.wait(lambda: self.requests('/v1/publication-cms/deployment/confirm'), 'confirm')
-        confirm = self.requests('/v1/publication-cms/deployment/confirm')[0]['body']
-        self.assertEqual((confirm['preview_sha256'], confirm['approved']), ('d' * 64, True))
+        page.wait(lambda:self.requests('/v1/publication-cms/deployment/configure'),'configure');page.wait_idle()
+        self.assertEqual(page.evaluate("document.querySelector('#cms-deployment-form [name=api_token]').value"),'')
+        self.assert_node_settings_only(page)
+        self.assertEqual(self.requests('/v1/publication-cms/deployment/confirm'),[])

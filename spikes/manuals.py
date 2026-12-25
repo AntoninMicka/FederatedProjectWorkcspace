@@ -30,6 +30,7 @@ MANUAL_GROUPS = (
         ('julia-runner', 'Výpočty v Julia'),
         ('gamepad-demo-presenter', 'Prezentace a gamepad'),
         ('page-layout', 'Rozvržení stránky'),
+        ('project-publication', 'Projektové webové stránky'),
     )),
     ('Správa a nasazení', (
         ('administration', 'Administrace'),
