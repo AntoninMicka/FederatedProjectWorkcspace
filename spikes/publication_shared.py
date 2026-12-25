@@ -254,6 +254,10 @@ class SharedContent:
                     url='/_shared/'+host+'/artifacts/'+aid+'/latest.json'
                     body=self.static(previews[aid]) if preview else 'Načítání sdíleného obsahu…'
                     block='<'+tag+(' aria-label="Weby a poddomény"' if slot=='navigation' else '')+' data-shared-url="'+escape(url,quote=True)+'" data-shared-kind="'+items[aid]['kind']+'" aria-live="polite">'+body+'</'+tag+'>'
+                    if slot=='navigation' and shared.get('layout')=='generic':
+                        # The full directory stays available without pushing the
+                        # page introduction below a screenful of unrelated cards.
+                        block='<details class="shared-directory"><summary>Weby a poddomény</summary>'+block+'</details>'
                     pattern=r'<'+tag+r'\b[^>]*>.*?</'+tag+r'\s*>'
                     if slot in {'header','footer'} and re.search(pattern,html,re.S|re.I):
                         html=re.sub(pattern,lambda _:block,html,count=1,flags=re.S|re.I)
@@ -299,7 +303,42 @@ def summary(markdown):
     return re.sub(r'\s+',' ',re.sub(r'[#*_`<>]','',paragraph)).strip()[:512]
 
 
-LAYOUT_CSS=""":root{color-scheme:light;--text:#172d39;--muted:#526773;--accent:#126a78;--line:#d6e1e4;--panel:#f3f7f8}*{box-sizing:border-box}body.shared-layout{margin:0;background:#fff;color:var(--text);font:1.05rem/1.7 system-ui,sans-serif}.shared-layout>header,.shared-layout>footer,.shared-layout>nav,.shared-layout>div,.shared-layout>section,.shared-layout>main{width:min(1120px,100%);margin:auto;padding:1.25rem clamp(1rem,4vw,2.5rem)}.shared-layout>header{font-weight:700;font-size:1.35rem}.shared-layout>footer{border-top:1px solid var(--line);color:var(--muted)}.shared-layout>nav{border-block:1px solid var(--line)}.shared-layout>nav ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:1rem;padding:0;list-style:none}.shared-layout>nav li{padding:.75rem;background:var(--panel);border-radius:.5rem}.shared-layout a{color:var(--accent);overflow-wrap:anywhere}.shared-layout h1{font-size:clamp(2rem,5vw,3.8rem);line-height:1.15}.shared-layout h2{margin-top:2rem;line-height:1.3}.shared-layout img{max-width:100%;height:auto}.shared-layout figure{margin:1rem 0}.shared-layout pre{overflow:auto;padding:1rem;background:var(--panel)}.shared-layout .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:1rem}.shared-layout .card{padding:1rem;border:1px solid var(--line);border-radius:.5rem}.shared-layout .skip-link{position:absolute;left:-10000px}.shared-layout .skip-link:focus{left:1rem;top:1rem;background:white;padding:.5rem;z-index:10}@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}"""
+LAYOUT_CSS="""
+:root{color-scheme:dark;--bg:#0b0d10;--panel:#12161b;--text:#f2f4f7;--muted:#aab3bd;--line:#252b33;--accent:#8bd3ff;--accent2:#d5ff8b}
+*{box-sizing:border-box}
+body.shared-layout{margin:0;color:var(--text);background:radial-gradient(circle at 15% 0%,rgba(139,211,255,.10),transparent 32rem),radial-gradient(circle at 85% 25%,rgba(213,255,139,.07),transparent 28rem),var(--bg);font:1.05rem/1.7 Inter,ui-sans-serif,system-ui,sans-serif}
+.shared-layout>header,.shared-layout>footer,.shared-layout>nav,.shared-layout>div,.shared-layout>section,.shared-layout>main,.shared-layout>.shared-directory{width:min(1080px,calc(100% - 40px));margin-inline:auto}
+.shared-layout>header{padding-block:1.5rem;font-weight:700;letter-spacing:.02em;border-bottom:1px solid var(--line)}
+.shared-layout>header p,.shared-layout>footer p{margin:0}
+.shared-layout>main{padding-block:clamp(2.5rem,7vw,5.5rem)}
+.shared-layout>main>article{max-width:900px}
+.shared-layout>footer{padding-block:2rem 3rem;border-top:1px solid var(--line);color:var(--muted);font-size:.92rem}
+.shared-layout a{color:var(--accent);overflow-wrap:anywhere;text-underline-offset:.2em}
+.shared-layout a:hover{color:var(--accent2)}
+.shared-layout h1{max-width:960px;font-size:clamp(2.5rem,6.5vw,5.5rem);line-height:1.02;letter-spacing:-.05em;margin:0 0 1.75rem;text-wrap:balance}
+.shared-layout h2{margin:2.5rem 0 1rem;font-size:clamp(1.5rem,3vw,2.1rem);letter-spacing:-.025em;line-height:1.2}
+.shared-layout h3{line-height:1.3}
+.shared-layout main p,.shared-layout main li{color:var(--muted)}
+.shared-layout main strong{color:var(--text)}
+.shared-layout main h1+p{font-size:clamp(1.2rem,2.3vw,1.5rem);color:var(--accent)}
+.shared-layout img{max-width:100%;height:auto;border-radius:1rem}
+.shared-layout figure{margin:1.5rem 0}
+.shared-layout pre{overflow:auto;padding:1rem;background:var(--panel)}
+.shared-layout .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:1rem}
+.shared-layout .card{padding:1.5rem;border:1px solid var(--line);border-radius:1.25rem;background:var(--panel)}
+.shared-layout .shared-directory{border-bottom:1px solid var(--line)}
+.shared-directory>summary{padding-block:.85rem;cursor:pointer;color:var(--muted);font-size:.92rem;width:fit-content}
+.shared-directory>summary:hover,.shared-directory>summary:focus-visible{color:var(--accent)}
+.shared-directory nav{padding-bottom:1rem}
+.shared-directory nav>p{margin:.5rem 0;color:var(--muted)}
+.shared-directory nav ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:.75rem;padding:0;list-style:none}
+.shared-directory nav li{padding:1rem;background:var(--panel);border:1px solid var(--line);border-radius:1rem;color:var(--muted);font-size:.92rem}
+.shared-directory nav li>a{display:block;font-weight:650;margin-bottom:.3rem}
+.shared-layout .skip-link{position:absolute;left:-10000px}
+.shared-layout .skip-link:focus{left:1rem;top:1rem;background:var(--panel);padding:.5rem;z-index:10}
+@media(max-width:600px){.shared-layout>main{padding-block:2.5rem}.shared-directory nav ul{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+"""
 
 
 def selected_article(html, slug):

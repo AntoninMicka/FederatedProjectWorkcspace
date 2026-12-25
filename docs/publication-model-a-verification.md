@@ -194,3 +194,21 @@ Zápisové a crash boundaries se přebírají z ADR 0091: tato změna optimalizu
 čtení důkazů a obsluhu odmítnutí před dispatch, nevytváří další persistentní
 vrstvu ani opakování externího účinku. Běžící desktopový proces načte backend
 a nové UI po restartu; samotný refresh stránky starý Python proces neaktualizuje.
+
+## Vizuální regrese při převodu na sdílený layout
+
+Na uživatelském screenshotu se CSS i artefakty načítaly, ale společný layout
+ztratil tmavý vzhled původní šablony a osm velkých karet adresáře vytlačilo
+úvodní text. Úspěšný HTTP status proto nebyl přijetím vzhledu.
+
+Sdílený `LAYOUT_CSS` přebírá paletu, pozadí a typografický směr existující
+publikační šablony. Navigace generického layoutu používá zavřené nativní
+`details` se `summary`; po rozbalení zůstává dostupný celý dynamický adresář.
+Preview i publikovaný HTML používají stejný obal a styly. Runtime nadále
+aktualizuje vnitřní navigaci, takže nezavírá uživatelem otevřený rozcestník.
+Původní režim `existing` nový obal nepřidává.
+
+Browser regrese kontroluje šířky 390 a 1440 px, dostupnost všech osmi odkazů
+po rozbalení, tmavé pozadí, polohu hlavního obsahu a absenci vodorovného
+přetečení. Lokální náhled nad současnými veřejnými texty je samostatný důkaz;
+není to nové veřejné nasazení. Zápisové a recovery hranice se nemění.

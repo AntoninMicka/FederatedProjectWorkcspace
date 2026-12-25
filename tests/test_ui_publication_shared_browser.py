@@ -15,6 +15,36 @@ from spikes.publication_shared import LOADER
 
 @require_browser
 class SharedContentBrowserTests(unittest.TestCase):
+    def test_generic_directory_is_collapsed_and_content_visible_on_mobile_and_desktop(self):
+        from spikes.publication_shared import SharedContent
+        from spikes.publication_release import digest
+        import spikes.publication_shared as shared_module
+        aid=str(uuid4())
+        item=dict(id=aid,title='Directory',kind='list',revision=1,payload=dict(text='Weby a poddomény',items=[dict(label='Website '+str(n),url='https://example.test/',description='A long description of another website. '*4) for n in range(8)]))
+        snapshot=dict(shared_content=dict(runtime_revision=digest(Path(shared_module.__file__).read_bytes()),hostname='content.example.test',layout='generic',items=[item],bindings={'example.test':{'navigation':[aid]}}))
+        with tempfile.TemporaryDirectory() as temp:
+            output=Path(temp);root=output/'example.test';root.mkdir()
+            (root/'index.html').write_text('<html><head><title>Page</title></head><body><main><h1>Nápad nestačí. Ověřme ho.</h1><p>Veřejná laboratoř nápadů</p></main></body></html>')
+            SharedContent(None).render(output,snapshot,preview=True)
+            html=(root/'index.html').read_text()
+        with BrowserPage() as page:
+            page.wait_idle()
+            target=page._call('Target.createTarget',{'url':'about:blank'})['targetId']
+            session=page._call('Target.attachToTarget',{'targetId':target,'flatten':True})['sessionId']
+            try:
+                page._call('Page.enable',session=session)
+                frame=page._call('Page.getFrameTree',session=session)['frameTree']['frame']['id']
+                for width in (390,1440):
+                    page._call('Emulation.setDeviceMetricsOverride',dict(width=width,height=1000,deviceScaleFactor=1,mobile=False),session=session)
+                    page._call('Page.setDocumentContent',dict(frameId=frame,html=html),session=session)
+                    result=page._call('Runtime.evaluate',dict(expression='(()=>{const menu=document.querySelector("details");const before=document.querySelector("main").getBoundingClientRect().top;const collapsed=!menu.open;menu.querySelector("summary").click();return {before,collapsed,open:menu.open,links:menu.querySelectorAll("a").length,background:getComputedStyle(document.body).backgroundColor,overflow:document.documentElement.scrollWidth>innerWidth};})()',returnByValue=True),session=session)['result']['value']
+                    self.assertLess(result['before'],160);self.assertTrue(result['collapsed'])
+                    self.assertTrue(result['open']);self.assertEqual(result['links'],8)
+                    self.assertEqual(result['background'],'rgb(11, 13, 16)')
+                    self.assertFalse(result['overflow'])
+            finally:
+                page._call('Target.closeTarget',{'targetId':target})
+
     def test_editor_creates_edits_versions_and_binds_an_item(self):
         with tempfile.TemporaryDirectory(prefix='shared-browser-') as temp:
             base=Path(temp);node=base/'node.json'

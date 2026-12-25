@@ -2090,3 +2090,10 @@ publikační facade, s přesně stejným tělem a operation ID. **Reject:** cach
 oprávnění mezi požadavky, vypnutí validace, zvýšení worker limitu, uvolnění
 application lane bez auditu a retry nejasného externího výsledku.
 [Měření a kontrakt](docs/publication-model-a-verification.md#oprava-pomalé-publikace-a-přechodného-server-busy).
+
+Vzhled sdíleného layoutu **adaptuje** barvy, pozadí a typografii stávající
+publikační šablony `modules.local/publication-experiment-registry/templates/site.html`.
+Společný renderer zachovává jednoduché redakční texty a dynamické artefakty;
+úplný adresář webů zpřístupňuje přes nativní `details`/`summary`. **Reject:**
+kopie stylů do jednotlivých redakčních stránek a rozbalený adresář před hlavním
+obsahem. Nový externí zdroj ani persistentní vrstva se nepřebírá.
