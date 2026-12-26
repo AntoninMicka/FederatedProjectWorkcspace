@@ -5,6 +5,15 @@ SPDX-License-Identifier: MPL-2.0
 
 # Veřejný katalog reuse
 
+Hromadné publikační akce **adaptují** stávající `publication_scope`,
+`PublicationWorkflow.prepare/confirm/status/cancel` a přesný release manifest.
+**Reuse:** jeden CAS/journal writer, stejné schvalování, zachování baseline,
+provider prepared/unknown a read-only reconciliation, současné UI admission.
+**Reject:** klientská smyčka samostatných publikací, druhý deployment journal
+a automatický redispatch nejasného pokusu. Read-only kontrola používá stejný
+reviewovaný renderer do dočasného adresáře. Rozsah a recovery:
+[hromadné akce](docs/publication-bulk-actions.md).
+
 Návštěvnost publikovaných webů **adaptuje** ověřený vzor anonymního denního
 počítadla v uživatelem poskytnutém lokálním projektu: atomický SQL UPSERT a
 neodesílané denní značky v sessionStorage. **Reuse:** stávající host-routed

@@ -143,7 +143,7 @@ function publicationRenderReleases(releases){
   const o=document.createElement('option');o.value=r.id;o.textContent=`${r.release_id} · ${r.approved?'schválené':'bez veřejného schválení'}`;select.append(o);
  }if([...select.options].some(o=>o.value===previous))select.value=previous;
 }
-async function publicationReloadReleases(){const result=await publicationRequest('status');publicationScope().head=result.expected_head;publicationRenderReleases(result.releases);if(document.querySelector('#project-publication-releases').options.length)await publicationViewRelease();}
+async function publicationReloadReleases(){const result=await publicationRequest('status');publicationRenderReleases(result.releases);if(document.querySelector('#project-publication-releases').options.length)await publicationViewRelease();}
 function publicationRelease(){const ctx=publicationScope(),rid=document.querySelector('#project-publication-releases').value;const r=ctx.releases.find(r=>r.id===rid);if(!r)throw Error('Nejprve vytvořte a vyberte vydání.');return r;}
 async function publicationViewRelease(){
  const ctx=publicationScope(),r=publicationRelease();ctx.previewDisplayMode='release';ctx.reviewedReleaseId=null;if(!r.manifest.hostnames.includes(ctx.selectedHost))throw Error('Vybrané vydání neobsahuje tuto doménu.');document.querySelector('#project-publication-approve-confirm').checked=false;
@@ -260,7 +260,11 @@ document.querySelector('#project-publication-source-add').addEventListener('clic
 }catch(e){publicationMessage(e);}});
 function publicationPageMessage(error){document.querySelector('#publication-page-message').textContent=error.message||String(error);const list=document.querySelector('#publication-list-message');if(list)list.textContent=error.message||String(error);}
 async function publicationLoadPages(){
- const ctx=publicationScope();if(!ctx.site)return;const data=await publicationRequest('pages/list',{site_set_id:ctx.site.id});ctx.pageData=data;ctx.head=data.expected_head;
+ const ctx=publicationScope();if(!ctx.site)return;const sid=ctx.site.id,head=ctx.head,generation=(ctx.pageLoadGeneration||0)+1;ctx.pageLoadGeneration=generation;
+ const data=await publicationRequest('pages/list',{site_set_id:sid});
+ if(publicationContext!==ctx||ctx.site?.id!==sid||ctx.head!==head||ctx.pageLoadGeneration!==generation||ctx.pageDirty)return;
+ if(data.expected_head!==head)throw Error('Projekt se změnil v jiném okně. Znovu načtěte webový celek; rozpracovaný text nejprve uchovejte.');
+ ctx.pageData=data;
  const select=document.querySelector('#publication-page-select');select.replaceChildren();for(const page of data.pages){const option=new Option(page.title+(page.disclosure==='hold'?' — soukromá revize':''),page.id);select.append(option);}
  document.querySelector('#publication-hold-preview').hidden=!data.pages.some(p=>p.disclosure==='hold');
  const sources=document.querySelector('#publication-page-image-source');sources.replaceChildren();for(const item of data.image_sources)sources.append(new Option(item.title,item.id));
@@ -321,3 +325,7 @@ JS += SHARED_JS
 from spikes.publication_analytics_ui import HTML as ANALYTICS_HTML, JS as ANALYTICS_JS
 HTML += ANALYTICS_HTML
 JS += ANALYTICS_JS
+
+from spikes.publication_bulk_ui import HTML as BULK_HTML, JS as BULK_JS
+HTML += BULK_HTML
+JS += BULK_JS

@@ -135,7 +135,7 @@ class PublicationWorkflow:
         require(False, 'Published legacy bytes do not match an available immutable release')
 
     def prepare(self, request):
-        require(set(request) == {'project_id','site_set_id','operation_id','expected_head','hostname'},
+        require(set(request) in ({'project_id','site_set_id','operation_id','expected_head','hostname'},{'project_id','site_set_id','operation_id','expected_head','hostnames'}),
                 'Invalid publication preparation')
         self._allowed(request)
         with self.migration._lock():
@@ -154,7 +154,7 @@ class PublicationWorkflow:
                 provider=self.cms.deployment.transport.status(binding,self.cms.deployment._credential(binding))
                 require(provider.get('exists') and not provider.get('drifted'), 'Worker is missing or traffic is split')
                 baseline=self._baseline(binding,provider)
-                scope=dict(hostname=request['hostname'],baseline_release_id=baseline)
+                scope=dict(baseline_release_id=baseline,**({'hostnames':request['hostnames']} if 'hostnames' in request else {'hostname':request['hostname']}))
                 state,_,_,input_digest,_=self.service._inputs(request['project_id'],request['site_set_id'],scope)
                 intent = dict(request=request, actor_id=self.service.user_id, source=self._source(),
                     baseline_provider_tag=provider.get('release_sha256'),
@@ -178,7 +178,7 @@ class PublicationWorkflow:
             intent['provider'] = provider
             plan = dict(project_id=request['project_id'],site_set_id=request['site_set_id'],
                 operation_id=request['operation_id'],release_artifact_id=release['id'],release_id=release['release_id'],
-                hostname=request['hostname'],hostnames=hosts,files=len([a for a in release['manifest']['assets'] if a['path'].split('/')[0]==request['hostname']]),worker_name=provider['plan']['worker_name'],
+                hostname=request.get('hostname'),selected_hostnames=sorted(request.get('hostnames',[request.get('hostname')])),hostnames=hosts,files=len([a for a in release['manifest']['assets'] if a['path'].split('/')[0] in request.get('hostnames',[request.get('hostname')])]),worker_name=provider['plan']['worker_name'],
                 account_id=provider['plan']['account_id'],source=intent['source'],
                 activate_project=(intent['source']['target'] or {}).get('mode') != 'project',
                 provider_preview_sha256=provider['preview_sha256'],dns='unchanged')
@@ -358,6 +358,7 @@ def publication_error(error):
     if isinstance(error,AnalyticsConnectionError):
         return dict(diagnostic='analytics-connection-unavailable',error='Připojení měření se neuložilo. Ověřte D1 database ID, schéma návštěvnosti a oprávnění tokenu D1 Read.')
     messages={
+        'Project changed before publication':('draft-changed','Projekt se od načtení editoru změnil. Znovu načtěte webový celek a připravte publikování znovu. Rozpracované změny nejprve uchovejte.'),
         'Publish the shared library before pages that depend on it':('shared-library-unpublished','Nejprve publikujte sdílenou knihovnu. Vybraná stránka odkazuje na dosud nevydané společné prvky.'),
         'Legacy publication preparation must be renewed':('preparation-outdated','Příprava vznikla pro starý společný postup. Spusťte Publikovat znovu pro vybranou doménu.'),
         'Published content cannot be identified safely':('baseline-unidentified','Živou verzi webu nelze spolehlivě určit. Publikování neproběhlo.'),
