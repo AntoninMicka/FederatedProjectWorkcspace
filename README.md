@@ -277,6 +277,10 @@ recovery a bezpečnostní hranice popisuje
 host-routed Cloudflare Worker pro jeden publikační portál a bezpečnou hranici
 potvrzení/recovery externího deploymentu.
 
+Ochranné limity projektu a publikačního vydání lze nastavit v prostředí uzlu.
+Výchozí velikosti jsou 256 MiB pro projektový snapshot a 64 MiB pro vydání;
+jednotlivé soubory mají samostatné limity. Viz [nastavení limitů](docs/resource-limits.md).
+
 Ruční příprava a spuštění bez wrapperu:
 
 ```sh

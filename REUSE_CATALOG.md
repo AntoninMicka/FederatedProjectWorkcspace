@@ -5,6 +5,12 @@ SPDX-License-Identifier: MPL-2.0
 
 # Veřejný katalog reuse
 
+Nastavitelné velikosti **adaptují** stávající Git preflight, validaci snapshotu
+a manifesty vydání. **Reuse:** shodná politika při čtení a zápisu, původní
+CAS/journal a immutable identity. **Reject:** limity přebírané z projektu,
+neomezené alokace a zaměnění velikosti jednoho assetu za součet vydání.
+Podrobnosti a hranice obnovy: [limity prostředků](docs/resource-limits.md).
+
 Konsolidace galerií **adaptuje** stávající generování přesného vydání:
 stejná PNG z předchozích vydání téhož celku znovu používá podle hashů a přesné
 shody bajtů při zachování soukromí. **Reuse:** původní odvozené assety,
