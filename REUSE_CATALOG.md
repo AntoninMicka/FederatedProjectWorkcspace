@@ -5,6 +5,15 @@ SPDX-License-Identifier: MPL-2.0
 
 # Veřejný katalog reuse
 
+Stránkové cesty, přesuny a aliasy **adaptují** stávající projektové záznamy,
+`PublicationPages`, scoped publikaci a host-routed Worker. **Reuse:** nativní
+CAS/journal writer, UUID/piny/historie, přesné vydání, provider reconciliation
+bez redispatch a existující reviewovaný renderer přes izolovanou projekci.
+**Rewrite:** malý hostitelský adaptér pro cesty a immutable mapy přesměrování.
+**Reject:** změny rozpracovaného checkoutu modulu, kopie textu pro aliasy,
+druhý CMS store, automatické DNS a přímé Git zápisy. Nový externí zdroj se
+nepřebírá. [Kontrakt a crash boundaries](docs/publication-page-routing.md).
+
 Nativní Cloudflare Web Analytics **adaptuje** projektový přehled návštěvnosti,
 autorizaci, node-local přiřazení cíle a současný CSV/browser panel. **Reuse:**
 stávající Cloudflare HTTPS transport, jeho timeout/velikost/redirect ochrany

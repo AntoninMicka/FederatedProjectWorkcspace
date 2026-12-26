@@ -296,6 +296,9 @@ class PublicationCms:
         return hashlib.sha256(WORKER_SCRIPT.replace('__HOSTS__', json.dumps(hosts)).encode()).hexdigest()
 
     def _run(self, root, raw, output, *, inputs=None):
+        from spikes.publication_routing import renderer_inputs, materialize
+        original_inputs=inputs
+        inputs,mapping=renderer_inputs(inputs) if inputs is not None else (None,{})
         with tempfile.TemporaryDirectory(prefix='publication-cms-', dir=self._root()) as temp:
             sites = Path(temp) / 'sites.json'; sites.write_bytes(raw)
             registry = root / 'data' / 'registry.json'
@@ -324,6 +327,7 @@ class PublicationCms:
                 '--output', str(output), *extra,
             ], cwd=root, env=env, capture_output=True, timeout=30, check=False)
             require(result.returncode == 0, 'CMS module rejected the site configuration')
+            if original_inputs is not None:materialize(output,original_inputs,mapping)
 
     @staticmethod
     def _hostnames(inputs):

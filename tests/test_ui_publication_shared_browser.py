@@ -235,7 +235,7 @@ class SharedContentBrowserTests(unittest.TestCase):
         worker=WORKER_SCRIPT.replace('__HOSTS__',json.dumps(['proofofidea.cz','antoninmicka.cz','tonymicka.cz'])).replace('export default {','const worker = {')
         with BrowserPage() as page:
             page.wait_idle()
-            result=page.evaluate('(async()=>{'+worker+"let assetCalls=0;const env={ASSETS:{fetch:async()=>{assetCalls++;return new Response('asset');}}};const results=[];for(const host of ['www.proofofidea.cz','www.antoninmicka.cz','www.tonymicka.cz','www.unknown.example','proofofidea.cz']){const response=await worker.fetch(new Request('https://'+host+'/projects/?view=all'),env);results.push({host,status:response.status,location:response.headers.get('Location')});}return {results,assetCalls};})()")
+            result=page.evaluate('(async()=>{'+worker+"let assetCalls=0;const env={ASSETS:{fetch:async request=>{if(new URL(request.url).pathname.endsWith('/_routes.json'))return new Response('missing',{status:404});assetCalls++;return new Response('asset');}}};const results=[];for(const host of ['www.proofofidea.cz','www.antoninmicka.cz','www.tonymicka.cz','www.unknown.example','proofofidea.cz']){const response=await worker.fetch(new Request('https://'+host+'/projects/?view=all'),env);results.push({host,status:response.status,location:response.headers.get('Location')});}return {results,assetCalls};})()")
             for row in result['results'][:3]:
                 self.assertEqual(row['status'],308)
                 self.assertEqual(row['location'],'https://'+row['host'][4:]+'/projects/?view=all')
@@ -245,7 +245,7 @@ class SharedContentBrowserTests(unittest.TestCase):
             limited=WORKER_SCRIPT.replace('__HOSTS__',json.dumps(['proofofidea.cz'])).replace('export default {','const worker = {')
             self.assertEqual(page.evaluate('(async()=>{'+limited+"return (await worker.fetch(new Request('https://www.antoninmicka.cz/'),{})).status;})()"),404)
             explicit=WORKER_SCRIPT.replace('__HOSTS__',json.dumps(['www.proofofidea.cz','proofofidea.cz'])).replace('export default {','const worker = {')
-            self.assertEqual(page.evaluate('(async()=>{'+explicit+"return (await worker.fetch(new Request('https://www.proofofidea.cz/'),{ASSETS:{fetch:async()=>new Response('own page')}})).status;})()"),200)
+            self.assertEqual(page.evaluate('(async()=>{'+explicit+"return (await worker.fetch(new Request('https://www.proofofidea.cz/'),{ASSETS:{fetch:async request=>new URL(request.url).pathname.endsWith('/_routes.json')?new Response('missing',{status:404}):new Response('own page')}})).status;})()"),200)
 
     def test_shared_aliases_use_same_origin_and_reject_unknown_hosts_and_paths(self):
         from spikes.publication_cloudflare import WORKER_SCRIPT
