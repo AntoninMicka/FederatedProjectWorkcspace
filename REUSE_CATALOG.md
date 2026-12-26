@@ -5,6 +5,17 @@ SPDX-License-Identifier: MPL-2.0
 
 # Veřejný katalog reuse
 
+Návštěvnost publikovaných webů **adaptuje** ověřený vzor anonymního denního
+počítadla v uživatelem poskytnutém lokálním projektu: atomický SQL UPSERT a
+neodesílané denní značky v sessionStorage. **Reuse:** stávající host-routed
+Worker, Cloudflare transport, node-local credentials, deployment writer,
+preview/confirmation a recovery podle ADR 0091. **Rewrite:** vlastní malé
+rozšíření pro izolaci projektů, více webů a Workspace přehled; původní průzkum,
+kontakty ani jeho credentials se nekopírují. **Reject:** visitor ID, ukládání
+IP/user-agentu a veřejné statistické API. Soukromý lokální zdroj není označen
+za veřejnou externí komponentu. Kontrakt:
+[návštěvnost](docs/publication-analytics.md).
+
 Centrální aktualizace publikační knihovny **adaptuje** `SharedContent.render`,
 stávající DOM loader a omezené same-origin aliasy Workeru. **Reuse:** veřejná
 projekce, scoped vydání se zachováním ostatních domén, immutable manifest,

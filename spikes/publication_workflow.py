@@ -354,6 +354,9 @@ class PublicationWorkflow:
 
 
 def publication_error(error):
+    from spikes.publication_analytics import AnalyticsConnectionError
+    if isinstance(error,AnalyticsConnectionError):
+        return dict(diagnostic='analytics-connection-unavailable',error='Připojení měření se neuložilo. Ověřte D1 database ID, schéma návštěvnosti a oprávnění tokenu D1 Read.')
     messages={
         'Publish the shared library before pages that depend on it':('shared-library-unpublished','Nejprve publikujte sdílenou knihovnu. Vybraná stránka odkazuje na dosud nevydané společné prvky.'),
         'Legacy publication preparation must be renewed':('preparation-outdated','Příprava vznikla pro starý společný postup. Spusťte Publikovat znovu pro vybranou doménu.'),

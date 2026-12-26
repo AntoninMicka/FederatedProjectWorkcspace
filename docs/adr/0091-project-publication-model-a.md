@@ -376,3 +376,28 @@ status nebo replay stejného uzavření bez dalšího účinku. Takto explicitn�
 uzavřený běh neblokuje nový preview ani následný samostatně potvrzený deploy;
 opakované odeslání původního ID zůstává zakázané. Veřejný stav ani DNS se při
 uzavření nemění. Rozhraní vyžaduje oddělené potvrzení nového nasazení.
+
+
+### Anonymní provozní návštěvnost
+
+Přímé zadání uživatele doplňuje anonymní počítadlo a detailní souhrny ve
+Workspace. Opt-in collector se připojuje při veřejné obsluze HTML Workerem,
+nezávisle na sdílené knihovně a bez úprav jednotlivých zdrojových stránek.
+Provozní agregace jsou v oddělené D1 tabulce s klíčem projekt + celek + hostname
++ den + cesta. Neukládají identitu návštěvníků, IP ani user-agent. D1 není Git
+ani projektový index/journal. Místní konfigurace patří uzlu vedle provider
+credentials; samotné statistické čtení má projektové oprávnění a pevný scope.
+
+Databáze/schéma se zřizují výslovně provozně; otevření přehledu ani konfigurace
+Workspace je nevytvářejí. Místní konfigurace a receipt jsou atomická transakce
+současného deployment SQLite store pod jeho writerem. Pád po commitu obnoví
+replay původního ID. Rozpracovaný deployment blokuje změnu připojení měření.
+Deployment plan připíná i D1 binding a výběr domén, jejich změna ruší staré
+potvrzení. Běžná další publikace binding zachová. Provider unknown/reconciliation
+se nemění; rollback skriptu nevrací zpět provozní D1 data.
+
+Veřejné čítače jedné události používají atomický D1 batch. Síťová ztráta odpovědi
+může vést k duplicitě při pozdějším novém otevření; nejde o exactly-once ani
+unikátní osoby. Nedostupnost statistik není nula a místní nastavení není důkaz
+veřejného zapnutí. Rozsah, zřízení, privacy, cache a ověření popisuje
+[návštěvnost](../publication-analytics.md).
