@@ -311,3 +311,41 @@ zmrazením manifestu ve stejném dočasném sestavení jako HTML. Pád před nat
 commitem se obnovuje stávajícím build journalem, po něm je celý asset součástí
 ověřeného immutable vydání; provider prepared/unknown recovery a CAS se nemění.
 Neprovádí se samostatný upload CSS mimo potvrzené vydání.
+
+### Pozorování staršího deploymentu po změně draftu
+
+Read-only reconciliation původního `dispatching/unknown` běhu nesmí vyžadovat
+shodu se současným redakčním draftem. Jinak změna stránky znemožní zjistit
+výsledek již odeslaného immutable vydání. Kontrola zachovává aktuální oprávnění
+správce projektu, přiřazení cíle a bindingu, historii a přesný release hash
+doložený nativním build receiptem. Čte pouze identitu a hostname manifestu;
+neprovádí nové materializování, render ani grant pro externí dispatch.
+
+Změna draftu, revokace a nové runtime vstupy nadále blokují nový deploy podle
+původních kontrol. Pokud provider potvrdí původní release tag, stávající
+journal uloží pozorovanou shodu se zvláštním `operation_effect_proven=false`.
+Při neshodě zůstává unknown; z neshody se neodvozuje bezpečné zrušení ani nový
+upload. Crash boundaries se nemění: provider receipt je nejprve uložen v
+deployment journalu a pak do workflow intentu; přerušení mezi nimi lze obnovit
+opakovaným status bez externího účinku. Nevzniká nová persistentní vrstva.
+
+### Výslovné ruční uzavření neověřeného běhu
+
+Na základě souhlasu uživatele lze `unknown` ručně uzavřít jako
+`closed-unverified`. Jde o ukončení čekání, nikoli důkaz úspěchu či neúspěchu.
+Samotné pozorování jiné aktivní verze tento přechod nespouští. `dispatching`
+nelze takto uzavřít; běžné zrušení neodeslané operace se nemění.
+
+`publish/close-preview` připne původní scope a request, aktuální cílový binding
+a stabilní čtení Cloudflare. `publish/close-confirm` vyžaduje digest této volby
+a `acknowledge_unknown=true`, aktuální oprávnění a nové shodné čtení provideru.
+Při pozorování původního vydání má standardní reconciliation přednost a vrací
+completed; při změně či nedostupnosti provideru se uzavření neprovede.
+
+Původní request a error zůstávají v journalu. Receipt obsahuje původní unknown,
+neověřený outcome, aktéra, čas, pozorování a potvrzený digest. SQLite commit
+stavu/receiptu předchází zrcadlení do workflow intentu. Pád mezi nimi opraví
+status nebo replay stejného uzavření bez dalšího účinku. Takto explicitně
+uzavřený běh neblokuje nový preview ani následný samostatně potvrzený deploy;
+opakované odeslání původního ID zůstává zakázané. Veřejný stav ani DNS se při
+uzavření nemění. Rozhraní vyžaduje oddělené potvrzení nového nasazení.

@@ -5,7 +5,7 @@ from spikes.metadata import require
 from spikes.project_publication import ProjectPublications
 
 PREFIX='/v1/project-publication/'
-ACTIONS=('shared/list','shared/save','shared/configure','publish/cancel','publish/pending','publish/prepare','publish/confirm','publish/status','domains/cancel','domains/status','domains/preview','domains/confirm','pages/list','pages/save','pages/preview','status','save','preview','release-preview','generate','approve','revoke','public-selection','candidates','target/configure',
+ACTIONS=('shared/list','shared/save','shared/configure','publish/close-preview','publish/close-confirm','publish/cancel','publish/pending','publish/prepare','publish/confirm','publish/status','domains/cancel','domains/status','domains/preview','domains/confirm','pages/list','pages/save','pages/preview','status','save','preview','release-preview','generate','approve','revoke','public-selection','candidates','target/configure',
          'deployment/status','deployment/preview','deployment/confirm','deployment/cancel',
          'migration/preview','migration/import','migration/cutover-preview','migration/cutover','migration/rollback')
 ROUTES={PREFIX+a for a in ACTIONS}
@@ -30,7 +30,7 @@ def dispatch(handler, request):
         return getattr(shared,action.split('/')[1])(request)
     if action.startswith('publish/'):
         from spikes.publication_workflow import PublicationWorkflow
-        return getattr(PublicationWorkflow(service),action.split('/')[1])(request)
+        return getattr(PublicationWorkflow(service),action.split('/')[1].replace('-','_'))(request)
     if action.startswith('domains/'):
         from spikes.publication_domains import PublicationDomains
         domains=PublicationDomains(service)

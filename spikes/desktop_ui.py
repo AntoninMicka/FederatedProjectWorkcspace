@@ -9721,6 +9721,9 @@ class DesktopHandler(Handler):
                     return self.reply(200, publication_dispatch(self, request))
                 except AccessDenied:
                     return self.reply(403, {'error': 'Publikační operace není pro tento projekt povolena.'})
+                except CloudflareUnknown as exc:
+                    from spikes.publication_workflow import publication_error
+                    return self.reply(409, {**publication_error(exc),'outcome':'unknown','retry':'refresh-state'})
                 except (ValueError,OSError) as exc:
                     from spikes.publication_workflow import publication_error
                     return self.reply(422, publication_error(exc))

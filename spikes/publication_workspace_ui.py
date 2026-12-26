@@ -4,7 +4,7 @@
 HTML='''<div id="publication-workspace-shell" class="publication-workspace">
 <div class="publication-domain-sidebar" role="navigation" aria-label="Domény projektu"><h4 class="visually-hidden">Domény a stránky</h4><details class="publication-add-domain"><summary>Přidat doménu</summary><label>Nová doména <input id="publication-domain-new-name" placeholder="projekt.example.cz" maxlength="253"></label><button id="publication-domain-new" type="button">Přidat</button></details><button id="publication-domain-remove" type="button" hidden>Odebrat vybranou doménu</button><div id="publication-domain-tree" role="tree" aria-label="Strom domén"></div></div>
 <div class="publication-domain-workbench"><h3 id="publication-domain-heading">Vyberte doménu</h3>
-<div id="publication-primary-actions" class="form-actions"><button id="publication-publish" type="button">Publikovat</button><button id="publication-publish-cancel" type="button" hidden>Zrušit neodeslané publikování</button><span id="publication-publish-state" role="status"></span></div>
+<div id="publication-primary-actions" class="form-actions"><button id="publication-publish" type="button">Publikovat</button><button id="publication-publish-cancel" type="button" hidden>Zrušit neodeslané publikování</button><button id="publication-publish-close" type="button" hidden>Uzavřít neověřený pokus</button><span id="publication-publish-state" role="status"></span></div>
 <div id="publication-workspace-tabs" role="tablist" aria-label="Správa vybrané domény">
 <button type="button" role="tab" data-publication-view="content" aria-selected="true">Obsah</button>
 <button type="button" role="tab" data-publication-view="lists" aria-selected="false">Dynamické seznamy</button>
@@ -51,19 +51,33 @@ for(const child of [...document.querySelector('#publication-view-deploy').childr
 for(const id of ['cms-request-preview','cms-confirm','cms-generate-button','cms-preview-button']){const node=document.getElementById(id);if(node)document.querySelector('#publication-advanced').append(node.closest('label')||node);}
 const publicationSaveConfig=publicationSave;
 publicationSave=async function(){const ctx=publicationScope();if(ctx.dirty)await publicationSaveConfig();if(ctx.pageDirty)await publicationSavePage();};
-const publicationPublishShow=publicationShow;publicationShow=function(site){publicationPublishShow(site);document.querySelector('#publication-publish').disabled=!publicationScope().status.can_approve||!publicationScope().status.can_deploy;document.querySelector('#publication-publish-state').textContent='';};
+const publicationPublishShow=publicationShow;publicationShow=function(site){publicationPublishShow(site);document.querySelector('#publication-publish').disabled=!publicationScope().status.can_approve||!publicationScope().status.can_deploy;document.querySelector('#publication-publish-state').textContent='';document.querySelector('#publication-publish-close').hidden=true;document.querySelector('#publication-publish-cancel').hidden=true;};
 document.querySelector('#publication-publish').addEventListener('click',async()=>{
  const ctx=publicationScope(),button=document.querySelector('#publication-publish'),state=document.querySelector('#publication-publish-state');if(ctx.publishBusy)return;ctx.publishBusy=true;button.disabled=true;
  try{
   if(ctx.pageData?.pages.some(p=>p.hostname===ctx.selectedHost&&p.disclosure==='hold'))throw Error('Tato stránka je soukromá. Pro publikování vyberte veřejnou doménu.');
   if(!ctx.publishAttempt){const pending=await publicationRequest('publish/pending',{site_set_id:ctx.site.id});ctx.publishAttempt=pending.attempt;}
-  if(ctx.publishAttempt){state.textContent='Ověřuji předchozí publikování…';const result=await publicationRequest('publish/status',ctx.publishAttempt);if(result.state==='completed'){state.textContent='Publikováno';ctx.publishAttempt=null;return;}if(result.state==='unknown'||result.state==='dispatching')throw Error('Výsledek nasazení není ověřený. Aplikace jej znovu neodešle.');if(result.state==='prepared'){state.textContent='Dokončuji publikování…';await publicationRequest('publish/confirm',ctx.publishAttempt);ctx.publishAttempt=null;state.textContent='Publikováno';return;}throw Error('Předchozí publikování nelze opakovat.');}
+  if(ctx.publishAttempt){state.textContent='Ověřuji předchozí publikování…';const result=await publicationRequest('publish/status',ctx.publishAttempt);if(result.state==='completed'){state.textContent='Publikováno';ctx.publishAttempt=null;return;}if(result.state==='closed-unverified'){ctx.publishAttempt=null;state.textContent='Předchozí pokus byl uzavřen jako neověřený. Lze připravit nové publikování.';return;}if(result.state==='unknown'||result.state==='dispatching')throw Error('Výsledek nasazení není ověřený. Aplikace jej znovu neodešle.');if(result.state==='prepared'){state.textContent='Dokončuji publikování…';await publicationRequest('publish/confirm',ctx.publishAttempt);ctx.publishAttempt=null;state.textContent='Publikováno';return;}throw Error('Předchozí publikování nelze opakovat.');}
   state.textContent='Ukládám a připravuji weby…';await publicationSave();
   const operation_id=crypto.randomUUID(),preview=await publicationRequest('publish/prepare',{site_set_id:ctx.site.id,operation_id,expected_head:ctx.head,hostname:ctx.selectedHost});ctx.head=preview.expected_head;activeProject.head=ctx.head;
   const plan=preview.plan;if(!window.confirm('Publikovat '+plan.hostname+' na Worker '+plan.worker_name+'?'+'\n\n'+plan.files+' souborů.'+(plan.activate_project?'\nSpráva portálu se převede do tohoto projektu se zálohou původního nastavení.':'')+'\nOstatní domény a poddomény zůstanou v poslední publikované podobě. DNS se nemění.')){state.textContent='Publikování zrušeno';return;}
   ctx.publishAttempt={site_set_id:ctx.site.id,operation_id,preview_sha256:preview.preview_sha256,approved:true};state.textContent='Publikuji…';
   await publicationRequest('publish/confirm',ctx.publishAttempt);ctx.publishAttempt=null;state.textContent='Publikováno';const fresh=await publicationRequest('status');ctx.head=fresh.expected_head;activeProject.head=ctx.head;publicationRenderReleases(fresh.releases);
- }catch(error){state.textContent=error.message||String(error);publicationMessage(error);if(ctx.publishAttempt){try{const current=await publicationRequest('publish/status',ctx.publishAttempt);document.querySelector('#publication-publish-cancel').hidden=current.state!=='prepared';}catch(ignored){}}}finally{ctx.publishBusy=false;if(publicationContext===ctx)button.disabled=false;}
+ }catch(error){state.textContent=error.message||String(error);publicationMessage(error);if(ctx.publishAttempt){try{const current=await publicationRequest('publish/status',ctx.publishAttempt);document.querySelector('#publication-publish-cancel').hidden=current.state!=='prepared';document.querySelector('#publication-publish-close').hidden=current.state!=='unknown';}catch(ignored){}}}finally{ctx.publishBusy=false;if(publicationContext===ctx)button.disabled=false;}
+});
+document.querySelector('#publication-publish-close').addEventListener('click',async()=>{
+ const ctx=publicationScope(),button=document.querySelector('#publication-publish-close'),publish=document.querySelector('#publication-publish'),state=document.querySelector('#publication-publish-state');if(ctx.publishBusy||!ctx.publishAttempt)return;ctx.publishBusy=true;button.disabled=true;publish.disabled=true;
+ try{
+  const preview=await publicationRequest('publish/close-preview',ctx.publishAttempt);
+  let result=preview;
+  if(preview.state==='unknown'){
+   if(!window.confirm('Uzavřít tento pokus bez ověřeného výsledku? Historie zůstane zachovaná a pokus nebude označen za úspěšný. Jeho případný dřívější účinek nelze vyloučit. Nové nasazení musí být potvrzeno zvlášť.'))return;
+   result=await publicationRequest('publish/close-confirm',{...ctx.publishAttempt,resolution_sha256:preview.resolution_sha256,acknowledge_unknown:true});
+  }
+  if(!['completed','closed-unverified'].includes(result.state))throw Error('Pokus zůstává otevřený.');
+  ctx.publishAttempt=null;button.hidden=true;document.querySelector('#publication-publish-cancel').hidden=true;
+  state.textContent=result.state==='completed'?'Původní publikování bylo ověřeno.':'Pokus byl uzavřen jako neověřený. Nové publikování vyžaduje samostatné potvrzení.';
+ }catch(error){publicationMessage(error);state.textContent=error.message||String(error);}finally{ctx.publishBusy=false;if(publicationContext===ctx){button.disabled=false;publish.disabled=false;}}
 });
 document.querySelector('#publication-publish-cancel').addEventListener('click',async()=>{try{const ctx=publicationScope();if(!ctx.publishAttempt)return;await publicationRequest('publish/cancel',ctx.publishAttempt);ctx.publishAttempt=null;document.querySelector('#publication-publish-cancel').hidden=true;document.querySelector('#publication-publish-state').textContent='Neodeslané publikování zrušeno. Lze připravit nové.';}catch(error){publicationMessage(error);}});
 // Structured controls replace the PoC pipe-delimited inputs; native configuration stays compatible.

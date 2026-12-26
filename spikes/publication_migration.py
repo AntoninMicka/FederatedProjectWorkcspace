@@ -44,7 +44,7 @@ class PublicationMigration:
             path=self.cms._root()/name
             if not path.exists():continue
             with sqlite3.connect(path.as_uri()+'?mode=ro',uri=True) as db:
-                rows=db.execute("SELECT state FROM operations WHERE state NOT IN ('completed','abandoned','failed')").fetchall()
+                rows=db.execute("SELECT state FROM operations WHERE state NOT IN ('completed','abandoned','failed','closed-unverified')").fetchall()
             require(not rows,'Finish or reconcile legacy publication operations before migration')
 
     def _source(self):

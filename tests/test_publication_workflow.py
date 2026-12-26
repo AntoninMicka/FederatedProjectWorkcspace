@@ -68,6 +68,39 @@ class PublicationWorkflowTests(unittest.TestCase):
         self.assertEqual(self.flow.confirm(confirm),result)
         self.assertEqual(sum(c[0]=='deploy' for c in self.transport.calls),1)
 
+    def test_unknown_observation_survives_changed_draft_without_materializing_or_dispatching(self):
+        from unittest.mock import patch
+        _,_,confirm=self.prepare();self.transport.fail=True
+        with self.assertRaises(CloudflareUnknown):self.flow.confirm(confirm)
+        self.save(title='Changed after dispatch')
+        with patch.object(self.service,'_materialize_release',side_effect=AssertionError('Status must not read assets')):
+            result=self.flow.status(confirm)
+        self.assertEqual(result['state'],'completed');self.assertTrue(result['content_observed_current'])
+        self.assertFalse(result['operation_effect_proven'])
+        self.assertEqual(self.flow.confirm(confirm),result)
+        self.assertEqual(sum(c[0]=='deploy' for c in self.transport.calls),1)
+
+    def test_unobserved_unknown_stays_unknown_after_draft_changes(self):
+        _,_,confirm=self.prepare()
+        def uncertain(*args):raise TimeoutError('No response')
+        self.transport.deploy=uncertain
+        with self.assertRaises(CloudflareUnknown):self.flow.confirm(confirm)
+        self.save(title='Changed after unsuccessful observation')
+        result=self.flow.status(confirm)
+        self.assertEqual(result['state'],'unknown')
+        self.assertTrue(any(c[0]=='status' for c in self.transport.calls))
+        with self.assertRaises(ValidationError):self.flow.cancel(confirm)
+        with self.assertRaises(ValidationError):self.flow.confirm(confirm)
+
+    def test_unknown_observation_requires_the_original_native_release_identity(self):
+        _,_,confirm=self.prepare();self.transport.fail=True
+        with self.assertRaises(CloudflareUnknown):self.flow.confirm(confirm)
+        path=self.flow._directory(confirm['operation_id'])/'intent.json'
+        intent=json.loads(path.read_text());intent['provider']['plan']['release_sha256']='0'*64
+        path.write_text(json.dumps(intent))
+        self.assertEqual(self.flow.status(confirm)['state'],'unknown')
+        self.assertEqual(sum(c[0]=='deploy' for c in self.transport.calls),1)
+
     def test_crash_after_authority_transition_resumes_same_operation(self):
         _,_,confirm=self.prepare()
         def checkpoint(stage):
@@ -107,6 +140,82 @@ class PublicationWorkflowTests(unittest.TestCase):
         self.assertEqual(self.flow.status(confirm)['state'],'unknown')
         with self.assertRaises(ValidationError):self.flow.cancel(confirm)
         with self.assertRaises(CloudflareUnknown):self.flow.confirm(confirm)
+
+    def unknown_attempt(self):
+        _,_,baseline=self.generate()
+        self.transport.provider.update(version_id='previous-version',release_sha256=baseline['release_id'],deployment_id='previous-deployment')
+        _,_,request=self.prepare()
+        def uncertain(*args):
+            self.transport.calls.append(('deploy',))
+            raise TimeoutError('No response')
+        self.transport.deploy=uncertain
+        with self.assertRaises(CloudflareUnknown):self.flow.confirm(request)
+        return request
+
+    def test_manual_unknown_closure_preserves_audit_and_requires_new_confirmation(self):
+        request=self.unknown_attempt();preview=self.flow.close_preview(request)
+        self.assertEqual(preview['state'],'unknown')
+        confirm=dict(request,resolution_sha256=preview['resolution_sha256'],acknowledge_unknown=True)
+        with self.assertRaises(ValidationError):self.flow.close_confirm(dict(confirm,acknowledge_unknown=False))
+        receipt=self.flow.close_confirm(confirm)
+        self.assertEqual(receipt['state'],'closed-unverified');self.assertEqual(receipt['outcome'],'unknown')
+        self.assertEqual(receipt['previous_state'],'unknown');self.assertFalse(receipt['redispatched'])
+        self.assertFalse(receipt['operation_effect_proven']);self.assertEqual(receipt['closed_by'],self.service.user_id)
+        self.assertEqual(self.flow.close_confirm(confirm),receipt)
+        self.assertEqual(self.flow.confirm(request),receipt)
+        self.assertIsNone(self.flow.pending(dict(project_id=self.pid,site_set_id=self.sid))['attempt'])
+        with self.cms.deployment._database() as db:
+            row=db.execute('SELECT state,error FROM operations WHERE operation_id=?',(request['operation_id'],)).fetchone()
+        self.assertEqual(row,('closed-unverified','Cloudflare mutation outcome is unknown'))
+        fresh=self.flow.prepare(dict(project_id=self.pid,site_set_id=self.sid,operation_id=str(uuid4()),expected_head=self.head(),hostname='proofofidea.cz'))
+        self.assertIn('plan',fresh)
+        self.assertEqual(sum(c[0]=='deploy' for c in self.transport.calls),1)
+        from tests.test_publication_cms import FakeCloudflare
+        self.transport.deploy=FakeCloudflare.deploy.__get__(self.transport)
+        new_request=dict(project_id=self.pid,site_set_id=self.sid,operation_id=fresh['plan']['operation_id'],preview_sha256=fresh['preview_sha256'],approved=True)
+        self.assertEqual(self.flow.confirm(new_request)['state'],'completed')
+        self.assertEqual(sum(c[0]=='deploy' for c in self.transport.calls),2)
+
+    def test_manual_closure_requires_fresh_observation_and_matching_scope(self):
+        request=self.unknown_attempt();preview=self.flow.close_preview(request)
+        confirm=dict(request,resolution_sha256=preview['resolution_sha256'],acknowledge_unknown=True)
+        with self.assertRaises(ValidationError):self.flow.close_confirm(dict(confirm,site_set_id=str(uuid4())))
+        self.transport.provider['version_id']='another-version'
+        with self.assertRaisesRegex(ValidationError,'Provider changed'):self.flow.close_confirm(confirm)
+        self.assertEqual(self.flow.status(request)['state'],'unknown')
+
+    def test_manual_closure_crash_after_sql_commit_recovers_same_receipt(self):
+        request=self.unknown_attempt();preview=self.flow.close_preview(request)
+        confirm=dict(request,resolution_sha256=preview['resolution_sha256'],acknowledge_unknown=True)
+        def checkpoint(stage):
+            if stage=='publication-unknown-closed':raise Crash(stage)
+        self.service.checkpoint=checkpoint
+        with self.assertRaises(Crash):self.flow.close_confirm(confirm)
+        path=self.flow._directory(request['operation_id'])/'intent.json'
+        self.assertNotIn('receipt',json.loads(path.read_text()))
+        self.service.checkpoint=lambda stage:None
+        receipt=self.flow.status(request)
+        self.assertEqual(receipt['state'],'closed-unverified')
+        self.assertEqual(self.flow.close_confirm(confirm),receipt)
+        self.assertEqual(json.loads(path.read_text())['receipt'],receipt)
+        self.assertEqual(sum(c[0]=='deploy' for c in self.transport.calls),1)
+
+    def test_observed_success_takes_precedence_over_manual_unknown_closure(self):
+        request=self.unknown_attempt();preview=self.flow.close_preview(request)
+        intent=json.loads((self.flow._directory(request['operation_id'])/'intent.json').read_text())
+        self.transport.provider.update(version_id='observed-version',release_sha256=intent['provider']['plan']['release_sha256'])
+        receipt=self.flow.close_confirm(dict(request,resolution_sha256=preview['resolution_sha256'],acknowledge_unknown=True))
+        self.assertEqual(receipt['state'],'completed');self.assertTrue(receipt['content_observed_current'])
+        self.assertEqual(sum(c[0]=='deploy' for c in self.transport.calls),1)
+
+    def test_unavailable_provider_does_not_close_unknown_operation(self):
+        from spikes.publication_cloudflare import CloudflareUnavailable
+        request=self.unknown_attempt()
+        def unavailable(*args):raise CloudflareUnavailable('Unavailable')
+        self.transport.status=unavailable
+        with self.assertRaises(CloudflareUnavailable):self.flow.close_preview(request)
+        with self.cms.deployment._database() as db:
+            self.assertEqual(db.execute('SELECT state FROM operations WHERE operation_id=?',(request['operation_id'],)).fetchone()[0],'unknown')
 
     def test_selected_domain_preserves_other_domains_and_subdomains_byte_for_byte(self):
         import copy
@@ -153,6 +262,24 @@ class PublicationWorkflowTests(unittest.TestCase):
         self.assertEqual(error['diagnostic'],'publication-state-missing')
         self.assertNotIn('/private',error['error'])
         self.assertNotIn('Projekt nelze otevřít',error['error'])
+        error=publication_error(ValidationError('Editorial pages, images or list rules changed after generation'))
+        self.assertEqual(error['diagnostic'],'draft-changed')
+        error=publication_error(CloudflareUnknown('/private/provider/response'))
+        self.assertEqual(error['diagnostic'],'publication-outcome-unknown')
+        self.assertNotIn('/private',error['error'])
+
+    def test_project_http_unknown_response_requires_refresh_and_hides_provider_details(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from spikes.desktop_ui import DesktopHandler
+        handler=SimpleNamespace(path='/v1/project-publication/publish/confirm',server=SimpleNamespace(projects=object()),reply=lambda status,payload:(status,payload))
+        with patch('spikes.project_publication_api.dispatch',side_effect=CloudflareUnknown('/private/provider/response')):
+            status,payload=DesktopHandler.dispatch_workspace(handler,{})
+        self.assertEqual(status,409)
+        self.assertEqual(payload['outcome'],'unknown')
+        self.assertEqual(payload['retry'],'refresh-state')
+        self.assertEqual(payload['diagnostic'],'publication-outcome-unknown')
+        self.assertNotIn('/private',json.dumps(payload))
 
     def test_project_editor_cannot_prepare_publication_or_read_pending_admin_work(self):
         from spikes.administration import AccessDenied

@@ -4,8 +4,8 @@
 import json
 from spikes.metadata import require, uuid
 from spikes.configuration import parse_node, read_config
-from spikes.project_publication import identifier
-from spikes.publication_cloudflare import PublicationDeployment
+from spikes.project_publication import identifier,now
+from spikes.publication_cloudflare import PublicationDeployment,CloudflareUnknown
 from spikes.publication_migration import PublicationMigration
 from spikes import publication_release as releases
 
@@ -55,7 +55,26 @@ class PublicationWorkflow:
             service._release(release['project_id'], release['site_set_id'], release['id'])
         return service._materialize_release(state, release)
 
-    def _provider(self, intent, *, approved=False):
+    def _status_release(self, intent):
+        """Authorize observation of native evidence without using a mutable draft."""
+        service=self.service;request=intent['request']
+        service._admin();service._authorize(request['project_id'],manage=True)
+        service._target(request['project_id'],request['site_set_id'],external=True)
+        state=service._snapshot(request['project_id']);records,trusted,entities=state[4],state[5],state[3]
+        release=records.get(intent['release_artifact_id'])
+        require(release and release['schema']=='fpw-publication-release-v1'
+                and release['project_id']==request['project_id'] and release['site_set_id']==request['site_set_id']
+                and release['release_id']==intent['provider']['plan']['release_sha256'],
+                'Native publication release is unavailable for observation')
+        require(service._readable(entities[release['id']]) and
+                any(v['schema']=='fpw-publication-build-v1' and v['id'] in trusted
+                    and v['release_artifact_id']==release['id'] and v['release_id']==release['release_id']
+                    for v in records.values()),'Publication needs a native build')
+        # Status sends only the pinned identity to the existing reconciliation
+        # code. It never renders, materializes assets or grants a new dispatch.
+        return release['release_id'],release['manifest']['hostnames'],None
+
+    def _provider(self, intent, *, approved=False, observing=False):
         def context():
             self.service._admin(); self.service._authorize(intent['request']['project_id'], manage=True)
             if approved:
@@ -63,7 +82,7 @@ class PublicationWorkflow:
             return dict(project_id=intent['request']['project_id'], site_set_id=intent['request']['site_set_id'],
                         release_artifact_id=intent['release_artifact_id'], actor_id=intent['actor_id'],
                         workflow_id=intent['request']['operation_id'])
-        return PublicationDeployment(self.cms.state_dir, lambda:self._release(intent, approved=approved),
+        return PublicationDeployment(self.cms.state_dir, lambda:self._status_release(intent) if observing else self._release(intent, approved=approved),
             self.cms.deployment.transport, checkpoint=self.service.checkpoint, plan_context=context)
 
     def pending(self, request):
@@ -201,15 +220,81 @@ class PublicationWorkflow:
                     all(intent['request'][k] == request[k] for k in ('project_id','site_set_id','operation_id'))
                     and intent['preview']['preview_sha256'] == request['preview_sha256'], 'Publication status scope changed')
             if intent.get('receipt'): return intent['receipt']
-            provider = self._provider(intent)
+            provider = self._provider(intent,observing=True)
             provider.status()  # Read-only reconciliation; never redispatch an unknown mutation.
             with provider._database() as db:
                 row = db.execute('SELECT state,receipt_json FROM operations WHERE operation_id=?',
                                  (request['operation_id'],)).fetchone()
-            if row and row[0] == 'completed':
+            if row and row[0] in {'completed','closed-unverified'}:
                 intent['receipt'] = json.loads(row[1]); self._save(directory,intent)
                 return intent['receipt']
             return dict(state=row[0] if row else 'prepared',operation_id=request['operation_id'])
+
+    def close_preview(self,request):
+        return self._close_unknown(request,confirm=False)
+
+    def close_confirm(self,request):
+        return self._close_unknown(request,confirm=True)
+
+    def _close_unknown(self,request,*,confirm):
+        scope={'project_id','site_set_id','operation_id','preview_sha256','approved'}
+        require(set(request)==scope|({'resolution_sha256','acknowledge_unknown'} if confirm else set())
+                and request['approved'] is True and (not confirm or request['acknowledge_unknown'] is True),
+                'Explicit acknowledgement is required to close an unknown publication')
+        self._allowed(request)
+        with self.migration._lock():
+            directory=self._directory(request['operation_id'])
+            intent=json.loads(releases.read_file(directory/'intent.json'))
+            require(intent['actor_id']==self.service.user_id and
+                    all(intent['request'][k]==request[k] for k in ('project_id','site_set_id','operation_id'))
+                    and intent['preview']['preview_sha256']==request['preview_sha256'],
+                    'Publication resolution scope changed')
+            provider=self._provider(intent,observing=True)
+            with provider._writer(),provider._database() as db:
+                row=db.execute('SELECT request_json,state,receipt_json FROM operations WHERE operation_id=?',
+                               (request['operation_id'],)).fetchone()
+                require(row is not None,'Publication operation is unavailable')
+                original=json.loads(row[0]);context=original['plan'].get('context',{})
+                require(all(context.get(k)==v for k,v in dict(project_id=request['project_id'],
+                    site_set_id=request['site_set_id'],release_artifact_id=intent['release_artifact_id'],
+                    actor_id=intent['actor_id'],workflow_id=request['operation_id']).items()) and
+                    original['release_sha256']==intent['provider']['plan']['release_sha256'],
+                    'Publication resolution scope changed')
+                if row[1] in {'completed','closed-unverified'}:
+                    receipt=json.loads(row[2])
+                    if confirm and row[1]=='closed-unverified':
+                        require(receipt['resolution_sha256']==request['resolution_sha256'],'Publication resolution changed')
+                else:
+                    require(row[1]=='unknown','Only an unknown finished request can be closed manually')
+                    self._status_release(intent)
+                    binding=provider._binding()
+                    observed=provider.transport.status(binding,provider._credential(binding))
+                    require(observed.get('exists') and observed.get('version_id') and not observed.get('drifted'),
+                            'A stable provider observation is required for manual closure')
+                    if observed.get('release_sha256')==original['release_sha256']:
+                        provider._reconcile(observed)
+                        receipt=json.loads(db.execute('SELECT receipt_json FROM operations WHERE operation_id=?',
+                                                      (request['operation_id'],)).fetchone()[0])
+                    else:
+                        plan=dict(operation_id=request['operation_id'],project_id=request['project_id'],
+                            site_set_id=request['site_set_id'],actor_id=self.service.user_id,
+                            original_request_sha256=releases.digest(row[0].encode()),
+                            target_sha256=releases.digest(releases.encoded(self.service._target(request['project_id'],request['site_set_id'],external=True))),
+                            binding_sha256=releases.digest(releases.encoded(binding)),
+                            expected_release_sha256=original['release_sha256'],
+                            observed_provider={k:observed.get(k) for k in ('version_id','deployment_id','release_sha256')})
+                        digest=releases.digest(releases.encoded(plan))
+                        if not confirm:return dict(state='unknown',resolution_sha256=digest,plan=plan)
+                        require(request['resolution_sha256']==digest,'Provider changed during manual resolution; review again')
+                        receipt=dict(state='closed-unverified',operation_id=request['operation_id'],outcome='unknown',
+                            previous_state='unknown',closed_by=self.service.user_id,closed_at=now(),
+                            resolution_sha256=digest,plan=plan,redispatched=False,operation_effect_proven=False)
+                        changed=db.execute("UPDATE operations SET state='closed-unverified',receipt_json=? "
+                            "WHERE operation_id=? AND state='unknown'",(json.dumps(receipt,sort_keys=True),request['operation_id']))
+                        require(changed.rowcount==1,'Publication state changed during manual resolution');db.commit()
+                        self.service.checkpoint('publication-unknown-closed')
+            intent['receipt']=receipt;self._save(directory,intent)
+            return receipt
 
     def cancel(self, request):
         require(set(request)=={'project_id','site_set_id','operation_id','preview_sha256','approved'}
@@ -280,11 +365,17 @@ def publication_error(error):
         'Cloudflare changed; prepare publication again':('provider-changed','Živá verze Cloudflare se změnila. Připravte publikování znovu.'),
         'Publication preview is stale':('draft-changed','Obsah projektu se změnil. Uložte jej a připravte nový náhled.'),
         'Publication configuration changed after generation':('draft-changed','Obsah projektu se změnil. Zrušte neodeslané publikování a připravte nové.'),
+        'Editorial pages, images or list rules changed after generation':('draft-changed','Redakční obsah se od přípravy změnil. Obnovte stav původního publikování; nové vydání připravte až po jeho uzavření.'),
+        'Shared library changed after generation':('draft-changed','Sdílený obsah se od přípravy změnil. Obnovte stav původního publikování; nové vydání připravte až po jeho uzavření.'),
         'Resume the unfinished publication before starting another':('publication-pending','Předchozí publikování ještě není uzavřené. Použijte znovu Publikovat pro ověření jeho stavu.'),
         'Publication confirmation scope changed':('scope-changed','Potvrzení patří jinému projektu nebo webu. Publikování nebylo spuštěno.'),
         'Invalid publication pending scope':('client-outdated','Editor používá starší publikační rozhraní. Znovu otevřete aplikaci.'),
+        'Provider changed during manual resolution; review again':('resolution-stale','Stav Cloudflare se změnil. Znovu zkontrolujte uzavření původního pokusu.'),
+        'A stable provider observation is required for manual closure':('resolution-unavailable','Stav Cloudflare nyní nelze spolehlivě ověřit. Pokus zůstává otevřený.'),
     }
     code,message=messages.get(str(error),('publication-invalid','Publikační operaci nelze dokončit. Uložený projekt zůstal zachovaný; obnovte stav publikování.'))
+    if isinstance(error,CloudflareUnknown):
+        code,message='publication-outcome-unknown','Výsledek nasazení zatím není ověřený. Obnovte stav publikování; aplikace jej automaticky neodešle znovu.'
     if isinstance(error,FileNotFoundError):
         code,message='publication-state-missing','Chybí uložený podklad publikování. Projekt nebyl odstraněn; obnovte stav publikování.'
     return dict(error=message,diagnostic=code)

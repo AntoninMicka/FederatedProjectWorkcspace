@@ -105,6 +105,7 @@ provider credentials mají oddělená oprávnění. Připojení nedává DNS pr�
 | Ref commitnut, index nedokončen | Native recovery obnoví index z committed HEAD a receipt |
 | Provider prepared, dosud neodesláno | Ověřit scope/role/approval/binding znovu; pokračovat původním ID nebo explicitně zrušit |
 | Provider dispatching/unknown | Žádný automatický retry ani nové ID; reconcile pozorovaný stav |
+| Výslovně uzavřený unknown | `closed-unverified`, zachovaný původní request/error a unknown outcome; nový preview a samostatné potvrzení deploye |
 | Target commitnut, migration receipt chybí | Legacy i project deployment čekají na dokončení migration recovery |
 
 Reconciliation rozlišuje `content_observed_current` od `operation_effect_proven`.

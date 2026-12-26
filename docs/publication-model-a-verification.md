@@ -237,3 +237,62 @@ Po poslední změně prošlo všech 51 testů modulů `test_publication_shared`,
 `test_publication_process_recovery` a `test_ui_publication_shared_browser`
 za 96,304 s. `git diff --check` prošel. Plná projektová sada ani nové veřejné
 nasazení tímto během provedeny nebyly.
+
+## Obnova nejasného výsledku po změně redakčního obsahu
+
+Živá diagnostika ukázala čekající publikační běh pro `proofofidea.cz` ve stavu
+unknown. Jeho původní vydání již neodpovídalo redakčnímu draftu po doplnění
+e-paper stránky. Starý status volal kontrolu aktuálnosti draftu před čtením
+provideru a vracel obecnou chybu místo použitelného pozorování.
+
+Oprava používá pro status původní release hash doložený nativním build
+receiptem; nepoužívá dnes rozpracovaný obsah a nezískává oprávnění k novému
+deployi. Před čtením se znovu ověří práva, cíl a binding. Native evidence a
+manifest dále validuje projektový snapshot. Nejasný HTTP výsledek má typovanou
+odpověď 409 s `outcome=unknown`, `retry=refresh-state` a bezpečným českým textem;
+interní provider výjimka se nevrací klientovi.
+
+Regrese pokrývá pozorovanou shodu po změně draftu bez druhého dispatch a bez
+čtení assetů, zachování unknown při nepozorované shodě, odmítnutí změněné release
+identity a HTTP kontrakt. Nejde o nový souhlas s nasazením ani o reset journalu.
+
+Při read-only kontrole skutečného cíle zůstala aktivní předchozí verze;
+čekající nové vydání nebylo potvrzeno. Původní nejasný pokus proto zůstává
+otevřený. Samotná oprava kódu ani tento záznam jej neoznačují za dokončený.
+
+Po poslední relevantní změně prošlo všech 25 testů `test_publication_workflow`,
+`test_publication_process_recovery` a `test_ui_site_graph_browser` za 66,873 s.
+Kontrola `git diff --check` prošla. Plná projektová sada nebyla spouštěna.
+
+## Ruční uzavření unknown a příprava nového náhledu
+
+Po výslovném souhlasu uživatele přibyla samostatná akce „Uzavřít neověřený
+pokus“. Preview této akce čte provider bez uploadu. Potvrzení vyžaduje digest
+aktuálního scope, původního requestu, cíle, bindingu a pozorované aktivní verze
+spolu s výslovným `acknowledge_unknown=true`. Pouhá neshoda aktivního vydání
+nadále nic neuzavírá.
+
+Receipt `closed-unverified` zachovává unknown outcome, původní error i request,
+aktéra, čas a pozorování. Staré ID nelze znovu odeslat. SQLite commit předchází
+zrcadlení receiptu do workflow; status a replay obnovují tento bod bez nového
+účinku. Stav má samostatné rozpoznání mezi terminálními lokálními stavy, aby
+neblokoval přípravu nového schválení cíle. Nové nasazení má vlastní potvrzení.
+
+Testy pokrývají ruční souhlas a jeho odmítnutí v prohlížeči, změněnou verzi
+provideru mezi preview a potvrzením, nedostupný provider, neshodný scope,
+pozorovaný úspěch původního vydání, pád po SQL commitu, opakování stejného
+uzavření a samostatné potvrzení následného deploymentu. Route ownership
+zůstává v serializované application lane.
+
+Závěrečný cílený běh: 52 testů za 93,190 s, 50 úspěšných a 2 přeskočené.
+Zahrnul workflow, process recovery, browser ovládání, site graph a HTTP UI
+admission. Plná projektová sada nebyla spouštěna; `git diff --check` prošel.
+
+Schválený skutečný čekající pokus byl uzavřen jako `closed-unverified`, přičemž
+outcome zůstal unknown a původní error i request zůstaly uložené. V deployment
+journalu následně nebyla žádná pending operace. Nový preview byl připraven
+pro `epaper.proofofidea.cz` s devíti soubory této stránky; workflow není potvrzen
+k deploymentu. Diagnostický proces dovoloval jen HTTP GET a nasazení měl
+výslovně zablokované; provedl 12 čtení provideru a žádnou externí mutaci.
+Přesný náhled načetl všech osm obrázků při 1440 × 1100 i 390 × 900 bez přetečení.
+Veřejný Worker, jeho domény a DNS zůstaly bez nového deploymentu.

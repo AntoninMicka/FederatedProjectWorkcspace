@@ -2110,3 +2110,16 @@ i DOM loader. Nejbližší uvedený rodič se určuje podle celého hostname a h
 doménové části; běžné seznamy mimo navigaci zůstávají ploché. **Reject:** odhad
 registrovatelné domény z posledních dvou částí, externí DNS/PSL závislost a druhý
 ručně udržovaný seznam. Nový writer ani datové schéma nejsou potřeba.
+
+Obnova výsledku po změně draftu **adaptuje** stávající provider reconciliation,
+nativní build receipt a přesnou identitu vydání. Read-only status ověřuje
+aktuální práva, cíl a původní nativní důkaz bez renderování dnešního draftu.
+**Reject:** redispatch nejasného účinku, zrušení unknown z pouhé neshody aktivní
+verze, změna bezpečnostních kontrol před deployem a reset publikačního journalu.
+
+Výslovné ruční uzavření **adaptuje** stejný deployment journal, scope kontrolu,
+digest preview a nativní workflow receipt. Stav `closed-unverified` uchovává
+unknown outcome a audit; nedeklaruje úspěch a není automatickým retry.
+**Reject:** odstranění původního requestu/erroru, uzavírání aktivního dispatch,
+nepotvrzený přechod z unknown a společné potvrzení uzavření s novým deployem.
+Crash boundary: SQLite receipt před workflow intentem, idempotentní status/replay.
