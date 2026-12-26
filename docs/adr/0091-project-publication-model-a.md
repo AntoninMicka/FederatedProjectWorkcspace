@@ -422,3 +422,15 @@ receipt a úplný manifest. Recovery opakuje původní operation ID a přesný
 výběr; nejasný provider dispatch se nereplikovává. Čtení status může uložit
 pozorovanou shodu do existujícího deployment journalu, nikoli spustit upload.
 Rozsah a lokální důkazy: [hromadné akce](../publication-bulk-actions.md).
+
+### Nativní čtení Cloudflare Web Analytics (26. 12. 2026)
+
+Na přímé zadání uživatele přehled návštěvnosti rozlišuje nativní Web Analytics
+od dosavadního D1 sběru. Výchozí nativní zdroj pouze čte GraphQL dataset;
+využívá existující provider credentials, projektovou autorizaci a přiřazený
+publikační cíl. Filtr je průnik projektových a přiřazených hostnames.
+Změna připojení/rozsahu během dotazu zneplatní výsledek. Nezakládá se nová
+persistentní vrstva, collector ani veřejné oprávnění; crash/recovery hranice
+publikace a D1 konfigurace zůstávají beze změny. UTC, možné vzorkování,
+provider limity a zkrácené top seznamy jsou explicitní metadata přehledu.
+Podrobnosti: [návštěvnost](../publication-analytics.md).
