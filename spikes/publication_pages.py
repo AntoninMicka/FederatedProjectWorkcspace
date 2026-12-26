@@ -207,6 +207,7 @@ class PublicationPages:
         from spikes.publication_routing import resolve_preview
         hosts=sorted({p.split('/')[0] for p in files if p.endswith('/index.html')})
         entry,path,key=resolve_preview(files,entry,path)
+        page_prefix=key.rsplit('/',1)[0]+'/'
         text=files[key].decode()
         # Release previews resolve mutable references from this release's frozen files.
         from spikes.publication_shared import SharedContent,shared_asset_key,preview_bindings
@@ -246,7 +247,7 @@ class PublicationPages:
             return match.group()
         body=re.sub(r'href="([^\"]*)"',navigation,body)
         for path,raw in files.items():
-            prefix=key.rsplit('/',1)[0]+'/'
+            prefix=page_prefix
             if path.startswith(prefix) and path.endswith('.png'):
                 body=body.replace('src="'+path[len(prefix):]+'"','src="data:image/png;base64,'+base64.b64encode(raw).decode()+'"')
         csp="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"

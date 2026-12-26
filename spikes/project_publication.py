@@ -493,9 +493,34 @@ class ProjectPublications:
                           snapshot=snapshot, input_digest=request['input_digest'])
             privacy=snapshot['context']['input_privacy']
             changes = {} if records.get(input_id) == inputs else self._record_changes(inputs,privacy=privacy)
+            # A route change must not copy large PNGs into the bounded project
+            # snapshot. Reuse only existing derived release assets, never source
+            # artifacts: public approval must not reclassify an original source.
+            reusable_images = {}
+            if privacy in {'project','public'}:
+                for previous in records.values():
+                    if previous['schema']!=schema.schema('release') or previous['site_set_id']!=site_id:continue
+                    for asset in previous['manifest']['assets']:
+                        if not asset['path'].endswith('.png'):continue
+                        old_id=previous['asset_ids'][asset['path']];meta=entities[old_id]
+                        if meta['kind']=='document' and meta['privacy'] in {privacy,'public'} and self._readable(meta):
+                            reusable_images[asset['sha256']]=min(old_id,reusable_images.get(asset['sha256'],old_id))
+            frozen_release=records.get(identifier(site_id,'release:'+materialized.release_id))
+            if frozen_release:
+                require(frozen_release['schema']==schema.schema('release') and frozen_release['manifest']==materialized.manifest,
+                        'Existing release identity collision')
             asset_ids = {}
             for path, raw in materialized.contents:
-                aid = identifier(site_id, 'asset:'+privacy+':'+path+':'+releases.digest(raw)); asset_ids[path] = aid
+                raw_digest=releases.digest(raw)
+                aid = identifier(site_id, 'asset:'+privacy+':'+path+':'+raw_digest)
+                if frozen_release:
+                    # A second generation records a build, never rewrites an
+                    # immutable release's original asset references.
+                    aid=frozen_release['asset_ids'][path]
+                elif aid not in entities and path.endswith('.png'):
+                    old_id=reusable_images.get(raw_digest)
+                    if old_id and files[f"artifacts/{old_id}/{entities[old_id]['file']}"]==raw:aid=old_id
+                asset_ids[path] = aid
                 filename = 'content'+(Path(path).suffix or '.bin')
                 if aid not in entities:
                     changes[f'artifacts/{aid}/{filename}'] = raw
