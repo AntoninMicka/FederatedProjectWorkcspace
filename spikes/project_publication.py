@@ -339,10 +339,17 @@ class ProjectPublications:
             from spikes.publication_pages import PublicationPages
             pages,_,asset_pins,proof=PublicationPages(self).projection(state,site,'candidate')
             snapshot['portfolio_projection']=dict(mode='candidate',pages=pages,entry_host=next((p['hostname'] for p in pages if p['placement']=='home'),site['config']['sites'][0]['hostname']),publishing=True)
+            from spikes.publication_routing import projection as route_projection
+            routes=route_projection(candidates)
+            if routes:
+                from spikes.publication_routing import revision
+                snapshot.update(page_routes=routes,page_routing_revision=revision())
             snapshot['portfolio_asset_pins']=asset_pins
             snapshot['context']['editorial_pages']=proof
             snapshot['context']['input_privacy']=max([snapshot['context']['input_privacy']]+[entities[p['id']]['privacy'] for p in candidates],key=PRIVACY.get)
             snapshot['routing_hostnames']=sorted({s['hostname'] for s in site['config']['sites']}|{p['hostname'] for p in pages})
+            from spikes.publication_routing import hosts as route_hosts
+            snapshot['routing_hostnames']=sorted(set(snapshot['routing_hostnames'])|route_hosts(snapshot.get('page_routes',[])))
             require(len(snapshot['routing_hostnames'])<=32,'A release supports at most 32 domains')
             snapshot['routing_sha256']=self.cms._routing_inputs(snapshot)
         from spikes.publication_shared import SharedContent
@@ -362,6 +369,12 @@ class ProjectPublications:
             snapshot['draft_routing_hostnames']=self.cms._hostnames(snapshot)
             baseline=publication_scope['baseline_release_id']
             old=releases.verify(self.cms._root()/'publication-releases'/baseline,baseline) if baseline else None
+            from spikes.publication_routing import scope_hosts
+            selected=set(scope_hosts(selected,snapshot.get('page_routes',[]),old))
+            require(selected<=set(snapshot['draft_routing_hostnames']), 'A moved page still needs its previous host declared as an alias')
+            from spikes.publication_routing import changed as routes_changed
+            if shared and routes_changed(selected,snapshot.get('page_routes',[]),old):selected.add(shared['hostname'])
+            publication_scope=dict(hostnames=sorted(selected),baseline_release_id=baseline) if selected!=set(publication_scope.get('hostnames',[publication_scope.get('hostname')])) or snapshot.get('page_routes') or 'hostnames' in publication_scope else publication_scope
             if shared and shared['hostname'] not in selected:
                 required={shared['hostname']+'/artifacts/'+aid+'/latest.json' for host in selected for ids in shared['bindings'].get(host,{}).values() for aid in ids}
                 if selected.intersection(shared['bindings']):
@@ -381,7 +394,7 @@ class ProjectPublications:
         state=self._snapshot(snapshot['context']['project_id']);pages=PublicationPages(self)
         return dict(snapshot,portfolio_assets={name:base64.b64encode(pages._raw(state,pin)).decode() for name,pin in snapshot['portfolio_asset_pins'].items()})
 
-    def preview(self, project_id, site_set_id, hostname):
+    def preview(self, project_id, site_set_id, hostname, path='/'):
         self._authorize(project_id, write=True)
         state, site, snapshot, input_digest, _ = self._inputs(project_id, site_set_id)
         _, _, root, _, _ = self._module()
@@ -395,7 +408,7 @@ class ProjectPublications:
             extra=dict(mode='candidate',preview_only=True,pages=[dict(hostname=h,title=h) for h in self.cms._hostnames(snapshot)],files=[dict(path=p,size=len(v),sha256=releases.digest(v)) for p,v in sorted(contents.items())])
             if 'portfolio_projection' in snapshot:
                 from spikes.publication_pages import PublicationPages
-                contents=releases.files(output,self.cms._hostnames(snapshot));html=PublicationPages._combined(contents,'candidate',hostname)
+                contents=releases.files(output,self.cms._hostnames(snapshot));html=PublicationPages._combined(contents,'candidate',hostname,path)
                 extra=dict(mode='candidate',preview_only=True,pages=[dict(hostname=h,title=h) for h in self.cms._hostnames(snapshot)],files=[dict(path=p,size=len(v),sha256=releases.digest(v)) for p,v in sorted(contents.items())])
         require(len(html.encode())<=24*1024*1024,'Publication preview exceeds output limits')
         return dict(project_id=project_id, site_set_id=site_set_id, expected_head=state[1], hostname=hostname,
@@ -525,6 +538,7 @@ class ProjectPublications:
         require(projected == inputs['catalog_projection'] and pins == context['public_selections'],
                 'Public catalog permissions or inputs changed')
         current=self._inputs(release['project_id'],release['site_set_id'])[2]
+        require(current.get('page_routes')==inputs.get('page_routes') and current.get('page_routing_revision')==inputs.get('page_routing_revision'),'Page routing changed after generation')
         require(current.get('portfolio_projection')==inputs.get('portfolio_projection') and current.get('portfolio_asset_pins')==inputs.get('portfolio_asset_pins') and current['context'].get('editorial_pages')==context.get('editorial_pages') and self.cms._hostnames(current)==inputs.get('draft_routing_hostnames',self.cms._hostnames(inputs)),'Editorial pages, images or list rules changed after generation')
         require(current.get('shared_content')==inputs.get('shared_content'),'Shared library changed after generation')
         if 'publication_scope' in inputs:
@@ -591,6 +605,7 @@ class ProjectPublications:
         self._admin(); self._authorize(request['project_id'], manage=True)
         state, site = self._site(request['project_id'], request['site_set_id'])
         hosts={s['hostname'] for s in site['config']['sites']}|{p['hostname'] for p in state[4].values() if p['schema']==schema.schema('page') and p['site_set_id']==site['id'] and p['disclosure']=='candidate'}
+        hosts.update(a['hostname'] for p in state[4].values() if p['schema']==schema.schema('page') and p['site_set_id']==site['id'] and p['disclosure']=='candidate' for a in p.get('aliases',[]))
         from spikes.publication_shared import SharedContent
         shared=SharedContent(self).projection(state,site)
         if shared:hosts.add(shared['hostname'])
@@ -723,12 +738,13 @@ class ProjectPublications:
         require(len(result)<=1000 and len(releases.encoded(result))<=1024*1024,'Public candidate coverage exceeds limits')
         return dict(project_id=project_id,site_set_id=site_set_id,items=result)
 
-    def release_preview(self,project_id,site_set_id,release_artifact_id,hostname):
+    def release_preview(self,project_id,site_set_id,release_artifact_id,hostname,path='/'):
         _,_,files,entities,records,_=self._snapshot(project_id)
         release=records.get(release_artifact_id)
         require(release and release['schema']==schema.schema('release') and release['site_set_id']==site_set_id
                 and self._readable(entities[release['id']]) and self._readable(entities[release['input_id']])
                 and hostname in release['manifest']['hostnames'],'Release preview is outside this project/site set')
+        selected_path=path
         path=hostname+'/index.html';aid=release['asset_ids'][path]
         require(self._readable(entities[aid]), 'Asset is unavailable at this boundary')
         raw=files[f"artifacts/{aid}/{entities[aid]['file']}"]
@@ -740,7 +756,7 @@ class ProjectPublications:
             for path,asset_id in release['asset_ids'].items():
                 require(self._readable(entities[asset_id]),'Release asset is unavailable at this boundary')
                 contents[path]=files[f"artifacts/{asset_id}/{entities[asset_id]['file']}"]
-            html=PublicationPages._combined(contents,'candidate',hostname)
+            html=PublicationPages._combined(contents,'candidate',hostname,selected_path)
         require(len(html.encode())<=24*1024*1024,'Exact release preview exceeds output limits')
         return dict(project_id=project_id,site_set_id=site_set_id,release_artifact_id=release_artifact_id,
                     release_id=release['release_id'],hostname=hostname,html=html,assets=release['manifest']['assets'])

@@ -129,7 +129,7 @@ return {statuses,calls};})()''')
             page.wait_idle()
             value=page.evaluate('(async()=>{'+worker+'''const inserted=[];
 class HTMLRewriter{on(selector,handler){this.element=handler;return this;}onDocument(handler){this.document=handler;return this;}transform(response){this.element.element({append(value){inserted.push(value);}});this.document.end({append(value){inserted.push(value);}});return response;}}
-const env={FPW_VISITS_CONFIG:JSON.stringify({version:1,scope:'''+json.dumps(scope)+''',hosts:['page.test']}),FPW_VISITS_DB:{},ASSETS:{fetch:async request=>request.headers.has('If-None-Match')?new Response(null,{status:304}):new Response('<body>Page</body>',{headers:{'Content-Type':'text/html','ETag':'old'}})}};
+const env={FPW_VISITS_CONFIG:JSON.stringify({version:1,scope:'''+json.dumps(scope)+''',hosts:['page.test']}),FPW_VISITS_DB:{},ASSETS:{fetch:async request=>new URL(request.url).pathname.endsWith('/_routes.json')?new Response('missing',{status:404}):request.headers.has('If-None-Match')?new Response(null,{status:304}):new Response('<body>Page</body>',{headers:{'Content-Type':'text/html','ETag':'old'}})}};
 const response=await worker.fetch(new Request('https://page.test/',{headers:{'If-None-Match':'old'}}),env);return {status:response.status,etag:response.headers.get('ETag'),cache:response.headers.get('Cache-Control'),inserted};})()''')
             self.assertEqual(value['status'],200);self.assertIsNone(value['etag']);self.assertEqual(value['cache'],'no-store')
             self.assertEqual(value['inserted'],['<script src="/_analytics/client.js" defer></script>'])

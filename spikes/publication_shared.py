@@ -87,6 +87,7 @@ def validate_links(value, records, entities):
     site = records[value['site_set_id']]
     hosts = {s['hostname'] for s in site['config']['sites']} | {p['hostname'] for p in records.values()
         if p['schema'] == schema.schema('page') and p['site_set_id'] == site['id'] and p['disclosure'] == 'candidate'}
+    hosts.update(a['hostname'] for p in records.values() if p['schema']==schema.schema('page') and p['site_set_id']==site['id'] and p['disclosure']=='candidate' for a in p.get('aliases',[]))
     require(value['hostname'] not in hosts and set(value['bindings']) <= hosts, 'Content host or binding conflicts with website domains')
     roots={s['hostname'] for s in site['config']['sites']}
     for host,aid in value.get('content_pages',{}).items():
@@ -180,7 +181,7 @@ class SharedContent:
             pins=([page['source_pin']] if page['source_pin'] else [])+[v['pin'] for v in page['images']]
             if any(not self.service._readable(state[3][aid]) or state[3][aid]['privacy'] not in {'public','project'} for aid in [page['id']]+[pin['artifact_id'] for pin in pins]):continue
             description=page.get('description') or summary(page['markdown'])
-            entries[page['hostname']]=dict(label=page['title'],url='https://'+page['hostname']+'/',description=description)
+            entries[page['hostname']+(page.get('path','/') if page.get('path','/')!='/' else '')]=dict(label=page['title'],url='https://'+page['hostname']+page.get('path','/'),description=description)
         for host,aid in library.get('content_pages',{}).items():
             page=state[4][aid];require(self.service._readable(state[3][aid]) and state[3][aid]['privacy'] in {'project','public'},'Protected root page')
             entries[host]['description']=page.get('description') or summary(page['markdown'])
@@ -241,39 +242,46 @@ class SharedContent:
         stylesheet.write_bytes(LAYOUT_CSS.encode())
         (root/'index.html').write_text('<!doctype html><html lang="cs"><head><meta charset="utf-8"><title>Sdílený obsah</title></head><body><h1>Sdílený obsah</h1></body></html>')
         for hostname,slots in shared['bindings'].items():
-            path=output/hostname/'index.html'
-            require(path.is_file(),'Shared binding page was not rendered')
-            prefix=[];suffix=[]
-            html=path.read_text()
-            if shared.get('layout')=='generic':
-                main=re.search(r'<main\b[^>]*>(.*?)</main\s*>',html,re.S|re.I)
-                require(main,'Generic layout requires rendered main content')
-                main_text=main[1]
-                if hostname in shared.get('root_pages',{}):
-                    main_text=selected_article(main_text,shared['root_pages'][hostname]['slug'])
-                    main_text=re.sub(r'<h2>(.*?)</h2>',r'<h1>\1</h1>',main_text,count=1,flags=re.S)
-                title=re.search(r'<title[^>]*>.*?</title>',html,re.S|re.I)
-                description=re.search(r'<meta\b[^>]*name=[\"\']description[\"\'][^>]*>',html,re.I)
-                styles='<style>'+LAYOUT_CSS+'</style>' if preview else '<link rel="stylesheet" href="/_shared/'+host+'/'+layout_asset()+'"><link data-shared-stylesheet rel="stylesheet" href="/_shared/'+host+'/layout.css">'
-                html='<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+(title[0] if title else '<title>'+escape(hostname)+'</title>')+(description[0] if description else '')+styles+'</head><body class="shared-layout"><a class="skip-link" href="#page-content">Přejít na obsah</a><main id="page-content">'+main_text+'</main></body></html>'
-            for slot in ('logo','header','navigation','lists','footer'):
-                for aid in slots.get(slot,[]):
-                    tag={'header':'header','footer':'footer','logo':'div','navigation':'nav','lists':'section'}[slot]
-                    url='/_shared/'+host+'/artifacts/'+aid+'/latest.json'
-                    body=self.static(previews[aid],tree=slot=='navigation') if preview else 'Načítání sdíleného obsahu…'
-                    block='<'+tag+(' aria-label="Weby a poddomény"' if slot=='navigation' else '')+' data-shared-url="'+escape(url,quote=True)+'" data-shared-kind="'+items[aid]['kind']+'" aria-live="polite">'+body+'</'+tag+'>'
-                    if slot=='navigation' and shared.get('layout')=='generic':
-                        # The full directory stays available without pushing the
-                        # page introduction below a screenful of unrelated cards.
-                        block='<details class="shared-directory"><summary>Weby a poddomény</summary>'+block+'</details>'
-                    pattern=r'<'+tag+r'\b[^>]*>.*?</'+tag+r'\s*>'
-                    if slot in {'header','footer'} and re.search(pattern,html,re.S|re.I):
-                        html=re.sub(pattern,lambda _:block,html,count=1,flags=re.S|re.I)
-                    else:(suffix if slot in {'footer','lists'} else prefix).append(block)
-            require(re.search(r'<body\b[^>]*>',html,re.I) and re.search(r'</body\s*>',html,re.I),'Shared blocks require an HTML body')
-            html=re.sub(r'(<body\b[^>]*>)',lambda m:m[0]+''.join(prefix),html,count=1,flags=re.I)
-            html=re.sub(r'</body\s*>',lambda m:''.join(suffix)+('' if preview else '<script src="/_shared/'+host+'/runtime.js" data-shared-library="'+host+'" defer></script>')+m[0],html,count=1,flags=re.I)
-            path.write_text(html)
+            paths=sorted((output/hostname).rglob('index.html'))
+            require(paths,'Shared binding page was not rendered')
+            for path in paths:
+                if path.parent==output/hostname and (output/hostname/'_routes.json').is_file():
+                    import json
+                    table=json.loads((output/hostname/'_routes.json').read_text())['routes']
+                    if '/' in table and table['/']['hostname']!=hostname:continue
+                require(path.is_file(),'Shared binding page was not rendered')
+                prefix=[];suffix=[]
+                html=path.read_text()
+                if shared.get('layout')=='generic':
+                    main=re.search(r'<main\b[^>]*>(.*?)</main\s*>',html,re.S|re.I)
+                    require(main,'Generic layout requires rendered main content')
+                    main_text=main[1]
+                    if path==output/hostname/'index.html' and hostname in shared.get('root_pages',{}):
+                        main_text=selected_article(main_text,shared['root_pages'][hostname]['slug'])
+                        main_text=re.sub(r'<h2>(.*?)</h2>',r'<h1>\1</h1>',main_text,count=1,flags=re.S)
+                    title=re.search(r'<title[^>]*>.*?</title>',html,re.S|re.I)
+                    description=re.search(r'<meta\b[^>]*name=[\"\']description[\"\'][^>]*>',html,re.I)
+                    canonical=re.search(r'<link\b[^>]*rel=[\"\']canonical[\"\'][^>]*>',html,re.I)
+                    styles='<style>'+LAYOUT_CSS+'</style>' if preview else '<link rel="stylesheet" href="/_shared/'+host+'/'+layout_asset()+'"><link data-shared-stylesheet rel="stylesheet" href="/_shared/'+host+'/layout.css">'
+                    html='<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+(title[0] if title else '<title>'+escape(hostname)+'</title>')+(description[0] if description else '')+(canonical[0] if canonical else '')+styles+'</head><body class="shared-layout"><a class="skip-link" href="#page-content">Přejít na obsah</a><main id="page-content">'+main_text+'</main></body></html>'
+                for slot in ('logo','header','navigation','lists','footer'):
+                    for aid in slots.get(slot,[]):
+                        tag={'header':'header','footer':'footer','logo':'div','navigation':'nav','lists':'section'}[slot]
+                        url='/_shared/'+host+'/artifacts/'+aid+'/latest.json'
+                        body=self.static(previews[aid],tree=slot=='navigation') if preview else 'Načítání sdíleného obsahu…'
+                        block='<'+tag+(' aria-label="Weby a poddomény"' if slot=='navigation' else '')+' data-shared-url="'+escape(url,quote=True)+'" data-shared-kind="'+items[aid]['kind']+'" aria-live="polite">'+body+'</'+tag+'>'
+                        if slot=='navigation' and shared.get('layout')=='generic':
+                            # The full directory stays available without pushing the
+                            # page introduction below a screenful of unrelated cards.
+                            block='<details class="shared-directory"><summary>Weby a poddomény</summary>'+block+'</details>'
+                        pattern=r'<'+tag+r'\b[^>]*>.*?</'+tag+r'\s*>'
+                        if slot in {'header','footer'} and re.search(pattern,html,re.S|re.I):
+                            html=re.sub(pattern,lambda _:block,html,count=1,flags=re.S|re.I)
+                        else:(suffix if slot in {'footer','lists'} else prefix).append(block)
+                require(re.search(r'<body\b[^>]*>',html,re.I) and re.search(r'</body\s*>',html,re.I),'Shared blocks require an HTML body')
+                html=re.sub(r'(<body\b[^>]*>)',lambda m:m[0]+''.join(prefix),html,count=1,flags=re.I)
+                html=re.sub(r'</body\s*>',lambda m:''.join(suffix)+('' if preview else '<script src="/_shared/'+host+'/runtime.js" data-shared-library="'+host+'" defer></script>')+m[0],html,count=1,flags=re.I)
+                path.write_text(html)
 
     @staticmethod
     def static(item, *, tree=False):
@@ -283,13 +291,13 @@ class SharedContent:
             return '<a href="'+escape(p['url'],quote=True)+'">'+image+'</a>' if p['url'] else image
         if tree:
             hosts=[urlsplit(x['url']).hostname or '' for x in p['items']]
-            parents=directory_parents(hosts)
+            parents=directory_parents([x['url'] for x in p['items']])
             def branch(parent):
                 result=[]
                 for i,x in enumerate(p['items']):
                     if parents[i]!=parent:continue
                     nested=branch(i)
-                    result.append('<li><a href="'+escape(x['url'],quote=True)+'">'+escape(x['label'])+'</a><span class="shared-domain-host">'+escape(hosts[i])+'</span>'+('<p class="shared-domain-description">'+escape(x['description'])+'</p>' if x['description'] else '')+nested+'</li>')
+                    result.append('<li><a href="'+escape(x['url'],quote=True)+'">'+escape(x['label'])+'</a><span class="shared-domain-host">'+escape(hosts[i]+urlsplit(x['url']).path)+'</span>'+('<p class="shared-domain-description">'+escape(x['description'])+'</p>' if x['description'] else '')+nested+'</li>')
                 return ('<ul'+(' class="shared-domain-tree" aria-label="Hlavní domény"' if parent is None else ' aria-label="Poddomény"')+'>'+''.join(result)+'</ul>') if result else ''
             return '<p>Hlavní domény</p>'+branch(None)
         return '<p>'+escape(p['text'])+'</p><ul>'+''.join('<li><a href="'+escape(x['url'],quote=True)+'">'+escape(x['label'])+'</a> '+escape(x['description'])+'</li>' for x in p['items'])+'</ul>'
@@ -297,7 +305,14 @@ class SharedContent:
 
 def directory_parents(hosts):
     """Use the nearest listed ancestor, never guess a registrable domain."""
-    return [max((j for j,parent in enumerate(hosts) if host.endswith('.'+parent)),key=lambda j:len(hosts[j]),default=None) for host in hosts]
+    urls=[urlsplit(h if '://' in h else 'https://'+h+'/') for h in hosts]
+    result=[]
+    for i,child in enumerate(urls):
+        candidates=[j for j,parent in enumerate(urls) if j!=i and
+            (child.hostname==parent.hostname and child.path!=parent.path and child.path.startswith(parent.path.rstrip('/')+'/')
+             or child.hostname.endswith('.'+parent.hostname) and (parent.path or '/')=='/')]
+        result.append(max(candidates,key=lambda j:len(urls[j].hostname)+len(urls[j].path),default=None))
+    return result
 
 
 LOADER=r'''(()=>{
@@ -315,9 +330,9 @@ async function load(el){const generation=(generations.get(el)||0)+1;generations.
  const p=value.payload,fragment=document.createDocumentFragment();
  if(value.kind==='logo'){const img=document.createElement('img');const image=new URL(safe(p.src));const shared=new URL(el.dataset.sharedUrl,location.href).pathname.match(/^\/_shared\/([^/]+)\//);img.src=shared&&image.hostname===shared[1]&&/^\/assets\/[0-9a-f]{64}\.png$/.test(image.pathname)?'/_shared/'+shared[1]+image.pathname:image.href;img.alt=p.alt;img.style.maxWidth='100%';img.style.maxHeight='120px';if(p.url){const a=document.createElement('a');a.href=safe(p.url);a.append(img);fragment.append(a);}else fragment.append(img);}
  else if(el.tagName==='NAV'){
-  const hosts=p.items.map(item=>new URL(safe(item.url)).hostname),parents=hosts.map(host=>{let parent=null;hosts.forEach((candidate,j)=>{if(host.endsWith('.'+candidate)&&(parent===null||candidate.length>hosts[parent].length))parent=j;});return parent;});
+  const urls=p.items.map(item=>new URL(safe(item.url))),hosts=urls.map(u=>u.hostname),parents=urls.map((child,i)=>{let parent=null;urls.forEach((candidate,j)=>{if(j!==i&&((child.hostname===candidate.hostname&&child.pathname!==candidate.pathname&&child.pathname.startsWith(candidate.pathname.replace(/\/$/,'')+'/'))||(child.hostname.endsWith('.'+candidate.hostname)&&candidate.pathname==='/'))&&(parent===null||candidate.hostname.length+candidate.pathname.length>urls[parent].hostname.length+urls[parent].pathname.length))parent=j;});return parent;});
   const title=document.createElement('p');title.textContent='Hlavní domény';fragment.append(title);
-  const branch=parent=>{const ul=document.createElement('ul');ul.setAttribute('aria-label',parent===null?'Hlavní domény':'Poddomény');if(parent===null)ul.className='shared-domain-tree';p.items.forEach((item,i)=>{if(parents[i]!==parent)return;const li=document.createElement('li'),a=document.createElement('a'),host=document.createElement('span');a.href=safe(item.url);a.textContent=item.label;host.className='shared-domain-host';host.textContent=hosts[i];li.append(a,host);if(item.description){const description=document.createElement('p');description.className='shared-domain-description';description.textContent=item.description;li.append(description);}const nested=branch(i);if(nested.childElementCount)li.append(nested);ul.append(li);});return ul;};fragment.append(branch(null));
+  const branch=parent=>{const ul=document.createElement('ul');ul.setAttribute('aria-label',parent===null?'Hlavní domény':'Poddomény');if(parent===null)ul.className='shared-domain-tree';p.items.forEach((item,i)=>{if(parents[i]!==parent)return;const li=document.createElement('li'),a=document.createElement('a'),host=document.createElement('span');a.href=safe(item.url);a.textContent=item.label;host.className='shared-domain-host';host.textContent=hosts[i]+urls[i].pathname;li.append(a,host);if(item.description){const description=document.createElement('p');description.className='shared-domain-description';description.textContent=item.description;li.append(description);}const nested=branch(i);if(nested.childElementCount)li.append(nested);ul.append(li);});return ul;};fragment.append(branch(null));
  }
  else{if(p.text){const text=document.createElement('p');text.textContent=p.text;fragment.append(text);}const ul=document.createElement('ul');for(const item of p.items){const li=document.createElement('li'),a=document.createElement('a');a.href=safe(item.url);a.textContent=item.label;li.append(a);if(item.description)li.append(document.createTextNode(' '+item.description));ul.append(li);}fragment.append(ul);}
  el.replaceChildren(fragment);el.removeAttribute('data-shared-error');
