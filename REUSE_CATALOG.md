@@ -5,6 +5,16 @@ SPDX-License-Identifier: MPL-2.0
 
 # Veřejný katalog reuse
 
+Nativní Cloudflare Web Analytics **adaptuje** projektový přehled návštěvnosti,
+autorizaci, node-local přiřazení cíle a současný CSV/browser panel. **Reuse:**
+stávající Cloudflare HTTPS transport, jeho timeout/velikost/redirect ochrany
+a uzlové credentials. **Rewrite:** malý read-only GraphQL adaptér pro odlišný
+envelope, scope hostnames, limity datasetu a označené top seznamy. **Reject:**
+nový credential store, kopírování externího klienta, převod HTTP požadavků na
+návštěvníky, automatické založení D1 nebo zapnutí sběru při otevření panelu.
+Zdrojová soukromá inventura neobsahuje ověřený ekvivalent tohoto projektového
+kontraktu. [Rozsah a recovery](docs/publication-analytics.md).
+
 Hromadné publikační akce **adaptují** stávající `publication_scope`,
 `PublicationWorkflow.prepare/confirm/status/cancel` a přesný release manifest.
 **Reuse:** jeden CAS/journal writer, stejné schvalování, zachování baseline,

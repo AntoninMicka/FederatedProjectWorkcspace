@@ -121,7 +121,9 @@ class CloudflareTransport:
         self.timeout = timeout
 
     def _request(self, method, path, token, *, value=None, body=None, content_type=None,
-                 accepted=(200,)):
+                 accepted=(200,), graphql=False):
+        require(not graphql or method == 'POST' and path == '/graphql',
+                'GraphQL responses require the analytics endpoint')
         headers = {'Authorization': 'Bearer ' + token, 'Accept': 'application/json'}
         if value is not None:
             body = _canonical(value); content_type = 'application/json'
@@ -147,6 +149,12 @@ class CloudflareTransport:
                 envelope = json.loads(raw)
             except (UnicodeError, ValueError) as exc:
                 raise CloudflareUnavailable('Cloudflare returned invalid JSON') from exc
+            if graphql:
+                # GraphQL has a different envelope from the REST API. Never
+                # accept partial data alongside errors or expose provider text.
+                if not isinstance(envelope, dict) or envelope.get('errors') or not isinstance(envelope.get('data'), dict):
+                    raise CloudflareUnavailable('Cloudflare analytics query failed')
+                return envelope['data']
             if not isinstance(envelope, dict) or envelope.get('success') is not True:
                 raise CloudflareUnavailable('Cloudflare returned an unsuccessful response')
             return envelope.get('result')

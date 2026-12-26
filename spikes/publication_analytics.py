@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Antonín Mička
 # SPDX-License-Identifier: MPL-2.0
-"""Project-scoped D1 aggregate reads and atomic node-local measurement binding."""
+"""Project-scoped native/D1 reports and atomic node-local D1 binding."""
 import csv
 import io
 import json
@@ -52,7 +52,8 @@ class PublicationAnalytics:
         config=self._config(request['project_id'],request['site_set_id'])
         return dict(state='configured' if config and config['hosts'] else 'disable-pending' if config else 'unconfigured',
                     hosts=hosts,enabled_hosts=config['hosts'] if config else [],database_id=config['database_id'] if config else None,
-                    revision=digest(encoded(config)),activation='requires-publication',timezone='Europe/Prague')
+                    revision=digest(encoded(config)),activation='requires-publication',timezone='Europe/Prague',
+                    default_source='cloudflare',sources=['cloudflare','d1'])
 
     def configure(self,request):
         require(set(request)=={'project_id','site_set_id','database_id','hosts','expected_revision','operation_id','confirmed'} and request['confirmed'] is True,'Analytics configuration needs confirmation')
@@ -82,6 +83,12 @@ class PublicationAnalytics:
             return result
 
     def report(self,request):
+        if request.get('source') == 'cloudflare':
+            from spikes.publication_native_analytics import CloudflareWebAnalytics
+            return CloudflareWebAnalytics(self.service).report(request)
+        if 'source' in request:
+            require(request['source']=='d1','Unknown analytics source')
+            request={k:v for k,v in request.items() if k!='source'}
         require(set(request)=={'project_id','site_set_id','start','end','hostname'},'Invalid analytics report scope')
         pid,sid=request['project_id'],request['site_set_id'];hosts=self._scope(pid,sid)
         try:start=date.fromisoformat(request['start']);end=date.fromisoformat(request['end'])
@@ -112,6 +119,16 @@ class PublicationAnalytics:
     def export(self,request):
         report=self.report(request)
         require(report['state'] in {'current','empty'},'Analytics export is unavailable')
+        if report.get('source')=='cloudflare':
+            out=io.StringIO();writer=csv.writer(out)
+            writer.writerow(['source','timezone','dimension','day','hostname','path','value','visits','pageviews','truncated','sampled','observed_at'])
+            def cell(value):
+                return "'"+value if isinstance(value,str) and value.startswith(('=','+','-','@')) else value
+            for dimension in ('total','daily','domains','pages','countries','devices','referrers'):
+                rows=[report['totals']] if dimension=='total' else report[dimension]
+                for row in rows:
+                    writer.writerow([cell(v) for v in ['cloudflare',report['timezone'],dimension,row.get('day',''),row.get('hostname',''),row.get('path',''),row.get('value',''),row['visits'],row['pageviews'],dimension in report['truncated_groups'],True,report['observed_at']]])
+            return dict(filename='cloudflare-navstevnost-'+report['start']+'-'+report['end']+'.csv',csv=out.getvalue(),report=report)
         out=io.StringIO();writer=csv.writer(out);writer.writerow(['dimension','day','hostname','path','visits','pageviews'])
         for dimension in ('daily','domains','pages'):
             for row in report[dimension]:writer.writerow([dimension,row.get('day',''),row.get('hostname',''),row.get('path',''),row['visits'],row['pageviews']])

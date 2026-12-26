@@ -3,10 +3,89 @@
 
 # Návštěvnost publikovaných webů
 
-Publikační panel má záložku **Návštěvnost**. Nabízí výběr webu nebo celého
-publikačního celku, období do 366 dnů, denní graf, přehled webů a stránek a CSV.
-Data jsou anonymní souhrny; přístup k nim vyžaduje oprávnění k danému projektu.
-Nastavení měření vyžaduje správce projektu i uzlu a již přiřazený publikační cíl.
+Publikační panel má záložku **Návštěvnost**. Výchozí zdroj je **Cloudflare
+Web Analytics**; přepínač zachovává také původní **Vlastní měření D1**.
+Zdroje se nesčítají: návštěva Cloudflare a relace D1 mají odlišnou definici.
+Přístup k oběma přehledům vyžaduje oprávnění k projektu.
+
+## Nativní Cloudflare Web Analytics
+
+Nativní zdroj čte již existující data přes GraphQL API a stávající node-local
+publikační token. Nevyžaduje D1 ani nové publikování. Ve Workspace otevřete
+projekt → Výstupy → Webové stránky → Návštěvnost a ponechte zdroj **Cloudflare
+Web Analytics**. Zvolte web a období; výchozí rozsah je posledních 30 dnů.
+Token potřebuje **Account Analytics → Read** pro účet publikačního Workeru.
+Samotný sběr spravujete v Cloudflare Web Analytics; čtení statistik jej nezapíná.
+
+Přehled obsahuje návštěvy, zobrazení stránek, denní graf, weby, cesty stránek,
+země, typy zařízení a odkazující weby. Prázdný odkazující web znamená, že
+Cloudflare nevrátil odkazující hostname. Cesty neobsahují query ani fragmenty.
+Jde o agregované Web Analytics/RUM metriky, nikoli historii jednotlivých lidí
+nebo serverové počty HTTP požadavků, chyb a cache hitů. Návštěvy nejsou unikátní
+lidé a vzorkované výsledky různých seskupení nemusí přesně souhlasit.
+
+Použitý dataset je `rumPageloadEventsAdaptiveGroups`: `count` znamená
+zobrazení stránek a `sum.visits` návštěvy podle Cloudflare. Data mohou být
+vzorkovaná; zdrojový příznak `sampled=true` znamená tuto možnost, nikoli důkaz,
+že konkrétní odpověď byla skutečně vzorkována. Denní hranice jsou **UTC**,
+což UI i CSV výslovně uvádějí. D1 nadále používá `Europe/Prague`.
+
+Backend nejprve ověřuje projekt, čitelnost celku a platné node-local přiřazení
+publikačního cíle včetně binding revize. Hostnames jsou průnikem čitelných
+projektových webů a administrátorem přiřazených domén. GraphQL filtr obsahuje
+pouze tento výběr; nevzniká účetní přehled cizích webů. Nevybrané nebo do cíle
+nepřiřazené projektové weby jsou výslovně označené. Neexistující/cizí projekt
+a hostname se odmítají před provider dotazem. Změna bindingu nebo rozsahu
+během načítání zahodí odpověď. Samotné držení provider credentials nezakládá
+oprávnění k cizím projektům.
+
+Před dotazem se načtou aktuální limity datasetu přes `settings`: dostupnost,
+historie, délka období a velikost stránky. Nedostupná historie se netiše
+nezkracuje ani nevyplňuje nulami. Zvolený rozsah zůstává omezený na nejvýše
+366 dní; přísnější limit providera zobrazí výzvu ke zkrácení. HTTP chyby,
+GraphQL `errors` i vedle částečných `data`, chybějící skupiny a neplatné řádky
+vedou k nedostupnému přehledu bez starých dat, nikoli k nulové návštěvnosti.
+Prázdná úspěšná odpověď naopak zobrazuje stav empty s upozorněním, že nedokládá
+aktivní sběr na webu.
+
+Celkový součet se dotazuje samostatně. Stránky, země, zařízení a odkazující
+weby zobrazují nejvýše 200 nejčetnějších skupin; případné zkrácení je označené
+v UI i CSV a nezmění celkový součet. Denní a doménové skupiny musí být úplné.
+CSV uvádí zdroj, pásmo, čas načtení, možnost vzorkování a příznak zkrácení.
+Volné textové hodnoty začínající znakem tabulkového vzorce se při exportu
+neutralizují. Každý export načte nový report ve stejném vybraném rozsahu.
+
+Nový zdroj nepřidává persistentní vrstvu ani nepřepisuje Git, nastavení D1,
+release či deployment journal. Pád během čtení nemá externí mutační účinek;
+nové načtení je opět read-only dotaz. D1 a publikační recovery níže se nemění.
+Přepnutí zdroje, projektu nebo novější požadavek zneplatňuje starou UI odpověď.
+
+Dokumentace providera: [GraphQL API](https://developers.cloudflare.com/analytics/graphql-api/),
+[limity datasetů](https://developers.cloudflare.com/analytics/graphql-api/features/discovery/settings/),
+[typy analytiky](https://developers.cloudflare.com/analytics/types-of-analytics/),
+[Web Analytics FAQ](https://developers.cloudflare.com/web-analytics/faq/).
+
+### Ověření rozšíření
+
+Cílený závěrečný běh dokončil 61 backendových testů nativního/D1 přehledu,
+Cloudflare transportu, CMS a publikačního workflow za 60,171 s; všechny prošly.
+Dalších 11 browser testů analytiky, opožděných odpovědí a hromadných akcí
+prošlo za 53,480 s. Testy zahrnují izolaci projektu/hostname, změnu bindingu,
+provider limity, chybějící a neplatné skupiny, chyby GraphQL vedle částečných
+dat, explicitně prázdnou odpověď, omezené top seznamy, CSV a přepnutí zdroje
+během rozpracovaného dotazu. Původní D1 konfigurační a publikační testy prošly.
+
+Read-only ověření proti skutečnému účtu vrátilo data i všechna podrobná
+členění přes nový backend. Nejde o potvrzení běhu nové UI verze v již spuštěné
+aplikaci; ta potřebuje restart. Kontrola odkazů a `git diff --check` prošla.
+Plná projektová testovací brána nebyla opakována a zůstává před předáním PR;
+commit, push ani veřejné nasazení nebyly provedené.
+
+## Vlastní měření D1
+
+Tento zdroj poskytuje denní relace, zobrazení stránek, přehled webů a stránek
+a CSV za období do 366 dnů. Nastavení vyžaduje správce projektu i uzlu a již
+přiřazený publikační cíl. Následující provozní kroky se týkají pouze D1.
 
 ## Připojení a zapnutí
 
