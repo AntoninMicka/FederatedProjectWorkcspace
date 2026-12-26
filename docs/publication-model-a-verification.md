@@ -296,3 +296,38 @@ k deploymentu. Diagnostický proces dovoloval jen HTTP GET a nasazení měl
 výslovně zablokované; provedl 12 čtení provideru a žádnou externí mutaci.
 Přesný náhled načetl všech osm obrázků při 1440 × 1100 i 390 × 900 bez přetečení.
 Veřejný Worker, jeho domény a DNS zůstaly bez nového deploymentu.
+
+## Centrální vydání vzhledu, runtime a mapování prvků
+
+Nové stránky odkazují na společný runtime a generický layout na aktuální CSS.
+Konfigurace knihovny obnovuje přiřazení prvků, takže změna společného seznamu,
+volby výchozího prvku i jeho potlačení nevyžaduje měnit HTML stránek.
+Jednorázový přechod starších HTML popisuje
+[kontrakt knihovny](publication-shared-content.md).
+
+Backend regrese vytvoří dvě stránky, změní hlavičku, potlačí navigaci a vydá
+pouze knihovnu s novým CSS a runtime. Porovnává všechny zachované soubory webů
+bajt po bajtu a ověřuje také zmrazený náhled nového mapování. Browser regrese
+obslouží dvě nezměněná HTML skutečným lokálním HTTP serverem, vymění pouze
+soubory knihovny a ověří nový seznam, CSS a JavaScript. Otevřená stránka přejde
+na nový runtime při návratu z browser cache; jiná načte nové závislosti po
+otevření. Neplatné mapování zachová dosavadní prvky a zobrazí upozornění;
+opravou konfigurace upozornění zmizí a prázdná navigace odstraní seznam.
+Worker regrese ověřuje `no-store` i omezené same-origin aliasy nových souborů.
+
+Tyto testy dokládají lokální implementaci, nikoli nové veřejné vydání či původ
+dříve pozorované chyby na živém webu. Příčina původního neaktualizovaného seznamu
+zůstává neověřená. Změny nepřidávají persistentní writer ani provider retry;
+crash boundaries se přebírají z rozšíření ADR 0091.
+
+Ověření této změny: cílená publikační/recovery sada 64 testů za 122,358 s
+prošla; po posledních úpravách náhledů prošel navazující výběr 11 testů za
+25,971 s včetně všech browser testů knihovny. Závěrečný
+`python3 -m unittest discover -s tests -v` dokončil 2 806 testů za 2 681,366 s:
+2 731 úspěšných, 74 přeskočených a jedno selhání. Selhal
+`test_task_recovery.TaskRecoveryTests.test_lost_save_stays_with_original_task_after_switch_and_concurrent_refresh`
+na očekávání dalšího Git commitu historie (`tests/test_task_recovery.py:40`,
+HEAD se nezměnil). Samostatný opakovaný běh tohoto testu prošel za 2,817 s.
+Příčina selhání celého běhu není potvrzená a celá sada není označena za úspěšnou.
+Tato oprava nemění obnovu úkolů; návrh PR zůstává odložený. Kontrola místních
+odkazů a `git diff --check` prošla. Nový veřejný deployment nebyl proveden.

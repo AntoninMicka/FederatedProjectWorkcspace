@@ -362,6 +362,8 @@ class ProjectPublications:
             old=releases.verify(self.cms._root()/'publication-releases'/baseline,baseline) if baseline else None
             if shared and host!=shared['hostname']:
                 required={shared['hostname']+'/artifacts/'+aid+'/latest.json' for ids in shared['bindings'].get(host,{}).values() for aid in ids}
+                if host in shared['bindings']:
+                    required.update(shared['hostname']+'/'+name for name in ('runtime.js','bindings.json','layout.css'))
                 available={asset['path'] for asset in old.manifest['assets']} if old else set()
                 require(required<=available,'Publish the shared library before pages that depend on it')
             snapshot['publication_scope']=dict(publication_scope,baseline_manifest=old.manifest if old else None)

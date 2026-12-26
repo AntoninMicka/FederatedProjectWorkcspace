@@ -53,7 +53,7 @@ export default {
     let path = url.pathname === "/" ? "/index.html" : url.pathname;
     let assetHost = hostname;
     if (path.startsWith("/_shared/")) {
-      const shared = path.match(/^\/_shared\/([^/]+)(\/(?:layout\.css|styles\/[0-9a-f]{64}\.css|artifacts\/[0-9a-f-]{36}\/latest\.json|assets\/[0-9a-f]{64}\.png))$/);
+      const shared = path.match(/^\/_shared\/([^/]+)(\/(?:layout\.css|runtime\.js|bindings\.json|styles\/[0-9a-f]{64}\.css|artifacts\/[0-9a-f-]{36}\/latest\.json|assets\/[0-9a-f]{64}\.png))$/);
       if (!shared || !HOSTS.has(shared[1]))
         return new Response("Unknown shared asset", {status: 404});
       assetHost = shared[1];
@@ -61,7 +61,7 @@ export default {
     }
     const assetUrl = new URL("/" + assetHost + path, url.origin);
     const response = await env.ASSETS.fetch(new Request(assetUrl, {method: request.method, headers: request.headers}));
-    if (path === '/layout.css' || /^\/artifacts\/[0-9a-f-]{36}\/latest\.json$/.test(path)) {
+    if (['/layout.css', '/runtime.js', '/bindings.json'].includes(path) || /^\/artifacts\/[0-9a-f-]{36}\/latest\.json$/.test(path)) {
       const headers = new Headers(response.headers);
       headers.set("Access-Control-Allow-Origin", "*");
       headers.set("Cache-Control", "no-store");

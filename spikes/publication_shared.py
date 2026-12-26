@@ -231,6 +231,11 @@ class SharedContent:
             if item['kind']=='logo':previews[item['id']]=dict(value,payload=dict(value['payload'],src='data:image/png;base64,'+base64.b64encode(raw).decode()))
             target=root/'artifacts'/item['id']/'latest.json';target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(encoded(value))
         (root/'layout.css').write_text(LAYOUT_CSS)
+        runtime_revision=digest(LOADER.encode())
+        (root/'runtime.js').write_text('document.currentScript.dataset.revision="'+runtime_revision+'";\n'+LOADER)
+        (root/'bindings.json').write_bytes(encoded(dict(schema='fpw-publication-runtime-v1',
+            bindings=shared['bindings'],kinds={aid:item['kind'] for aid,item in items.items()},
+            stylesheet_revision=digest(LAYOUT_CSS.encode()),runtime_revision=runtime_revision)))
         stylesheet=root/layout_asset()
         stylesheet.parent.mkdir(parents=True,exist_ok=True)
         stylesheet.write_bytes(LAYOUT_CSS.encode())
@@ -249,7 +254,7 @@ class SharedContent:
                     main_text=re.sub(r'<h2>(.*?)</h2>',r'<h1>\1</h1>',main_text,count=1,flags=re.S)
                 title=re.search(r'<title[^>]*>.*?</title>',html,re.S|re.I)
                 description=re.search(r'<meta\b[^>]*name=[\"\']description[\"\'][^>]*>',html,re.I)
-                styles='<style>'+LAYOUT_CSS+'</style>' if preview else '<link rel="stylesheet" href="/_shared/'+host+'/'+layout_asset()+'">'
+                styles='<style>'+LAYOUT_CSS+'</style>' if preview else '<link rel="stylesheet" href="/_shared/'+host+'/'+layout_asset()+'"><link data-shared-stylesheet rel="stylesheet" href="/_shared/'+host+'/layout.css">'
                 html='<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+(title[0] if title else '<title>'+escape(hostname)+'</title>')+(description[0] if description else '')+styles+'</head><body class="shared-layout"><a class="skip-link" href="#page-content">Přejít na obsah</a><main id="page-content">'+main_text+'</main></body></html>'
             for slot in ('logo','header','navigation','lists','footer'):
                 for aid in slots.get(slot,[]):
@@ -267,7 +272,7 @@ class SharedContent:
                     else:(suffix if slot in {'footer','lists'} else prefix).append(block)
             require(re.search(r'<body\b[^>]*>',html,re.I) and re.search(r'</body\s*>',html,re.I),'Shared blocks require an HTML body')
             html=re.sub(r'(<body\b[^>]*>)',lambda m:m[0]+''.join(prefix),html,count=1,flags=re.I)
-            html=re.sub(r'</body\s*>',lambda m:''.join(suffix)+('' if preview else '<script>'+LOADER+'</script>')+m[0],html,count=1,flags=re.I)
+            html=re.sub(r'</body\s*>',lambda m:''.join(suffix)+('' if preview else '<script src="/_shared/'+host+'/runtime.js" data-shared-library="'+host+'" defer></script>')+m[0],html,count=1,flags=re.I)
             path.write_text(html)
 
     @staticmethod
@@ -296,6 +301,11 @@ def directory_parents(hosts):
 
 
 LOADER=r'''(()=>{
+const script=document.currentScript,library=script?.dataset.sharedLibrary;
+const base=library?'/_shared/'+library+'/':null;
+const owner=window.__fpwSharedRuntime||(window.__fpwSharedRuntime={});
+if(library)owner[library]?.stop();
+let stopped=false,configurationGeneration=0,signature=null,replacement=null;
 const safe=u=>{const x=new URL(u);if(x.protocol!=='https:'||x.username||x.password)throw Error('URL');return x.href;};
 const generations=new WeakMap();
 async function load(el){const generation=(generations.get(el)||0)+1;generations.set(el,generation);try{
@@ -312,10 +322,58 @@ async function load(el){const generation=(generations.get(el)||0)+1;generations.
  else{if(p.text){const text=document.createElement('p');text.textContent=p.text;fragment.append(text);}const ul=document.createElement('ul');for(const item of p.items){const li=document.createElement('li'),a=document.createElement('a');a.href=safe(item.url);a.textContent=item.label;li.append(a);if(item.description)li.append(document.createTextNode(' '+item.description));ul.append(li);}fragment.append(ul);}
  el.replaceChildren(fragment);el.removeAttribute('data-shared-error');
  }catch(_){if(generations.get(el)!==generation)return;el.textContent='Sdílený obsah je nyní nedostupný.';el.setAttribute('data-shared-error','true');}}
-const elements=[...document.querySelectorAll('[data-shared-url]')];const refresh=()=>elements.forEach(load);refresh();
-window.addEventListener('pageshow',event=>{if(event.persisted)refresh();});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
-setInterval(()=>{if(!document.hidden)refresh();},60000);
+async function refresh(){
+ if(stopped)return;
+ const generation=++configurationGeneration;
+ if(base)try{
+  const response=await fetch(base+'bindings.json',{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(10000)});
+  if(!response.ok)throw Error('Configuration HTTP');const config=await response.json();
+  if(stopped||configurationGeneration!==generation)return;
+  if(config.schema!=='fpw-publication-runtime-v1'||!Object.hasOwn(config.bindings,location.hostname))throw Error('Configuration');
+  const slots=config.bindings[location.hostname],kinds=config.kinds;
+  const tags={logo:'div',header:'header',navigation:'nav',lists:'section',footer:'footer'};
+  for(const [slot,ids] of Object.entries(slots)){
+   if(!Object.hasOwn(tags,slot)||!Array.isArray(ids))throw Error('Slot');
+   for(const id of ids)if(!/^[0-9a-f-]{36}$/.test(id)||kinds[id]!==({navigation:'list',lists:'list'}[slot]||slot))throw Error('Item');
+  }
+  if(!/^[0-9a-f]{64}$/.test(config.runtime_revision)||!/^[0-9a-f]{64}$/.test(config.stylesheet_revision))throw Error('Revision');
+  const css=document.querySelector('[data-shared-stylesheet]');
+  if(css&&css.dataset.revision!==config.stylesheet_revision){css.href=base+'layout.css?v='+config.stylesheet_revision;css.dataset.revision=config.stylesheet_revision;}
+  if(config.runtime_revision!==script.dataset.revision&&!replacement){
+   replacement=document.createElement('script');replacement.src=base+'runtime.js?v='+config.runtime_revision;replacement.dataset.sharedLibrary=library;
+   replacement.onerror=()=>{replacement.remove();replacement=null;};document.body.append(replacement);
+  }
+  const next=JSON.stringify(slots);
+  if(signature!==next){
+   const main=document.querySelector('main');if(!main)throw Error('Main');
+   const open=Boolean(document.querySelector('.shared-directory')?.open);
+   document.querySelectorAll('[data-shared-url],.shared-directory').forEach(el=>el.remove());
+   const prefix=document.createDocumentFragment(),suffix=document.createDocumentFragment();
+   for(const slot of ['logo','header','navigation','lists','footer'])for(const id of slots[slot]||[]){
+    const el=document.createElement(tags[slot]);el.dataset.sharedUrl=base+'artifacts/'+id+'/latest.json';el.dataset.sharedKind=kinds[id];el.setAttribute('aria-live','polite');el.textContent='Načítání sdíleného obsahu…';
+    let block=el;
+    if(slot==='navigation'){el.setAttribute('aria-label','Weby a poddomény');if(document.body.classList.contains('shared-layout')){block=document.createElement('details');block.className='shared-directory';block.open=open;const title=document.createElement('summary');title.textContent='Weby a poddomény';block.append(title,el);}}
+    if(slot==='header'||slot==='footer'){const previous=[...document.body.children].find(child=>child.tagName===tags[slot].toUpperCase());previous?.remove();}
+    (slot==='lists'||slot==='footer'?suffix:prefix).append(block);
+   }
+   main.before(prefix);main.after(suffix);signature=next;
+  }
+  document.documentElement.removeAttribute('data-shared-config-error');
+  document.querySelector('[data-shared-status]')?.remove();
+ }catch(_){
+  if(stopped||configurationGeneration!==generation)return;
+  document.documentElement.setAttribute('data-shared-config-error','true');
+  let status=document.querySelector('[data-shared-status]');
+  if(!status){status=document.createElement('p');status.dataset.sharedStatus='';status.setAttribute('role','status');document.body.append(status);}
+  status.textContent='Aktualizaci sdílené knihovny se nepodařilo ověřit.';
+ }
+ if(!stopped&&configurationGeneration===generation)document.querySelectorAll('[data-shared-url]').forEach(load);
+}
+const pageshow=event=>{if(event.persisted)refresh();},visible=()=>{if(!document.hidden)refresh();};
+window.addEventListener('pageshow',pageshow);document.addEventListener('visibilitychange',visible);
+const interval=setInterval(()=>{if(!document.hidden)refresh();},60000);
+if(library)owner[library]={stop(){stopped=true;script.remove();clearInterval(interval);window.removeEventListener('pageshow',pageshow);document.removeEventListener('visibilitychange',visible);}};
+refresh();
 })();'''
 
 
@@ -406,3 +464,32 @@ def shared_asset_key(url):
     if not address.scheme and not address.netloc and address.path.startswith('/_shared/'):
         return address.path[len('/_shared/'):]
     return None
+
+
+def preview_bindings(html,files,hostname):
+    """Resolve live slot assignments from this release, without running scripts."""
+    marker=re.search(r'<script\b[^>]*data-shared-library="([^"]+)"',html)
+    if not marker:return html  # Legacy inline loaders keep their pinned slots.
+    library=marker[1];key=library+'/bindings.json'
+    if key not in files:return html
+    from spikes.metadata import parse_json
+    config=parse_json(files[key],1024*1024)
+    if hostname not in config['bindings']:return html
+    html=re.sub(r'<(header|footer|div|nav|section)\b[^>]*data-shared-url="[^"]+"[^>]*>.*?</\1>','',html,flags=re.S)
+    html=re.sub(r'<details class="shared-directory">.*?</details>','',html,flags=re.S)
+    prefix=[];suffix=[]
+    for slot in ('logo','header','navigation','lists','footer'):
+        for aid in config['bindings'][hostname].get(slot,[]):
+            tag={'logo':'div','header':'header','navigation':'nav','lists':'section','footer':'footer'}[slot]
+            block='<'+tag+' data-shared-url="/_shared/'+library+'/artifacts/'+aid+'/latest.json" data-shared-kind="'+config['kinds'][aid]+'">Načítání sdíleného obsahu…</'+tag+'>'
+            if slot=='navigation' and 'class="shared-layout"' in html:
+                block='<details class="shared-directory"><summary>Weby a poddomény</summary>'+block+'</details>'
+            if slot in {'header','footer'}:
+                # The page's own main content is never a shared slot.
+                parts=re.split(r'(<main\b[^>]*>.*?</main>)',html,maxsplit=1,flags=re.S)
+                for index in (0,2):
+                    if index<len(parts):parts[index]=re.sub(r'<'+tag+r'\b[^>]*>.*?</'+tag+r'>','',parts[index],count=1,flags=re.S)
+                html=''.join(parts)
+            (suffix if slot in {'lists','footer'} else prefix).append(block)
+    html=re.sub(r'(<body\b[^>]*>)',lambda m:m[0]+''.join(prefix),html,count=1)
+    return re.sub(r'</body>',lambda m:''.join(suffix)+m[0],html,count=1)

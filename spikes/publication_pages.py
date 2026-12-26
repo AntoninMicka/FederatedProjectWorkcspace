@@ -153,7 +153,8 @@ class PublicationPages:
         require(entry in hosts,'Preview entry page is missing')
         text=files[entry+'/index.html'].decode()
         # Release previews resolve mutable references from this release's frozen files.
-        from spikes.publication_shared import SharedContent,shared_asset_key
+        from spikes.publication_shared import SharedContent,shared_asset_key,preview_bindings
+        text=preview_bindings(text,files,entry)
         from spikes.metadata import parse_json
         def shared_block(match):
             tag,attributes,url=match.group(1),match.group(2),match.group(3)

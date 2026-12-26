@@ -61,7 +61,8 @@ class SharedContentTests(unittest.TestCase):
         _,_,materialized=self.service._materialize_release(state,release);files=dict(materialized.contents)
         html=files['proofofidea.cz/index.html'].decode()
         self.assertIn('data-shared-url="/_shared/content.example.cz/artifacts/'+req['item_id']+'/latest.json"',html)
-        self.assertIn("cache:'no-store'",html);self.assertNotIn('Shared heading',html)
+        self.assertIn('src="/_shared/content.example.cz/runtime.js"',html);self.assertNotIn('Shared heading',html)
+        self.assertIn(b"cache:'no-store'",files['content.example.cz/runtime.js'])
         public=json.loads(files['content.example.cz/artifacts/'+req['item_id']+'/latest.json'])
         self.assertEqual(public['payload']['text'],'Shared heading');self.assertNotIn('history',public)
         self.assertIn('Shared heading',self.service.release_preview(self.pid,self.sid,release['id'],'proofofidea.cz')['html'])
@@ -81,6 +82,33 @@ class SharedContentTests(unittest.TestCase):
             if not path.startswith('content.example.cz/'):self.assertEqual(raw,files[path])
         self.assertIn(b'Latest live heading',files['content.example.cz/artifacts/'+req['item_id']+'/latest.json'])
         self.approve(new)
+
+    def test_library_only_release_updates_runtime_styles_and_bindings_preserving_two_pages(self):
+        from unittest.mock import patch
+        import spikes.publication_shared as shared
+        self.page();self.configure(layout='generic');_,_,baseline=self.generate()
+        old=dict(self.service._materialize_release(self.service._snapshot(self.pid),baseline)[2].contents)
+        header,_=self.item(payload=dict(text='One shared change',items=[]))
+        self.configure(layout='generic',defaults=dict(header=[header['item_id']],navigation=[]))
+        scope=dict(hostname='content.example.cz',baseline_release_id=baseline['release_id'])
+        with patch.object(shared,'LOADER',shared.LOADER+'\n// updated implementation'),patch.object(shared,'LAYOUT_CSS',shared.LAYOUT_CSS+'\nbody{font-size:20px}'):
+            state,_,_,identity,_=self.service._inputs(self.pid,self.sid,scope)
+            result=self.service.generate(dict(project_id=self.pid,site_set_id=self.sid,expected_head=state[1],operation_id=str(uuid4()),input_digest=identity,publication_scope=scope,approved=True))
+            release=next(v for v in result['records'] if v['schema']==schema('release'))
+            files=dict(self.service._materialize_release(self.service._snapshot(self.pid),release)[2].contents)
+            self.approve(release)
+        for path,raw in old.items():
+            if not path.startswith('content.example.cz/'):self.assertEqual(files[path],raw,path)
+        config=json.loads(files['content.example.cz/bindings.json'])
+        for host in ('proofofidea.cz','another.example'):
+            self.assertEqual(config['bindings'][host]['header'],[header['item_id']])
+            self.assertEqual(config['bindings'][host]['navigation'],[])
+            self.assertIn(b'data-shared-library="content.example.cz"',files[host+'/index.html'])
+            preview=self.service.release_preview(self.pid,self.sid,release['id'],host)['html']
+            self.assertIn('One shared change',preview)
+            self.assertNotIn('data-shared-kind="list"',preview)
+        for name in ('runtime.js','layout.css','bindings.json'):
+            self.assertNotEqual(old['content.example.cz/'+name],files['content.example.cz/'+name])
 
     def test_scoped_page_includes_matching_css_without_overwriting_shared_baseline(self):
         from unittest.mock import patch

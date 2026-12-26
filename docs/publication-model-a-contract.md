@@ -151,8 +151,9 @@ assets; produkční cutover a DNS operace se potvrzují odděleně.
 
 [Hlavičky, zápatí, loga a seznamy](publication-shared-content.md) mají stabilní
 identity a vlastní obsahovou doménu. Stránky načítají aktuální zveřejněnou
-projekci za běhu; změna obsahu vyžaduje publikovat knihovnu, změna přiřazení
-prvku také příslušnou stránku. Manifest vydání popisuje přesné soubory včetně
+projekci za běhu. Na stránkách s novým runtime změna sdíleného obsahu, vzhledu,
+chování i přiřazení vyžaduje publikovat jen knihovnu. Změna vlastního obsahu
+a jednorázový přechod na nový layout/runtime vyžadují publikovat danou stránku. Manifest vydání popisuje přesné soubory včetně
 loaderu a JSON, nikoli neměnný budoucí vzhled stránky s dynamickými referencemi.
 Historie prvku je volitelná a není veřejným endpointem. Aktualizace knihovny
 zachová ostatní publikované domény ze stávajícího přesného vydání.

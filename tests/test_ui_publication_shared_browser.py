@@ -15,6 +15,80 @@ from spikes.publication_shared import LOADER
 
 @require_browser
 class SharedContentBrowserTests(unittest.TestCase):
+    def test_library_only_refresh_updates_lists_bindings_styles_and_runtime_on_two_unchanged_pages(self):
+        import copy
+        import mimetypes
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from unittest.mock import patch
+        import spikes.publication_shared as shared
+        from spikes.publication_release import digest
+        first,second=str(uuid4()),str(uuid4())
+        hosts=['127.0.0.1','localhost']
+        snapshot=dict(shared_content=dict(runtime_revision=digest(Path(shared.__file__).read_bytes()),hostname='content.example.test',layout='generic',
+            items=[dict(id=first,title='Directory',kind='list',revision=1,payload=dict(text='Original',items=[dict(label='Old link',url='https://example.test/',description='Old description')]))],
+            bindings={host:dict(navigation=[first]) for host in hosts}))
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            for host in hosts:
+                (root/host).mkdir();(root/host/'index.html').write_text('<html><head><title>Page</title></head><body><main><h1>Own content</h1></main></body></html>')
+            shared.SharedContent(None).render(root,snapshot)
+            files={p.relative_to(root).as_posix():p.read_bytes() for p in root.rglob('*') if p.is_file()}
+            original={host:files[host+'/index.html'] for host in hosts}
+            updated=copy.deepcopy(snapshot)
+            updated['shared_content']['items'].append(dict(id=second,title='New directory',kind='list',revision=1,payload=dict(text='Updated',items=[dict(label='New link',url='https://example.test/',description='New description')])))
+            updated['shared_content']['bindings']={host:dict(navigation=[second]) for host in hosts}
+            new_runtime="document.documentElement.dataset.runtimeBuild='second';\n"+shared.LOADER
+            with patch.object(shared,'LOADER',new_runtime),patch.object(shared,'LAYOUT_CSS',shared.LAYOUT_CSS+'\nbody.shared-layout{background:rgb(20,30,40)}'):
+                shared.SharedContent(None).render(root,updated)
+            library={p.relative_to(root).as_posix():p.read_bytes() for p in (root/'content.example.test').rglob('*') if p.is_file()}
+            calls=[]
+            class Handler(BaseHTTPRequestHandler):
+                def log_message(self,*args):pass
+                def do_GET(self):
+                    from urllib.parse import urlsplit
+                    path=urlsplit(self.path).path
+                    key=path[len('/_shared/'):] if path.startswith('/_shared/') else self.headers['Host'].split(':')[0]+'/index.html'
+                    calls.append(path)
+                    self.send_response(200 if key in files else 404)
+                    self.send_header('Content-Type',mimetypes.guess_type(key)[0] or 'application/octet-stream')
+                    self.send_header('Cache-Control','no-store');self.end_headers();self.wfile.write(files.get(key,b''))
+            server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+            thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            try:
+                with BrowserPage() as page:
+                    # Public pages do not use the desktop API request policy.
+                    page._call('Fetch.disable',session=page._session)
+                    for host in hosts:
+                        page.navigate('http://'+host+':'+str(server.server_port)+'/')
+                        page.wait_js("Boolean(document.querySelector('nav')?.textContent.includes('Old link'))",'original library')
+                    files.update(library)
+                    for host in reversed(hosts):
+                        if host=='localhost':
+                            page.evaluate("(()=>{const event=new Event('pageshow');Object.defineProperty(event,'persisted',{value:true});window.dispatchEvent(event)})()")
+                        else:page.navigate('http://'+host+':'+str(server.server_port)+'/')
+                        page.wait_js("Boolean(document.querySelector('nav')?.textContent.includes('New link'))",'new library on unchanged page')
+                        page.wait_js("document.documentElement.dataset.runtimeBuild==='second'",'new shared runtime')
+                        page.wait_js("getComputedStyle(document.body).backgroundColor==='rgb(20, 30, 40)'",'new shared styles')
+                        self.assertNotIn('Old link',page.text('nav'))
+                        self.assertEqual(page.text('main'),'Own content')
+                        self.assertEqual(files[host+'/index.html'],original[host])
+                    # The open page also changes bindings without reloading HTML.
+                    config=json.loads(files['content.example.test/bindings.json'])
+                    invalid=dict(config,bindings={'127.0.0.1':{'unknown':[second]}})
+                    files['content.example.test/bindings.json']=json.dumps(invalid).encode()
+                    page.evaluate("(()=>{const event=new Event('pageshow');Object.defineProperty(event,'persisted',{value:true});window.dispatchEvent(event)})()")
+                    page.wait_js("Boolean(document.querySelector('[data-shared-status]'))",'visible invalid configuration')
+                    self.assertIn('New link',page.text('nav'))
+                    config['bindings']['127.0.0.1']['navigation']=[]
+                    files['content.example.test/bindings.json']=json.dumps(config).encode()
+                    page.evaluate("(()=>{const event=new Event('pageshow');Object.defineProperty(event,'persisted',{value:true});window.dispatchEvent(event)})()")
+                    page.wait_js("!document.querySelector('nav')",'removed shared binding')
+                    self.assertFalse(page.evaluate("Boolean(document.querySelector('[data-shared-status]'))"))
+                    self.assertIn('/_shared/content.example.test/runtime.js',calls)
+            finally:
+                server.shutdown();server.server_close();thread.join()
+
     def test_dynamic_directory_matches_static_domain_tree(self):
         from spikes.publication_shared import SharedContent
         hosts=['room.home.example.cz','other.cz','example.cz','home.example.cz','notexample.cz']
@@ -178,11 +252,12 @@ class SharedContentBrowserTests(unittest.TestCase):
         worker=WORKER_SCRIPT.replace('__HOSTS__',json.dumps(['page.example.test','content.example.test'])).replace('export default {','const worker = {')
         with BrowserPage() as page:
             page.wait_idle()
-            result=page.evaluate('(async()=>{'+worker+"const calls=[];const env={ASSETS:{fetch:async r=>{calls.push(r.url);return new Response('asset',{headers:{'Content-Type':'text/css'}});}}};const paths=['/_shared/content.example.test/layout.css','/_shared/content.example.test/artifacts/00000000-0000-4000-8000-000000000001/latest.json','/_shared/content.example.test/assets/'+ 'a'.repeat(64)+'.png','/_shared/content.example.test/styles/'+ 'b'.repeat(64)+'.css','/_shared/unknown.example/layout.css','/_shared/content.example.test/index.html','/_shared/content.example.test/layout.css/extra'];const responses=[];for(const path of paths){const r=await worker.fetch(new Request('https://page.example.test'+path),env);responses.push({status:r.status,cache:r.headers.get('Cache-Control')});}return {calls,responses};})()")
-            self.assertEqual([r['status'] for r in result['responses']],[200,200,200,200,404,404,404])
+            result=page.evaluate('(async()=>{'+worker+"const calls=[];const env={ASSETS:{fetch:async r=>{calls.push(r.url);return new Response('asset',{headers:{'Content-Type':'text/css'}});}}};const paths=['/_shared/content.example.test/layout.css','/_shared/content.example.test/artifacts/00000000-0000-4000-8000-000000000001/latest.json','/_shared/content.example.test/assets/'+ 'a'.repeat(64)+'.png','/_shared/content.example.test/styles/'+ 'b'.repeat(64)+'.css','/_shared/unknown.example/layout.css','/_shared/content.example.test/index.html','/_shared/content.example.test/layout.css/extra','/_shared/content.example.test/runtime.js','/_shared/content.example.test/bindings.json'];const responses=[];for(const path of paths){const r=await worker.fetch(new Request('https://page.example.test'+path),env);responses.push({status:r.status,cache:r.headers.get('Cache-Control')});}return {calls,responses};})()")
+            self.assertEqual([r['status'] for r in result['responses']],[200,200,200,200,404,404,404,200,200])
             self.assertTrue(all(u.startswith('https://page.example.test/content.example.test/') for u in result['calls']))
             self.assertEqual(result['responses'][0]['cache'],'no-store')
             self.assertEqual(result['responses'][1]['cache'],'no-store')
+            self.assertTrue(all(result['responses'][i]['cache']=='no-store' for i in (7,8)))
 
     def test_logo_loader_rebases_library_image_without_using_content_dns(self):
         with BrowserPage() as page:

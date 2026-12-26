@@ -5,6 +5,15 @@ SPDX-License-Identifier: MPL-2.0
 
 # Veřejný katalog reuse
 
+Centrální aktualizace publikační knihovny **adaptuje** `SharedContent.render`,
+stávající DOM loader a omezené same-origin aliasy Workeru. **Reuse:** veřejná
+projekce, scoped vydání se zachováním ostatních domén, immutable manifest,
+nativní journal/CAS a provider reconciliation podle ADR 0091. **Reject:**
+kopie knihovny v každém webu, nový CMS store a automatické přepisování již
+vydaných HTML. Důvod: společné CSS, JavaScript a mapování slotů musí jít vydat
+jednou přes knihovnu. Nový externí zdroj se nepřebírá. Kontrakt:
+[sdílená knihovna](docs/publication-shared-content.md).
+
 Prodloužení IDE připojení z obou stran **adaptuje** stávající `IdeBridge`
 SQLite writer, kontrolu účtu/vlastníka, signed discovery, SecretStorage a
 stejný sync nad zachovanými relacemi. **Reuse:** serializovaný bridge HTTP

@@ -312,6 +312,33 @@ commitem se obnovuje stávajícím build journalem, po něm je celý asset souč
 ověřeného immutable vydání; provider prepared/unknown recovery a CAS se nemění.
 Neprovádí se samostatný upload CSS mimo potvrzené vydání.
 
+### Centrální aktualizace vzhledu, chování a přiřazení
+
+Přímé upřesnění uživatele: aktualizace společné knihovny má změnit také vzhled,
+chování a seznamy bez ručního vydání každé používající stránky. Předchozí
+připnutí CSS a inline loaderu tento cíl nesplňovalo. Nová HTML proto načítají
+společný `/runtime.js` a generické stránky navíc aktuální `/layout.css` za
+původním hashovaným záložním stylem. `/bindings.json` obsahuje veřejné mapování
+slotů a revize runtime/CSS; runtime obnovuje obsah, mapování i změněné závislosti
+při návratu na stránku a po 60 sekundách viditelnosti. Worker pro všechny tyto
+měnitelné adresy posílá `no-store`; interní aliasy mají stejná omezení hostnames.
+Změna přiřazení se na nových stránkách vydává publikací knihovny. Změna vlastního
+obsahu nebo přechod na generickou strukturu dál vyžaduje publikovat stránku.
+
+Tím se mění předchozí pravidlo o neměnném vzhledu nových HTML: knihovna má
+samostatné schválení pro veřejné změny vzhledu a chování. Přesný manifest stále
+určuje všechny nasazované bajty, soukromé náhledy zůstávají zmrazené. Publikace
+knihovny zachovává přesné soubory ostatních webů; první publikace nového HTML
+vyžaduje již vydanou konfiguraci/runtime. Staré stránky mají jednorázový přechod.
+
+Crash boundaries beze změny: odvozené soubory vznikají před materializací vydání,
+Git zápis nadále řídí existující journal/CAS; po commitu se obnoví index/receipt.
+Provider prepared/unknown reconciliation neměníme a nepřidáváme samostatný
+upload. Aktualizace konfigurace, JSON, CSS a JavaScriptu v již otevřeném browseru
+není atomická. Neúspěšné ověření konfigurace je viditelné a zachová dosavadní
+mapování, obsah se dál pokusí obnovit; neúspěšná výměna skriptu ponechá původní
+runtime. Konkrétní chování a omezení popisuje [knihovna](../publication-shared-content.md).
+
 ### Pozorování staršího deploymentu po změně draftu
 
 Read-only reconciliation původního `dispatching/unknown` běhu nesmí vyžadovat

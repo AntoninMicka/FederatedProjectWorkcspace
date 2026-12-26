@@ -24,7 +24,8 @@ V Projekt → Výstupy → Webové stránky otevřete **Sdílená knihovna**:
    Interní Git audit se zachovává v obou případech.
 4. Na vybrané stránce nastavte hlavičku, zápatí, logo a případně několik
    seznamů. Přehled prvku ukazuje používající domény. Nastavení se ukládá
-   samostatně; změna použití vyžaduje publikování příslušné stránky.
+   samostatně; na stránkách s novým runtime se změna použití zveřejní
+   publikováním knihovny.
 5. Otevřete doménu knihovny a použijte **Publikovat**. Existující workflow
    připraví přesné vydání a vyžádá jedno potvrzení. Ostatní publikované weby
    zachová z aktivního vydání, včetně jejich HTML. Uložení návrhu samo
@@ -52,7 +53,7 @@ bez credentials, a desetisekundový timeout; opožděná starší odpověď nesm
 přepsat novější. Při selhání ukáže nedostupnost a odstraní předchozí obsah.
 Bez JavaScriptu zůstává informace o načítání; offline kopie se nedodává.
 
-Worker pro adresy `latest.json` a `/layout.css` přidává `Cache-Control: no-store`, veřejné CORS
+Worker pro adresy `latest.json`, `/bindings.json`, `/runtime.js` a `/layout.css` přidává `Cache-Control: no-store`, veřejné CORS
 bez credentials a `nosniff`. Ostatní soubory včetně obrazů zachovávají stávající
 obsluhu. PNG mají adresy odvozené od hashe přesných bajtů. Loader používá DOM
 API a textContent; odkazy přijímají pouze HTTPS bez přihlašovacích údajů.
@@ -145,18 +146,32 @@ Generický renderer zachová již bezpečně vyrenderovaný obsah `<main>` a vlo
 jej do společné struktury. Markdown, galerie a seznamy dál zpracovává stávající
 reviewovaný modul; nevzniká druhý Markdown renderer. Původní šablony a artefakty
 se nepřepisují. Generický vzhled se při publikování zvolené domény uplatní také
-na původní prezentační web, pokud je pro celek zapnutý. Změnu struktury nebo
-přiřazení je nutné poprvé publikovat na každém dotčeném webu. Potom změna
-sdíleného obsahu a generovaného seznamu vyžaduje publikovat jen knihovnu;
+na původní prezentační web, pokud je pro celek zapnutý. Přechod na generický
+layout a nový runtime je nutné jednou publikovat na každém dotčeném webu. Potom změna sdíleného obsahu, přiřazení, generovaného
+seznamu, společného CSS a runtime vyžaduje publikovat jen knihovnu;
 HTML ostatních domén zůstává stejné.
 
-Veřejné generické stránky odkazují na společný `styles/<sha256>.css` knihovny
-přes relativní cestu na hostname stránky. HTML tak používá přesnou verzi stylů,
-se kterou vzniklo. Nové CSS se přibalí i při samostatném publikování stránky;
-starší verze potřebné pro jiné weby zůstávají dostupné. Starý `/layout.css`
-zůstává pro již publikované starší stránky. Soukromý náhled i náhled přesného
-vydání používají uložené CSS bez externí sítě. Aktualizace vzhledu vyžaduje nové
-vydání příslušné stránky; živé JSON artefakty se dál načítají v nejnovější verzi.
+Veřejné generické stránky uchovávají `styles/<sha256>.css` jako počáteční
+záložní styl a za ním načítají aktuální `/layout.css`. Společný `/runtime.js`
+načítá `/bindings.json` s mapováním slotů pro daný hostname a revizemi CSS a
+runtime. Změna mapování přestaví pouze společné prvky, vlastní `<main>` stránky
+zůstává zachovaný. Prázdný slot potlačí prvek i po vydání stránky.
+
+Při otevření, návratu z browser cache, návratu do viditelné záložky a každých
+60 sekund ve viditelné stránce se načte aktuální konfigurace a obsah s
+`no-store`. Změna revize CSS obnoví odkaz na styl; změna revize runtime načte
+nový společný skript a ukončí timer a listenery předchozího runtime. Samotné
+neúspěšné načtení nového skriptu ponechá dosavadní runtime schopný dalšího
+pokusu. Neověřená konfigurace vyvolá viditelné upozornění; neplatná konfigurace
+nepřepíše dosavadní mapování. Přepnutí všech souborů v otevřené stránce není
+atomické. Bez JavaScriptu zůstává informace o načítání společného obsahu.
+
+Nový runtime vyžaduje jednorázové publikování knihovny a poté každé používající
+stránky. Příprava stránky odmítne baseline bez runtime, konfigurace a CSS s
+pokynem nejprve publikovat knihovnu. Starší již vydaná HTML se automaticky
+nepřepisují; stále používají svou původní logiku. Soukromý náhled i náhled
+přesného vydání používají uložené CSS a obsah bez externí sítě a bez spuštění
+runtime. Pozdější vydání knihovny zachovává starší hashované CSS.
 
 Nová pole používají stejný nativní `shared/configure` zápis, expected HEAD,
 Workspace journal a recovery. Generovaný seznam ani CSS nemají samostatný
@@ -198,21 +213,21 @@ samostatnou položkou; renderer nevymýšlí odkaz ani neodhaduje registrovateln
 doménu. Každý uzel zachovává odkaz, název, hostname a popis. Strom používá
 sémantické vnořené seznamy označené „Hlavní domény“ a „Poddomény“.
 Statický náhled i dynamický loader používají totožná pravidla. Veřejný JSON
-zůstává plochý a kompatibilní; ostatní sdílené seznamy se tím nemění. Změna
-vyžaduje nové publikování používající stránky, která obsahuje loader a odkaz
-na odpovídající verzi CSS. Zápisové a recovery hranice se nemění.
+zůstává plochý a kompatibilní; ostatní sdílené seznamy se tím nemění.
+Na stránkách s novým runtime změna vyžaduje publikovat pouze knihovnu; starší inline loader potřebuje jednorázový
+přechod na nový runtime. Zápisové a recovery hranice se nemění.
 
-Veřejné generické stránky používají pro styly a runtime JSON relativní adresy
-`/_shared/<content-host>/styles/<sha256>.css` a
-`/_shared/<content-host>/artifacts/<uuid>/latest.json`. Worker je mapuje na stejné
+Veřejné stránky používají relativní prefix `/_shared/<content-host>/` pro
+`styles/<sha256>.css`, `layout.css`, `runtime.js`, `bindings.json` a
+`artifacts/<uuid>/latest.json`. Worker je mapuje na stejné
 soubory knihovny ve svém asset bindingu; neprovádí síťový fetch na obsahovou
 doménu a nevytváří druhou kopii obsahu. Změna vydané knihovny se proto projeví
 stejně jako dříve, bez závislosti stránky na DNS cache jiné poddomény. Kanonické
 adresy na `content` zůstávají dostupné pro přímé použití a zachovávají veřejné
 CORS. Logo z kanonického JSON se při načtení přepíše na stejnou interní cestu.
 
-Přístup je omezen na hostnames přesného vydání a na CSS layoutu, runtime JSON
-prvků a obrazové PNG soubory pojmenované hashem. Jiný hostname, další cesta či
+Přístup je omezen na hostnames přesného vydání a na CSS layoutu, společný
+runtime, konfiguraci, runtime JSON prvků a obrazové PNG soubory pojmenované hashem. Jiný hostname, další cesta či
 index jiného webu se touto cestou nezpřístupňuje. Request z neznámého hostname
 je nadále odmítnut. Náhledy rozumějí kanonickým i relativním adresám a zobrazují
 přesné soubory vydání bez externí sítě.
