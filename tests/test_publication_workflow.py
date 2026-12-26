@@ -54,6 +54,16 @@ class PublicationWorkflowTests(unittest.TestCase):
         with self.assertRaises(ValidationError):self.flow.confirm(confirm)
         self.assertFalse(any(c[0]=='deploy' for c in self.transport.calls))
 
+    def test_stale_editor_preparation_explains_reload_without_disclosing_head(self):
+        from spikes.publication_workflow import publication_error
+        self.cms.deployment_configure(dict(portal_id='main',provider='cloudflare',account_id='a'*32,worker_name='publication',api_token='x'*32))
+        old=self.head();self.save(title='Changed in another window')
+        request=dict(project_id=self.pid,site_set_id=self.sid,operation_id=str(uuid4()),expected_head=old,hostname='proofofidea.cz')
+        with self.assertRaises(ValidationError) as error:PublicationWorkflow(self.service).prepare(request)
+        message=publication_error(error.exception)
+        self.assertEqual(message['diagnostic'],'draft-changed');self.assertIn('načtěte',message['error']);self.assertNotIn(old,message['error'])
+        self.assertFalse(any(c[0]=='deploy' for c in self.transport.calls))
+
     def test_changed_provider_does_not_grant_public_approval(self):
         _,_,confirm=self.prepare();self.transport.provider['version_id']='some-other-version'
         with self.assertRaises(ValidationError):self.flow.confirm(confirm)

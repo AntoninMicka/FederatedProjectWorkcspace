@@ -86,3 +86,11 @@ projektový Git tuto provozní autoritu nenahrazuje.
 
 Technické hranice a důkazy viz [kontrakt](publication-model-a-contract.md)
 a [ADR 0091](adr/0091-project-publication-model-a.md).
+
+
+## Hromadná správa
+
+Záložka **Hromadné akce** nabízí výběr více webů a knihovny, kontrolu proti
+aktivnímu vydání a společnou aktualizaci s jedním potvrzením. Nevybrané weby
+převezme ze současné publikace. Postup a stav ověření:
+[hromadná kontrola a aktualizace](publication-bulk-actions.md).
