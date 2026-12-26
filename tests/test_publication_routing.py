@@ -9,6 +9,7 @@ import unittest
 from uuid import uuid4
 
 from spikes.metadata import ValidationError
+from spikes.publication_pages import PublicationPages
 from spikes.publication_routing import address, scope_hosts, ROUTES_SCHEMA
 from spikes.publication_shared import SharedContent, directory_parents
 from tests import test_publication_pages as fixtures
@@ -55,6 +56,14 @@ class PageRoutingTests(unittest.TestCase):
         self.assertIn('data:image/png;base64,',preview['html'])
         self.assertIn('shared-layout',preview['html'])
         self.assertNotIn('.fpw.invalid',preview['html'])
+        # A stylesheet on the shared host must not change the page asset base.
+        html=PublicationPages._combined({
+            'page.example/nested/index.html':b'<html><head><link href="https://content.example/layout.css"></head><body><h1>Gallery</h1><img src="assets/image.png"></body></html>',
+            'page.example/nested/assets/image.png':b'image-bytes',
+            'content.example/layout.css':b'body{color:red}',
+        },'candidate','page.example','/nested/')
+        self.assertIn('src="data:image/png;base64,',html)
+        self.assertNotIn('src="assets/',html)
         alias=self.service.preview(self.pid,self.sid,'another.example')
         self.assertIn('PUBLIC_CANDIDATE',alias['html'])
         urls=[i['url'] for i in SharedContent(self.service).list(self.pid,self.sid)['generated_items'][1]['payload']['items']]
@@ -150,6 +159,33 @@ class PageRoutingTests(unittest.TestCase):
         with self.assertRaises(CloudflareUnknown):flow.confirm(confirm)
         self.assertEqual(flow.status(confirm)['state'],'completed')
         self.assertEqual(sum(call[0]=='deploy' for call in self.transport.calls),2)
+
+    def test_move_reuses_only_derived_pngs_without_copying_or_reclassifying_sources(self):
+        page,_=self.page();self.page(True)
+        self.pages.save(dict(page,expected_head=self.head(),operation_id=str(uuid4()),page_id=str(uuid4()),slug='other-copy',hostname='b.example'))
+        source_id=page['images'][0]['artifact_id']
+        def generate():
+            preview=self.service.preview(self.pid,self.sid,'proofofidea.cz')
+            result=self.service.generate(dict(project_id=self.pid,site_set_id=self.sid,expected_head=self.head(),
+                operation_id=str(uuid4()),input_digest=preview['input_digest'],approved=True))
+            return next(r for r in result['records'] if r['schema']=='fpw-publication-release-v1')
+        original=generate()
+        old_image_id=min(aid for path,aid in original['asset_ids'].items() if path.endswith('.png'))
+        self.assertNotEqual(old_image_id,source_id)
+        old_png_paths={p for p in self.service._snapshot(self.pid)[2] if p.endswith('.png')}
+        for path in ('/first/','/second/'):
+            old_page=self.service._snapshot(self.pid)[4][page['page_id']]
+            self.move(page,path=path,aliases=old_page.get('aliases',[]))
+            release=generate();state=self.service._snapshot(self.pid)
+            image_ids={aid for name,aid in release['asset_ids'].items() if name.startswith('proofofidea.cz/') and name.endswith('.png')}
+            self.assertEqual(image_ids,{old_image_id})
+            self.assertEqual(generate(),release,'Another build must preserve the exact immutable asset map')
+            self.assertEqual({p for p in state[2] if p.endswith('.png')},old_png_paths)
+            self.assertEqual(state[3][source_id]['privacy'],'project')
+            self.assertEqual(state[4][original['id']],original)
+            self.service.approve(dict(project_id=self.pid,site_set_id=self.sid,expected_head=self.head(),operation_id=str(uuid4()),
+                release_artifact_id=release['id'],release_id=release['release_id'],approved=True))
+            self.assertEqual(self.service._snapshot(self.pid)[3][source_id]['privacy'],'project')
 
 
 class RoutingHelpersTests(unittest.TestCase):

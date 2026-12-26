@@ -103,6 +103,24 @@ Vypnutí zachování původní adresy samo nestáhne dříve zveřejněný obsah
 U starého vydání bez routovacích map zachovejte alias, nebo původní hostname
 vyřešte samostatnou výměnou či odstraněním jeho veřejného obsahu.
 
+## Opětovné použití obrázků při přesunu
+
+Při změně adresy generátor využije stejná PNG již uložená jako odvozené
+assety předchozích vydání téhož celku. Ověří přesný obsah, SHA-256 a vhodné
+soukromí. Původní zdroje se za výstupní assety nezaměňují a jejich metadata
+se nemění. Existující soubor se nekopíruje pod další UUID jen kvůli nové
+cestě v manifestu. Všechny výsledné URL mají vlastní položku manifestu,
+každá však může odkazovat na tentýž ověřený odvozený asset.
+
+To zabraňuje překročení limitu projektového snapshotu při konsolidaci galerií.
+Starší vydání a jejich asset mapy zůstávají beze změny. Nové mapování se ukládá
+ve stejné native transakci; nevzniká nový writer ani úložiště. Připravené
+lokální generování po neúspěšném zápisu lze dokončit stejným operation ID.
+Opakované generování téhož vydání zachovává jeho původní mapu assetů.
+
+Inertní náhled zachovává základní cestu galerie i při vložení CSS ze společné
+domény; adresa stylu nesmí přepsat cestu použitou pro vložení PNG.
+
 ## Reuse a crash boundaries
 
 Reuse: `PublicationPages`, `ProjectPublications._write`, `Workspace.transact`,
@@ -131,7 +149,7 @@ a unknown bez opakovaného dispatch. Node.js test vykonává Worker pro redirect
 query, GET/HEAD a 404. Browser testy používají skutečné desktopové a ověřené
 webové API. Výsledky posledního běhu jsou uvedené v závěrečném review.
 
-### Lokální výsledek 26. 12. 2026
+### Úplné ověření původního routování — 26. 12. 2026
 
 Úplná sada: **2 855 testů, 74 přeskočených, bez chyb**. Izolované CI shardy
 pokrývají všech 268 top-level modulů právě jednou; po opravě mocku chybějící
@@ -140,3 +158,17 @@ se zmrazeným seznamem modulů. Produkční kód se při tomto opakování nemě
 Prošel také samostatný lokální smoke nad skutečným rendererem pro vnořený
 candidate, galerii, původní hostname alias a oddělený vnořený hold náhled.
 Živé DNS/TLS ani publikace skutečných přesunů nebyly provedené.
+
+Navazující oprava reuse PNG vznikla při skutečné konsolidaci Proof of Idea:
+původní snapshot měl přibližně 52 MiB a kopie obrázků pod novými adresami by
+přidaly dalších 18 MiB. Po reuse vzniklo místní vydání při velikosti projektu
+52,63 MiB. Původní zdroje se nemazaly ani nereklasifikovaly. Výše uvedená úplná
+sada předcházela této opravě; její cílené ověření a kontrola stránek jsou
+součástí samostatného předání obsahové revize.
+
+Obsahová revize ověřila všech 16 stránek (15 aktualizovaných kandidátů,
+CLOCK beze změny v hold), 139 interních odkazů, 19 Worker rout a 32 kontrol
+v prohlížeči při šířkách 1440 a 390 px. Veřejné schválení, deploy a DNS
+neproběhly. Dva odkazy Printables zůstávají externě neověřené.
+Z 42 cílených backendových testů prošlo 41 ve společném běhu; nový test
+náhledu po doplnění chybějícího importu prošel samostatným opakováním.
