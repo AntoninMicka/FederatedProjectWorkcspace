@@ -10,6 +10,52 @@ from spikes.publication_cloudflare import WORKER_SCRIPT
 
 @require_browser
 class PublicationAnalyticsBrowserTests(unittest.TestCase):
+    def test_cloudflare_is_default_and_native_details_export_and_failure_use_real_api(self):
+        from tests.test_publication_native_analytics import NativeAnalyticsTests
+        fixture=NativeAnalyticsTests();fixture.setUp();self.addCleanup(fixture.doCleanups)
+        with BrowserPage(node=fixture.f.node) as page:
+            page.server.publication_cms=fixture.f.cms
+            page.wait_idle();page.evaluate('openRegisteredProject('+json.dumps(fixture.f.pid)+')');page.wait_idle()
+            page.click('#presentations-tab');page.wait_idle();page.click('#sidebar-websites-open')
+            page.wait_js('Boolean(publicationContext?.site)','site set loaded')
+            page.click('[data-publication-view="analytics"]')
+            page.wait_js("document.querySelector('#publication-analytics-summary').textContent.includes('Návštěvy: 8')",'native report loaded')
+            self.assertEqual(page.evaluate('analyticsSource()'),'cloudflare')
+            self.assertTrue(page.evaluate("analyticsEl('settings').hidden"))
+            self.assertNotIn('potvrzenou publikací',page.text('#publication-analytics-status'))
+            self.assertIn('UTC',page.text('#publication-analytics-summary'))
+            self.assertEqual(page.evaluate("analyticsEl('tables').querySelectorAll('table').length"),6)
+            self.assertIn('CZ',page.text('#publication-analytics-tables'))
+            self.assertIn('desktop',page.text('#publication-analytics-tables'))
+            export=page.evaluate("publicationRequest('analytics/export',analyticsRequest())")
+            self.assertIn('cloudflare,UTC,countries',export['csv'])
+            page.evaluate("analyticsEl('source').value='d1';analyticsLoad()")
+            self.assertIn('Měření není připojené',page.text('#publication-analytics-status'))
+            self.assertTrue(page.evaluate("analyticsEl('settings').hidden===false"))
+            fixture.transport.fail=True
+            page.evaluate("analyticsEl('source').value='cloudflare';analyticsLoad()")
+            self.assertEqual(page.text('#publication-analytics-summary'),'')
+            self.assertEqual(page.text('#publication-analytics-tables'),'')
+            self.assertTrue(page.evaluate("analyticsEl('export').disabled"))
+            self.assertIn('Account Analytics Read',page.text('#publication-analytics-status'))
+            self.assertEqual(page.exceptions,[])
+
+    def test_delayed_native_report_cannot_replace_the_newly_selected_d1_report(self):
+        with BrowserPage() as page:
+            page.wait_idle()
+            page.evaluate("""(()=>{activeProject={id:'analytics-project',head:'head'};publicationContext={pid:'analytics-project',site:{id:'analytics-site'},status:{can_deploy:false,can_approve:false}};
+            window.nativeRelease=null;window.publicationRequest=async(action,request)=>{
+              if(action==='analytics/status')return {hosts:['page.test'],enabled_hosts:[],database_id:null};
+              if(request.source==='cloudflare')return new Promise(resolve=>nativeRelease=()=>resolve({state:'empty',timezone:'UTC',totals:{visits:0,pageviews:0},daily:[],domains:[],pages:[]}));
+              return {state:'unconfigured'};
+            };window.firstNativeLoad=analyticsLoad();})()""")
+            page.wait_js('Boolean(nativeRelease)','native report delayed')
+            page.evaluate("analyticsEl('source').value='d1';analyticsLoad()")
+            page.evaluate('nativeRelease();firstNativeLoad')
+            self.assertIn('Měření není připojené',page.text('#publication-analytics-status'))
+            self.assertTrue(page.evaluate("analyticsEl('export').disabled"))
+            self.assertEqual(page.text('#publication-analytics-summary'),'')
+
     def test_native_workspace_configuration_report_and_export_use_project_scoped_api(self):
         from tests.test_publication_analytics import PublicationAnalyticsTests
         fixture=PublicationAnalyticsTests();fixture.setUp()
@@ -22,6 +68,8 @@ class PublicationAnalyticsBrowserTests(unittest.TestCase):
                 page.wait_js('Boolean(publicationContext?.site)','site set loaded')
                 page.click('[data-publication-view="analytics"]')
                 page.wait_js("Boolean(publicationContext?.analyticsStatus)",'analytics settings loaded')
+                page.evaluate("analyticsEl('source').value='d1';analyticsLoad()")
+                page.wait_idle()
                 page.fill('#publication-analytics-database',fixture.database)
                 page.evaluate("document.querySelector('#publication-analytics-enabled').options[0].selected=true")
                 page.click('#publication-analytics-configure')
@@ -91,7 +139,7 @@ const response=await worker.fetch(new Request('https://page.test/',{headers:{'If
         with BrowserPage() as page:
             page.wait_idle()
             page.evaluate("(()=>{activeProject={id:'analytics-project',head:'head'};publicationContext={pid:'analytics-project',site:{id:'analytics-site'},status:{can_deploy:false,can_approve:false}};window.analyticsFail=false;window.publicationRequest=async(action,request)=>action==='analytics/status'?{state:'configured',hosts:['page.test'],enabled_hosts:['page.test'],database_id:'id',revision:'r'}:analyticsFail?{state:'unavailable',totals:null,daily:[],domains:[],pages:[]}:{state:'current',timezone:'Europe/Prague',totals:{visits:2,pageviews:3},daily:[{day:'2026-12-01',visits:2,pageviews:3}],domains:[{hostname:'page.test',visits:2,pageviews:3}],pages:[{hostname:'page.test',path:'/',pageviews:3,visits:0}]};})()")
-            page.evaluate('analyticsLoad()')
+            page.evaluate("analyticsEl('source').value='d1';analyticsLoad()")
             self.assertIn('Relace: 2',page.text('#publication-analytics-summary'))
             self.assertEqual(page.evaluate("document.querySelector('#publication-analytics-tables').querySelectorAll('table').length"),3)
             page.evaluate('analyticsFail=true;analyticsReport()')

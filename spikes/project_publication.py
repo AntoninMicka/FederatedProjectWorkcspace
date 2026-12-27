@@ -353,21 +353,23 @@ class ProjectPublications:
             require(len(snapshot['routing_hostnames'])<=32,'A release supports at most 32 domains')
             snapshot['routing_sha256']=self.cms._routing_inputs(snapshot)
         if publication_scope is not None:
-            require(isinstance(publication_scope,dict) and set(publication_scope)=={'hostname','baseline_release_id'},
-                    'Invalid single-domain publication scope')
-            host=publication_scope['hostname']
-            require(host in self.cms._hostnames(snapshot), 'Selected publication domain is unavailable')
+            require(isinstance(publication_scope,dict) and set(publication_scope) in ({'hostname','baseline_release_id'},{'hostnames','baseline_release_id'}),
+                    'Invalid publication scope')
+            selected=publication_scope.get('hostnames',[publication_scope.get('hostname')])
+            require(isinstance(selected,list) and 0<len(selected)<=32 and all(isinstance(h,str) and h in self.cms._hostnames(snapshot) for h in selected)
+                    and len(selected)==len(set(selected)), 'Selected publication domain is unavailable')
+            selected=set(selected)
             snapshot['draft_routing_hostnames']=self.cms._hostnames(snapshot)
             baseline=publication_scope['baseline_release_id']
             old=releases.verify(self.cms._root()/'publication-releases'/baseline,baseline) if baseline else None
-            if shared and host!=shared['hostname']:
-                required={shared['hostname']+'/artifacts/'+aid+'/latest.json' for ids in shared['bindings'].get(host,{}).values() for aid in ids}
-                if host in shared['bindings']:
+            if shared and shared['hostname'] not in selected:
+                required={shared['hostname']+'/artifacts/'+aid+'/latest.json' for host in selected for ids in shared['bindings'].get(host,{}).values() for aid in ids}
+                if selected.intersection(shared['bindings']):
                     required.update(shared['hostname']+'/'+name for name in ('runtime.js','bindings.json','layout.css'))
                 available={asset['path'] for asset in old.manifest['assets']} if old else set()
                 require(required<=available,'Publish the shared library before pages that depend on it')
             snapshot['publication_scope']=dict(publication_scope,baseline_manifest=old.manifest if old else None)
-            snapshot['routing_hostnames']=sorted({host}|(set(old.manifest['hostnames']) if old else set()))
+            snapshot['routing_hostnames']=sorted(selected|(set(old.manifest['hostnames']) if old else set()))
             snapshot['routing_sha256']=self.cms._routing_inputs(snapshot)
         require(len(releases.encoded(snapshot)) <= MAX_FILE, 'Publication input snapshot exceeds project limits')
         return state, site, snapshot, releases.digest(releases.encoded(snapshot)), heads
@@ -442,26 +444,26 @@ class ProjectPublications:
                 SharedContent(self).render(output,snapshot)
                 if 'publication_scope' in snapshot:
                     import shutil
-                    scope=snapshot['publication_scope']; host=scope['hostname']
-                    require((output/host/'index.html').is_file(), 'Selected domain was not rendered')
+                    scope=snapshot['publication_scope']; selected=set(scope.get('hostnames',[scope.get('hostname')]))
+                    require(all((output/host/'index.html').is_file() for host in selected), 'Selected domain was not rendered')
                     dependencies={}
                     shared=snapshot.get('shared_content')
-                    if shared and shared.get('layout')=='generic' and host!=shared['hostname'] and host in shared['bindings']:
+                    if shared and shared.get('layout')=='generic' and shared['hostname'] not in selected and selected.intersection(shared['bindings']):
                         from spikes.publication_shared import layout_asset
                         path=shared['hostname']+'/'+layout_asset()
                         dependencies[path]=(output/path).read_bytes()
                     for entry in output.iterdir():
-                        if entry.name!=host:
+                        if entry.name not in selected:
                             require(entry.is_dir() and not entry.is_symlink(),'Unsafe generated domain')
                             shutil.rmtree(entry)
                     if scope['baseline_release_id']:
                         old=releases.verify(self.cms._root()/'publication-releases'/scope['baseline_release_id'],scope['baseline_release_id'])
                         require(old.manifest==scope['baseline_manifest'],'Published baseline changed')
                         for path,raw in old.contents:
-                            if path.split('/')[0]==host:
+                            if path.split('/')[0] in selected:
                                 # Other published pages can still depend on an
                                 # older immutable stylesheet from this library.
-                                if shared and host==shared['hostname'] and re.fullmatch(re.escape(host)+r'/styles/[0-9a-f]{64}\.css',path):
+                                if shared and path.split('/')[0]==shared['hostname'] and re.fullmatch(re.escape(shared['hostname'])+r'/styles/[0-9a-f]{64}\.css',path):
                                     require(path.rsplit('/',1)[1]==releases.digest(raw)+'.css','Invalid shared stylesheet identity')
                                 else:continue
                             destination=output/path;destination.parent.mkdir(parents=True,exist_ok=True);destination.write_bytes(raw)
@@ -526,11 +528,11 @@ class ProjectPublications:
         require(current.get('portfolio_projection')==inputs.get('portfolio_projection') and current.get('portfolio_asset_pins')==inputs.get('portfolio_asset_pins') and current['context'].get('editorial_pages')==context.get('editorial_pages') and self.cms._hostnames(current)==inputs.get('draft_routing_hostnames',self.cms._hostnames(inputs)),'Editorial pages, images or list rules changed after generation')
         require(current.get('shared_content')==inputs.get('shared_content'),'Shared library changed after generation')
         if 'publication_scope' in inputs:
-            scope=inputs['publication_scope'];baseline=scope['baseline_manifest'];host=scope['hostname']
-            preserved=[a for a in release['manifest']['assets'] if a['path'].split('/')[0]!=host]
-            expected=[] if baseline is None else [a for a in baseline['assets'] if a['path'].split('/')[0]!=host]
+            scope=inputs['publication_scope'];baseline=scope['baseline_manifest'];selected=set(scope.get('hostnames',[scope.get('hostname')]))
+            preserved=[a for a in release['manifest']['assets'] if a['path'].split('/')[0] not in selected]
+            expected=[] if baseline is None else [a for a in baseline['assets'] if a['path'].split('/')[0] not in selected]
             shared=inputs.get('shared_content')
-            if shared and shared.get('layout')=='generic' and host!=shared['hostname'] and host in shared['bindings']:
+            if shared and shared.get('layout')=='generic' and shared['hostname'] not in selected and selected.intersection(shared['bindings']):
                 from spikes.publication_shared import LAYOUT_CSS,layout_asset
                 dependency=shared['hostname']+'/'+layout_asset()
                 if not any(a['path']==dependency for a in expected):

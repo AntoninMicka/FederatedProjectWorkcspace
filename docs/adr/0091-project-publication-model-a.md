@@ -401,3 +401,36 @@ může vést k duplicitě při pozdějším novém otevření; nejde o exactly-o
 unikátní osoby. Nedostupnost statistik není nula a místní nastavení není důkaz
 veřejného zapnutí. Rozsah, zřízení, privacy, cache a ověření popisuje
 [návštěvnost](../publication-analytics.md).
+
+
+### Hromadné akce nad jedním přesným vydáním
+
+Přímé zadání uživatele doplňuje hromadnou kontrolu a aktualizaci webů. Nová
+varianta `publication_scope.hostnames` připíná explicitní neprázdný výběr
+nejvýše 32 veřejných domén a stejný baseline manifest; původní varianta
+`hostname` zůstává podporovaná. Jedna dávka se sestaví a schválí jako jeden
+release s jedním deploymentem, nikoli jako sekvence měnících se baseline.
+Stránky a společnou knihovnu lze sestavit současně. Nevybrané soubory se
+ověřují proti baseline se stejnou úzkou CSS výjimkou jako u jediné domény.
+
+Kontrola pouze čte provider, renderuje do dočasného adresáře a porovnává
+soubory. Neshoda zdroje/provideru během kontroly nedává current výsledek.
+Revize čtené inventury neobchází CAS starého rozpracovaného editoru.
+
+Crash boundaries beze změny: společná příprava má stejný Git journal, build
+receipt a úplný manifest. Recovery opakuje původní operation ID a přesný
+výběr; nejasný provider dispatch se nereplikovává. Čtení status může uložit
+pozorovanou shodu do existujícího deployment journalu, nikoli spustit upload.
+Rozsah a lokální důkazy: [hromadné akce](../publication-bulk-actions.md).
+
+### Nativní čtení Cloudflare Web Analytics (26. 12. 2026)
+
+Na přímé zadání uživatele přehled návštěvnosti rozlišuje nativní Web Analytics
+od dosavadního D1 sběru. Výchozí nativní zdroj pouze čte GraphQL dataset;
+využívá existující provider credentials, projektovou autorizaci a přiřazený
+publikační cíl. Filtr je průnik projektových a přiřazených hostnames.
+Změna připojení/rozsahu během dotazu zneplatní výsledek. Nezakládá se nová
+persistentní vrstva, collector ani veřejné oprávnění; crash/recovery hranice
+publikace a D1 konfigurace zůstávají beze změny. UTC, možné vzorkování,
+provider limity a zkrácené top seznamy jsou explicitní metadata přehledu.
+Podrobnosti: [návštěvnost](../publication-analytics.md).
