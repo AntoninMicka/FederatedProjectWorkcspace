@@ -1,0 +1,312 @@
+<!--
+SPDX-FileCopyrightText: 2026 Antonín Mička
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# Audit blokování, odezvy a spolupráce uzlů — 27. 12. 2026
+
+Kopie nálezů uložených jako dávky AUDIT-B8 až AUDIT-B13 pod milníkem AUDIT-M1
+v kanonickém projektu Workspace `c898b941-8eb0-4406-8dad-6e2b96c06d59`.
+**Aktuální stav a rozsah úkolů určuje Workspace.** Tento soubor zachycuje audit
+k uvedenému datu a není druhým plánem.
+
+Auditovaný zdroj: `feature/publication-architecture-consolidation`, HEAD `3fac908`.
+Audit nezměnil implementaci ani data projektů.
+
+## Závěr
+
+Hlavní příčinou není počet zámků, ale opakovaná práce pod nimi. Program stále
+dokola ověřuje neměnné Git commity, drží u toho zámky a ostatní požadavky po
+100 ms odmítá. Předchozí nápravy rozdělovaly zámky, ale cenu práce pod nimi nesnížily.
+
+## Jak se měřilo
+
+- Běžící desktop se pozoroval jen přes `/proc` a dvanácti požadavky GET na
+  neexistující adresu.
+- Cena operací se měřila na dočasných kopiích projektů `proof-of-idea`
+  (2528 souborů, 214 MB) a `pokus` (160 souborů, 2,2 MB). Kopie jsou smazané.
+- Kolize linek se ověřily skutečnou vstupní vrstvou HTTP s uměle zdrženou obsluhou.
+- Chování opakovaných pokusů federace se ověřilo izolovaným testem s náhradní chybou.
+- Vlákna patří k publikaci, monitoringu a IDE podle jména, periody a sledu volání
+  Gitu. Profiler se k běžícímu procesu nepřipojoval.
+
+| Měření | Hodnota |
+|---|---|
+| CPU desktopu během publikační práce | asi 85 % jádra |
+| Paměť desktopu | až 3,2 GB |
+| CPU v klidnější chvíli | zhruba 45 % jádra |
+| Podprocesy | 2914 za 60 s |
+| Plné načtení publikačního stavu `proof-of-idea` | asi 5,8 s (součet částí) |
+| Otevření projektu `proof-of-idea` bez cache / z cache | 2,96 s / 0,04 s |
+| `validate_git` projektu `pokus` | 1,36 s, 121 volání Gitu |
+| Odpověď živého serveru na neexistující adresu | 1 až 15 ms |
+
+Rozklad publikačního načtení:
+
+| Část | Čas | Volání Gitu |
+|---|---:|---:|
+| Načtení souborů | 0,69 s | 2 |
+| `validate_snapshot` | 1,89 s | 0 |
+| `publication_schema.records` | 1,77 s | 0 |
+| `_known` | 0,92 s | 275 |
+| `_trusted` | 0,51 s | 294 |
+
+Kolize linek (držená operace, souběžný požadavek jiného projektu):
+
+| Držená operace | 503 | 200 |
+|---|---|---|
+| `project-publication/status` | sdílení, vztahy, `publish/status`, `publish/cancel` | otevření projektu, diagnostika |
+| `administration` | založení projektu, vyhledávání, autonomie, koš | `chat/status` |
+| `monitoring/save` | `monitoring/view`, `monitoring/blocks` | — |
+| `ide-bridge/connections` | `ide-bridge/status` po 2 s | `ide-queue/publish` po 0,8 s |
+| čtyři dlouhé operace | otevření projektu, telemetrie, `content-state`, `content-sync` | diagnostika |
+
+## Nálezy a úkoly
+
+Pořadí odpovídá doporučenému postupu.
+
+
+### AUDIT-B8 — Levné opakované čtení neměnných commitů
+
+- **Závisí na:** AUDIT-B7
+- **Priorita:** P0; začít touto dávkou, přináší největší úlevu bez změny formátu dat.
+- **Problém:** Program stále dokola načítá a ověřuje stejné neměnné commity, často pod zámkem. Dosavadní nápravy zámky dělily, ale cenu práce pod nimi nesnížily.
+- **Naměřeno:** Desktop během publikační práce asi 85 % jádra, paměť až 3,2 GB a asi 50 podprocesů za sekundu (2914 za 60 s). V klidnější chvíli zhruba 45 % jádra.
+- **Rozsah:** Společná cache ověřených commitů, publikační snapshot, monitoring naprázdno, dotaz IDE a výkonnostní regrese. Jedna feature větev z aktuálního `develop`, jeden PR.
+
+#### AUDIT-B8-T1 — Společná paměťová cache ověřených commitů
+
+- **Problém:** Každý spotřebitel znovu volá `Git.snapshot`, `validate_snapshot` a `reporting_schema.validate_git`, i když se HEAD nezměnil.
+- **Důkaz:** Projekt `proof-of-idea` (2528 souborů, 214 MB) stojí 0,69 s načtení a 1,89 s validace. Otevření z existující cache pohledu trvá 0,04 s proti 2,96 s bez ní.
+- **Náprava:** Omezená cache klíčovaná repozitářem, commitem a verzí validátorů. Souběžné dotazy na stejný commit čekají na jediný výpočet.
+- **Meze:** Ukládat odvozené entity a záznamy, ne trvale všechny bajty souborů; pevný strop paměti. Neukládat neúspěch ani výsledek autorizace.
+- **Zachovat:** Oprávnění, privacy, HEAD, větev a pending operace ověřovat živě před použitím i po něm. Cache není autorita a po restartu se staví znovu z Gitu.
+- **Reuse:** Vzor `_project_view_get` a `_project_view_put` a `snapshot_checkpoint` v `spikes/workspace.py`.
+- **Akceptace:** Druhé čtení téhož commitu nespustí plnou validaci; změna HEAD nikdy nevrátí starý stav jako aktuální; dva souběžní čtenáři způsobí jeden výpočet.
+
+#### AUDIT-B8-T2 — Zlevnit publikační snapshot a neopakovat ho v jedné fázi
+
+- **Závisí na:** AUDIT-B8-T1
+- **Problém:** `ProjectPublications._snapshot` drží sdílený zámek journalu přes načtení celého stromu, validaci i kontrolu historie, takže po tu dobu blokuje zápisy.
+- **Důkaz:** Součet částí je asi 5,8 s, z toho načtení 0,69 s, validace 1,89 s, záznamy 1,77 s, `_known` 0,92 s s 275 voláními `merge-base` a `_trusted` 0,51 s s 294 voláními Gitu.
+- **Důkaz opakování:** Sonda druhého auditu napočítala 7 plných snapshotů při přípravě a 28 při potvrzení. `_result` navíc volá `validate_snapshot` dvakrát nad stejnými soubory.
+- **Důkaz duplicity:** `publication_schema.records` znovu počítá otisky, které už spočítala validace; `build_manifest` stojí v každém průchodu asi 1,35 s v profilu.
+- **Náprava Git volání:** Předky ověřit jedním `rev-list` (0,92 s na 0,005 s) a důkazy jedním `cat-file --batch` (0,54 s na 0,04 s, shodný výsledek u všech 147 záznamů).
+- **Náprava rozsahu:** Pod zámkem připnout HEAD a důkazy z journalu, těžkou práci dělat mimo něj a na konci zopakovat kontrolu oprávnění, HEAD a pending. Jeden ověřený kontext na fázi a commit.
+- **Zachovat:** Přesné bajty, attested path, vazbu operace na commit a odmítnutí při chybějící historii. Po vlastním zápisu nebo změně oprávnění, bindingu či rendereru načíst kontext znovu.
+- **Zdroje:** `spikes/project_publication.py` (`_known`, `_trusted`, `_snapshot`, `_result`, `_inputs`), `spikes/publication_workflow.py`, `spikes/publication_bulk.py`.
+- **Akceptace:** Zápis do projektu projde během publikačního čtení; počet volání Gitu neroste s počtem záznamů; negativní testy důvěry a historie dál procházejí.
+
+#### AUDIT-B8-T3 — Monitoring nesmí v klidu znovu ověřovat historii
+
+- **Závisí na:** AUDIT-B8-T1
+- **Problém:** Vlákna `workspace-monitoring` a `workspace-rss-intake` se probouzejí každých 10 s a `_tick` volá `blocks.read`, tedy úplné ověření historie, i když se nic nezměnilo.
+- **Důkaz:** Každé vlákno trvale bere asi 10 % jádra. U projektu `pokus` stojí jedno `validate_git` 1,36 s a 121 volání Gitu.
+- **Příčina:** Zpracovací vazby nemají `next_due`, takže podmínka v `_tick` je u zapnuté vazby splněná vždy.
+- **Náprava:** Nejdřív levně z uložených vazeb a HEAD zjistit, zda nastal termín nebo změna. Další termín zpracování si pamatovat a definice číst z cache podle commitu.
+- **Zachovat:** Před síťovým účinkem znovu ověřit aktuální definici, souhlas a oprávnění k zápisu. Leases, neznámý výsledek a místní aktivace se nemění.
+- **Zdroje:** `spikes/composable_monitoring.py` (`tick`, `_tick`), `spikes/monitoring.py` (`tick_blocks`, `start`), `spikes/reporting.py` (`read_snapshot`).
+- **Akceptace:** Beze změny a bez termínu tick nespustí žádnou validaci historie; změna definice nebo příchod termínu se projeví nejpozději při dalším ticku.
+
+#### AUDIT-B8-T4 — Pravidelný dotaz IDE nesmí ověřovat všechny projekty
+
+- **Závisí na:** AUDIT-B8-T1
+- **Problém:** Rozšíření se ptá každých 10 s a `eligible_projects` pokaždé ověří všechny registrované projekty. Most používá `Projects(network=True)`, takže validuje už `catalog` a podruhé `committed_snapshot`.
+- **Důkaz:** Opakující se požadavky procházejí Git většiny z 13 projektů a stojí asi 2,4 s CPU každý. Přiřazení k IDE plyne ze shody periody a sledu volání s kódem.
+- **Náprava:** Odstranit dvojí validaci, použít cache podle commitu a při nezměněných HEAD, oprávněních a mapování vracet odpověď „beze změny“.
+- **Zachovat:** Role, členství, pravidlo local-only a odvolání připojení kontrolovat při každém dotazu.
+- **Kompatibilita:** Starší rozšíření musí dál dostat plnou odpověď; změnu protokolu verzovat podle kontraktu z AUDIT-B3.
+- **Zdroje:** `spikes/ide_bridge.py` (`eligible_projects`, `connection_exchange`), `spikes/projects.py` (`catalog`), `extensions/workspace-bridge/extension.js`.
+- **Akceptace:** Klidový dotaz nespustí plnou validaci žádného projektu; odebrání role se projeví při nejbližším dotazu.
+
+#### AUDIT-B8-T5 — Výkonnostní regrese na velkém projektu
+
+- **Závisí na:** AUDIT-B8-T2, AUDIT-B8-T3, AUDIT-B8-T4
+- **Problém:** 81 cílených testů souběhu prošlo (2 přeskočené), ale neměří cenu operací na velkém projektu, takže nálezy této dávky nezachytí.
+- **Výstup:** Generovaný anonymní projekt s asi 2500 soubory, 200 MB, 300 publikačními záznamy a delší historií. Měřit čas, CPU, paměť, počet volání Gitu a počet snapshotů.
+- **Navržené cíle:** Klid pod 3 % jádra a opakované čtení pod 100 ms. Cíle potvrdit při review podle skutečného baseline.
+- **Meze:** V CI hlídat hlavně počty volání a validací, protože čas závisí na stroji. Časy evidovat jako měření.
+- **Akceptace:** Test selže při návratu opakované validace nebo volání Gitu na každý záznam. Součástí předání je srovnání před a po na stejných datech.
+
+### AUDIT-B11 — Federace bez nekonečného opakování trvalých chyb
+
+- **Závisí na:** AUDIT-B8
+- **Priorita:** P1; malá dávka, provést před AUDIT-B9.
+- **Problém:** Trvalé chyby se automaticky zkoušejí znovu bez odstupu a uživatel nedostane jasný další krok.
+- **Stav:** 11 z 13 projektů bylo při auditu synchronizovaných, `proof-of-idea` měl chybu velikosti a `db791604` odmítnutí protistranou.
+
+#### AUDIT-B11-T1 — Odstup a zastavení pro všechny druhy chyb synchronizace
+
+- **Problém:** `run_automatic` volá `automatic_retry.failed` jen při zaneprázdnění a timeoutu. Obecná větev výjimek žádný odstup nenastaví.
+- **Důkaz:** V izolovaném testu se odmítnutí, chyba velikosti i odmítnuté spojení odeslaly v 5 z 5 kol. Zaneprázdnění se odeslalo jednou a dostalo odstup 60 s.
+- **Omezení důkazu:** Na živém uzlu se opakování v minutových oknech měření neobjevilo; jde o doložené chování kódu.
+- **Cena:** Příliš velký projekt před odmítnutím nejdřív přenese objekty a sestaví celý bundle; samotné sestavení trvalo 4,3 s a 121 MiB.
+- **Náprava:** Přechodné chyby odkládat s rostoucím odstupem. Trvalé chyby zastavit do změny HEAD, politiky, limitu nebo do ručního pokusu.
+- **UI:** Ukázat důvod, čas dalšího pokusu a možnost zkusit znovu.
+- **Zachovat:** Uloženou odchozí operaci a její ID; odstup je jen v paměti a není autoritou obnovy.
+- **Zdroje:** `spikes/federation_sync.py` (`run_automatic`), `spikes/sync_retry.py`.
+- **Akceptace:** Každá třída chyby má test odstupu nebo zastavení; změna projektu zastavení uvolní; chyba jednoho projektu nebrzdí ostatní.
+
+#### AUDIT-B11-T2 — Zjistit a vyřešit odmítnutí projektu db791604
+
+- **Stav:** Lokálně je uloženo „Peer rejected content sync“ a jedna čekající odchozí operace s 12 562 bajty.
+- **Neznámé:** Důvod je jen na Omnii, kterou audit neprověřoval. Příčinu zatím nelze tvrdit.
+- **Postup:** Číst diagnostiku protistrany, porovnat verze, členství, politiku sdílení a registraci projektu. Zásah na vzdáleném uzlu vyžaduje samostatný souhlas.
+- **Náprava:** Podle zjištění opravit příčinu a doplnit typovaný důvod odmítnutí, který neprozradí neveřejné údaje.
+- **Zachovat:** Čekající operaci nemazat bez rozhodnutí uživatele.
+- **Akceptace:** Příčina je doložená; projekt se synchronizuje, nebo má uživatel srozumitelný trvalý stav.
+
+### AUDIT-B9 — HTTP vlastnictví, fronta a dosažitelné zrušení
+
+- **Závisí na:** AUDIT-B8, AUDIT-B11
+- **Priorita:** P1.
+- **Problém:** Nesouvisející operace sdílejí jednu linku, po 100 ms se odmítají a zrušení čeká na práci, kterou má zastavit.
+- **Rozsah:** Rozdělení linek, krátké publikační zámky a omezená fronta. Změna vyžaduje doplnit ADR 0050; zápisy zůstávají serializované podle ADR 0003.
+
+#### AUDIT-B9-T1 — Rozdělit linky application a provider podle skutečného vlastníka
+
+- **Problém:** Linka `application` má 67 cest, z toho 45 publikačních, a `provider` 112 cest. Linky nerozlišují projekt.
+- **Důkaz application:** Při držené publikaci projektu A vrátily pro projekt B 503 sdílení, vztahy, stav publikace i `publish/cancel`. Otevření projektu a diagnostika vrátily 200.
+- **Důkaz provider:** Při držené správě uzlu vrátily 503 založení projektu, stav vyhledávání, stav autonomie a koš. Při `monitoring/save` vrátily 503 `monitoring/view` a `monitoring/blocks`.
+- **Důkaz příjmu těla:** `_admitted_POST` bere u cest `application` linku ještě před autentizací a načtením těla. Neúplné tělo tak podle sondy druhého auditu zablokuje celou doménu.
+- **Náprava:** U každé cesty doložit chráněný stav. Zápisy vlastnit podle projektu, u operací nad dvěma projekty brát vlastníky v pevném pořadí. Čtení, stav a rušení mít zvlášť.
+- **Pořadí:** Linku získat až po autentizaci a načtení celého těla, se zachováním limitů spojení a původního časového rozpočtu.
+- **Klient:** Stejné rozdělení musí použít i fronta v prohlížeči, jinak bude požadavky dál řadit za sebe.
+- **Zdroje:** `spikes/http_admission_policy.py`, `spikes/local_api.py`, `spikes/request_ownership.py`, `spikes/http_ui_admission.py`.
+- **Akceptace:** Publikace projektu A neblokuje čtení ani zápis projektu B; žádná cesta nezůstane bez zařazení; souběžné zápisy téhož projektu se stále serializují.
+
+#### AUDIT-B9-T2 — Publikační stav a zrušení nesmí čekat na síť a vykreslování
+
+- **Závisí na:** AUDIT-B9-T1
+- **Problém:** `prepare`, `confirm`, `status` i `cancel` berou tentýž výhradní souborový zámek migrace. Samotná oddělená linka pro zrušení proto nestačí.
+- **Důkaz:** Zámek se drží přes validaci, vykreslení a volání Cloudflare s limitem 30 s na spojení. Také dotaz na stav dělá síťové volání pod zámkem.
+- **Náprava:** Zámek držet jen při zápisu záměru, claimu a výsledku. Síť a vykreslení dělat mimo něj a před účinkem znovu ověřit HEAD, binding, oprávnění a původní operation ID.
+- **Zrušení:** Uložit trvalý požadavek na zrušení, který běžící operace kontroluje na bezpečných hranicích.
+- **Stav:** Vrátit poslední doloženou fázi s časem; čerstvé ověření u poskytovatele je samostatná akce.
+- **Crash boundaries:** Před odesláním lze zrušit. Po odeslání bez odpovědi zůstává výsledek neznámý, jen se pozoruje původní operace a nic se neopakuje automaticky.
+- **Zdroje:** `spikes/publication_workflow.py`, `spikes/publication_migration.py` (`_lock`), `spikes/publication_cloudflare.py` (`_writer`), `spikes/publication_cms.py`.
+- **Akceptace:** Zrušení odpoví do 200 ms i při pozastaveném poskytovateli; dvě potvrzení téže operace způsobí jediný účinek; testy pádu v každé trvalé fázi.
+
+#### AUDIT-B9-T3 — Omezená serverová fronta místo odmítnutí po 100 ms
+
+- **Závisí na:** AUDIT-B9-T1
+- **Problém:** Souběžný požadavek se po 100 ms odmítne, i když běžná operace trvá déle. Chyba je proto systematická, ne výjimečná.
+- **Důkaz:** Kolizní požadavky v testu vracely 503 po 101 až 102 ms. Linka IDE s jedním čekajícím odmítla po 2 s.
+- **Nekonzistence:** Commit `3fac908` prodloužil čekání v prohlížeči na 120 s jen publikaci. Sdílení a vztahy ve stejné frontě to vzdají po 5 s.
+- **Náprava:** Omezená fronta podle vlastníka, která při čekání neobsazuje pracovní vlákno. Klient dostane pozici nebo důvod čekání a jeden celkový termín.
+- **Zachovat:** Pořadí zápisů, pevný strop fronty a rozlišení mezi nespuštěným požadavkem a neznámým výsledkem. Neopakovat automaticky po odeslání.
+- **Zdroje:** `spikes/local_api.py` (`_in_request_lane`), `spikes/request_ownership.py`, `spikes/http_ui_admission.py`, `extensions/workspace-bridge/bridge.js`.
+- **Akceptace:** Dvě běžné souběžné operace skončí obě úspěšně; přeplnění vrátí jasné odmítnutí před spuštěním; čekající požadavky nevyčerpají pracovní vlákna.
+
+### AUDIT-B10 — Dlouhé operace mimo HTTP vlákna
+
+- **Závisí na:** AUDIT-B9
+- **Priorita:** P1, samostatná dávka s popsanou obnovou po pádu.
+- **Problém:** Server má 4 běžná pracovní vlákna a jedno rezervované. Čtyři dlouhé operace proto odstaví skoro celé API.
+- **Důkaz:** Při držené publikaci, chatu, monitoringu a publikaci Julia vrátily 503 otevření projektu, telemetrie, `content-state` i `content-sync`. Fungovala jen diagnostika.
+- **Rozsah:** Spuštění vrátí operation ID a výsledek se čte zvlášť. Použít existující záměry a journaly, nezavádět druhý trvalý systém úloh; pouhé přidání vláken problém neřeší.
+
+#### AUDIT-B10-T1 — Publikaci spouštět na pozadí nad existujícím záměrem
+
+- **Náprava:** Příprava, potvrzení a hromadná kontrola uloží záměr a hned vrátí operation ID. Omezený worker pokračuje podle uložené fáze.
+- **Reuse:** Záměr v `publication-workflows`, journal sestavení a journal nasazení zůstávají autoritou.
+- **Crash boundaries:** Pro každou fázi popsat stav před zápisem záměru, po sestavení, po projektovém commitu, před odesláním a po odeslání bez odpovědi.
+- **Zachovat:** Potvrzení uživatele platí pro přesný plán. Obnova po restartu nesmí sama udělit souhlas ani zopakovat neznámý vnější účinek.
+- **Akceptace:** Zavření okna ani ztracená odpověď nezaloží druhé sestavení; po restartu je původní operace dohledatelná a má pravdivý stav.
+
+#### AUDIT-B10-T2 — Modely a monitoring oddělit od HTTP kapacity
+
+- **Závisí na:** AUDIT-B10-T1
+- **Problém:** Chat, externí modely, směrování úloh a ruční běhy monitoringu drží pracovní vlákno po celou dobu výpočtu.
+- **Náprava:** Omezená kapacita běhů mimo HTTP vlákna; stream je jen pozorování běhu a jeho odpojení běh neukončí ani neopakuje.
+- **Reuse:** Existující run journaly, leases a `run-control`.
+- **Zachovat:** Context Manifest, kontroly privacy a oprávnění před voláním, stejné run ID a neznámý výsledek po odeslání.
+- **Akceptace:** Při vyčerpané kapacitě běhů dál fungují projekty, telemetrie a zrušení; počet vláken a procesů zůstává omezený.
+
+#### AUDIT-B10-T3 — Vyhradit kapacitu pro federaci
+
+- **Závisí na:** AUDIT-B10-T1
+- **Problém:** Příchozí `content-state` a `content-sync` soutěží s místním UI o stejná vlákna. Vytížený uzel tak pro ostatní vypadá jako nedostupný.
+- **Náprava:** Malá samostatná a omezená kapacita pro ověřené uzly, aby se místní UI a federace navzájem nevytlačily.
+- **Zachovat:** Podpisy, ochranu proti opakování, limity velikosti a serializovaný příjem.
+- **Akceptace:** Při čtyřech dlouhých místních operacích uzel odpoví na dotaz na stav; záplava ze sítě nezablokuje místní UI.
+
+### AUDIT-B12 — Synchronizace projektů větších než 64 MiB
+
+- **Závisí na:** AUDIT-B11
+- **Priorita:** P1, samostatná dávka s popsanou obnovou po pádu.
+- **Problém:** Projekt `proof-of-idea` se nesynchronizuje; uložená chyba je „Content sync bundle exceeds 64 MiB“ a první přenos se nikdy nemůže povést.
+- **Důkaz:** Bundle celé větve `main` má 120,8 MiB proti limitu `MAX_BUNDLE` 64 MiB. `_build_bundle` sestavuje vždy celou historii, ne jen rozdíl proti známému stavu protistrany.
+
+#### AUDIT-B12-T1 — Navrhnout přenos po částech a rozdílový bundle
+
+- **Výstup:** Návrh protokolu a ADR; rozhodnout mezi přenosem po částech, rozdílovým bundle a jejich kombinací.
+- **Rozdíl:** Pokud má protistrana potvrzený commit, posílat jen chybějící objekty. První přenos rozdělit na části s vlastním otiskem.
+- **Odmítnuto:** Pouhé zvýšení limitu, protože problém jen odloží a zvětší data držená v paměti.
+- **Zachovat:** Podpisy, ověření celé výsledné historie, privacy, politiku větví a sémantickou validaci před zveřejněním.
+- **Crash boundaries:** Popsat přerušení mezi částmi, po poslední části před ověřením, po ověření před zápisem a ztracenou závěrečnou odpověď.
+- **Kompatibilita:** Starší uzel dostane viditelnou informaci o nepodporované verzi podle AUDIT-B3.
+- **Zdroje:** `spikes/federation_sync.py` (`_build_bundle`, `_prepare`), `spikes/git_transfer.py`, ADR 0042 a ADR 0081.
+
+#### AUDIT-B12-T2 — Implementovat navazující přenos velkých projektů
+
+- **Závisí na:** AUDIT-B12-T1
+- **Výstup:** Přenos s trvalou evidencí přijatých částí, navázáním po výpadku a úklidem opuštěných částí.
+- **Meze:** Omezená paměť, disk i doba; část přesahující limit se odmítne před zápisem.
+- **Zrušení:** Zastaví před další částí a neponechá částečný projekt jako platný.
+- **Akceptace:** Projekt s bundle nad 120 MiB se synchronizuje mezi dvěma izolovanými uzly; výpadek v každé fázi naváže bez duplicit; poškozená část se odmítne.
+- **Závěrečné ověření:** Skutečný přenos `proof-of-idea` na Omnii až po samostatném souhlasu uživatele.
+
+### AUDIT-B13 — Údržba úložišť a drobné opakované náklady
+
+- **Závisí na:** AUDIT-B8
+- **Priorita:** P2.
+- **Rozsah:** Režim SQLite, uchovávání publikačních vydání a opakované kontroly umístění úložišť.
+
+#### AUDIT-B13-T1 — Vyhodnotit WAL pro místní SQLite úložiště
+
+- **Problém:** Žádný modul nenastavuje `journal_mode`, takže platí výchozí režim, ve kterém se zápis a čtení navzájem blokují.
+- **Omezení důkazu:** Vliv na odezvu nebyl samostatně změřen.
+- **Náprava:** Zapnout WAL jen u úložišť s doloženým souběhem čtení a zápisu, s řízenou migrací a omezením velikosti WAL souboru.
+- **Rizika:** Čtení v režimu `mode=ro`, zálohy kopií souboru, kontroly povolených souborů ve stavovém adresáři a úložiště mimo místní disk.
+- **Zachovat:** Trvanlivost journalu projektu podle ADR 0003 včetně `synchronous=FULL`.
+- **Akceptace:** Měření před a po; testy pádu, zálohy a čtení bez zápisu; úložiště bez přínosu zůstane beze změny s uvedeným důvodem.
+
+#### AUDIT-B13-T2 — Pravidlo uchovávání publikačních vydání
+
+- **Problém:** Stav chatu zabírá 3,0 GB, z toho `publication-releases` 2,6 GB v 77 položkách a `publication-graph-previews` 298 MB. Úklid jsem v kódu nenašel.
+- **Náprava:** Náhled úklidu s velikostí a důvodem, potom potvrzené odstranění. Zvážit společné ukládání stejných souborů mezi vydáními.
+- **Nikdy nemazat:** Aktivní vydání, vydání pro návrat, základ rozpracované publikace a vydání potřebné k ověření nebo účtence.
+- **Crash boundaries:** Přerušený úklid nesmí nechat částečné vydání vydávané za platné.
+- **Akceptace:** Test ochrany každé uvedené skupiny; bez potvrzení uživatele se nic nesmaže.
+
+#### AUDIT-B13-T3 — Neověřovat umístění úložišť přes Git při každém přístupu
+
+- **Problém:** Fronta úkolů, IDE most a pracovní kontext spouštějí `git rev-parse --show-toplevel` při každém otevření úložiště.
+- **Důkaz:** Jednotlivé HTTP požadavky takto spustily v pozorovaném okně 6 až 17 podprocesů.
+- **Náprava:** Ověřit jednou za běh pro konkrétní adresář a jeho identitu; při změně adresáře ověřit znovu.
+- **Zachovat:** Kontrolu vlastníka, práv a symbolických odkazů při každém přístupu a odmítnutí úložiště uvnitř repozitáře.
+- **Zdroje:** `spikes/task_queue.py` (`_lock`), `spikes/ide_bridge.py` (`database`), `spikes/task_work.py` (`_db`).
+- **Akceptace:** Opakovaný přístup nespustí Git; nahrazený adresář se ověří znovu.
+
+## Co je v pořádku a zůstane
+
+- Journal, zápis přes Git a obnova po pádu.
+- Příjem spojení a hlaviček mimo pracovní vlákna.
+- Rezervovaná diagnostika a otevírání projektu z cache.
+- Oddělený stav chatu, telemetrie, čtení RSS a stav Julia.
+- Heartbeat, podpisy a trvalá odchozí operace ve federaci.
+
+Cílené testy: 81 testů, OK, 2 přeskočené (`test_local_api`, `test_concurrency_p1`,
+`test_http_ui_admission`, `test_project_http_ownership`, `test_journal`,
+`test_backend_availability`, `test_federation_http_ownership`).
+
+## Omezení
+
+- Omnia se neprověřovala; příčina odmítnutí `db791604` není známá.
+- Plná testovací sada, skutečná publikace a skutečný přenos se nespouštěly.
+- Nejde o formální důkaz nepřítomnosti deadlocků.
+- Údaje „druhého auditu“ pocházejí ze samostatného auditu téhož HEAD ze stejného
+  dne (`/tmp/workspace-systematic-audit-2026-12-27/AUDIT.md`, dočasné umístění).
+  Jeho další nálezy zde nejsou zahrnuté: S05 (ztracená odpověď přípravy),
+  S07 (násobená čtení v UI) a S08 (nepřesná fáze v diagnostice).
