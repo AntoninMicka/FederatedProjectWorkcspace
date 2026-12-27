@@ -10,7 +10,7 @@ from spikes.publication_release import digest
 from spikes.publication_routing import url
 
 STAGES={'draft':'Návrh','review':'K revizi','approved':'Autorsky schváleno'}
-STATES={'':'Neuvedeno','idea':'Nápad','concept':'Koncept','critique':'Oponentura','experiment':'Experiment','proof':'Ověření','deferred':'Odloženo','rejected':'Zamítnuto'}
+STATES={'':'Neuvedeno','idea':'Nápad','concept':'Koncept','critique':'Oponentura','experiment':'Experiment','market-validation':'Marketingový průzkum','proof':'Ověření','deferred':'Odloženo','rejected':'Zamítnuto'}
 KEYS={'stage','idea_state','origin','updated','verified','parent','cards','directory'}
 
 

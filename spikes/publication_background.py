@@ -16,6 +16,7 @@ from spikes.reference_schema import pin as validate_pin
 from spikes.publication_release import digest, encoded
 
 SCRIPT_SHA256 = '1882f93098bd354b51ee73e1964a09a9760280b8361594815797031486e3e0c1'
+CONCEPT_HALL_SHA256 = 'beead67c94be34546b8b6462e014b3bc22664afd4bcfc5d026b06bb923a607c1'
 PATHS = {'lab-bg.js', 'lab-static.png'} | {f'tiles/r{r}c{c}.gif' for r in range(1,6) for c in range(1,5)}
 MAX_PACKAGE = 3 * 1024 * 1024
 PROFILES = {
@@ -25,6 +26,9 @@ PROFILES = {
 
 
 def profile(paths,script_hash=None):
+    # Reviewed static concept room: the same bounded hall API, without GIF layers.
+    if set(paths)=={'hala-bg.js','hala.png'} and script_hash==CONCEPT_HALL_SHA256:
+        return dict(kind='hall',name='concept-room',prefix='hala-bg',script='hala-bg.js',static='hala.png',api='LabBg',sha256=CONCEPT_HALL_SHA256,layers=[],concept=True,room_height=306,paths=set(paths))
     for prefix,spec in PROFILES.items():
         expected={spec['script'],spec['static']}|{p for p in PATHS if p.endswith('.gif')}
         if set(paths)==expected:return dict(spec,prefix=prefix,paths=expected)
@@ -135,7 +139,9 @@ def check_assets(entries):
     require(script in entries,'Background script is missing');spec=profile(entries,digest(entries[script]))
     require(digest(entries[spec['script']])==spec['sha256'],'Background script requires code review')
     hall=spec.get('kind')=='hall';png=entries[spec['static']]
-    require(len(png)>=24 and png.startswith(b'\x89PNG\r\n\x1a\n') and struct.unpack('>II',png[16:24])==((544,368) if hall else (1024,640)),'Invalid static background PNG')
+    require(len(png)>=24 and png.startswith(b'\x89PNG\r\n\x1a\n'),'Invalid static background PNG')
+    dimensions_png=struct.unpack('>II',png[16:24])
+    require(all(256<=n<=2048 for n in dimensions_png) if spec.get('concept') else dimensions_png==((544,368) if hall else (1024,640)),'Invalid static background PNG dimensions')
     dimensions={row[0]:(row[3],row[4]) for row in spec['layers']} if hall else {p:(256,128) for p in spec['paths'] if p.endswith('.gif')}
     for path,dim in dimensions.items():
         raw=entries[path];require(len(raw)>=10 and raw[:6] in {b'GIF87a',b'GIF89a'} and struct.unpack('<HH',raw[6:10])==dim,'Invalid background GIF')
@@ -228,7 +234,7 @@ def projection(service,state,library):
 
 
 def css(value,spec=None):
-    if (spec or {}).get('kind')=='hall':return hall_css(value)
+    if (spec or {}).get('kind')=='hall':return hall_css(value,spec)
     scale=value['scale'];dim=value['dim']
     raw=('html{background:#0b0d11}body.shared-layout.lab-background-host{isolation:isolate;'
             f'background:linear-gradient(rgba(11,13,17,{dim}),rgba(11,13,17,{dim})),url("/lab-bg/lab-static.png") 0 0 / {1024*scale}px {640*scale}px repeat #0b0d11;'
@@ -241,29 +247,33 @@ def css(value,spec=None):
     return raw
 
 
-def hall_css(value):
+def hall_css(value,spec=None):
+    height=(spec or {}).get('room_height',368)
     scale=value['scale'];dim=value['dim'];x=value['x'];number=2 if scale=='auto' else scale
     selector='body.shared-layout.lab-background-host'
     result=('html{background:#0b0d11}'+selector+'{isolation:isolate;image-rendering:pixelated;'
         f'--hall-scale:{number};background-color:#0b0d11;background-image:linear-gradient(rgba(11,13,17,{dim}),rgba(11,13,17,{dim})),url("/hala-bg/hala.png");'
-        'background-size:100% 100%,calc(544px * var(--hall-scale)) calc(368px * var(--hall-scale));'
+        f'background-size:100% 100%,calc(544px * var(--hall-scale)) calc({height}px * var(--hall-scale));'
         f'background-position:center,calc(50% + {x-.5:.8f} * max(0px,100vw - 544px * var(--hall-scale))) center;'
         'background-repeat:no-repeat;background-attachment:fixed;}'
         +selector+'.lab-background-active{background:transparent}')
     if scale=='auto':
-        for n in range(3,17):result+=f'@media(min-width:{530*n}px) and (min-height:{350*n}px)'+'{'+selector+'{'+f'--hall-scale:{n}'+'}}'
+        for n in range(3,17):result+=f'@media(min-width:{544*(n-1)+1}px),(min-height:{height*(n-1)+1}px)'+'{'+selector+'{'+f'--hall-scale:{n}'+'}}'
     legacy=css(dict(scale=2,dim=dim,parallax=0))
-    return result+legacy[legacy.index('.shared-layout>.lab-bg'):]+'.shared-layout img{image-rendering:auto}.shared-layout .lab-bg img{image-rendering:pixelated}'
+    return result+legacy[legacy.index('.shared-layout>.lab-bg'):]+'.shared-layout img{image-rendering:auto}.shared-layout .lab-bg img{image-rendering:pixelated}@media(min-width:1100px){body.lab-background-host>header,body.lab-background-host>main,body.lab-background-host>footer,body.lab-background-host>.shared-directory{width:900px}}'
 
 
 HALL_CONTROLS=r'''(()=>{
 const api=window.LabBg;if(!api)return;
-const calm=matchMedia('(prefers-reduced-motion: reduce)');let manual=false;
+const calm=matchMedia('(prefers-reduced-motion: reduce)');let manual=false,automatic=document.currentScript.dataset.scale==='auto';
+const roomHeight=+(document.currentScript.dataset.roomHeight||368);
 const set=api.set.bind(api),pause=api.pause.bind(api),play=api.play.bind(api);
 const button=document.createElement('button');button.type='button';button.className='lab-background-toggle';
 function apply(){const stopped=manual||calm.matches;stopped?pause():play();button.textContent=calm.matches?'Pohyb omezený v systému':stopped?'Spustit pozadí':'Pozastavit pozadí';button.disabled=calm.matches;button.setAttribute('aria-pressed',String(stopped));}
 api.pause=()=>{manual=true;apply()};api.play=()=>{manual=false;apply()};
-api.set=p=>{const safe={};if(p.scale==='auto')safe.scale='auto';else if(Number.isFinite(p.scale))safe.scale=Math.max(1,Math.min(4,Math.round(p.scale)));for(const k of ['dim','x'])if(Number.isFinite(p[k]))safe[k]=Math.max(0,Math.min(1,p[k]));set(safe);apply()};
+function fit(){if(automatic)set({scale:Math.min(16,Math.max(2,Math.ceil(Math.max(innerWidth/544,innerHeight/roomHeight))))})}
+api.set=p=>{const safe={};if(p.scale==='auto'){automatic=true;safe.scale='auto'}else if(Number.isFinite(p.scale)){automatic=false;safe.scale=Math.max(1,Math.min(4,Math.round(p.scale)))}for(const k of ['dim','x'])if(Number.isFinite(p[k]))safe[k]=Math.max(0,Math.min(1,p[k]));set(safe);fit();apply()};
+addEventListener('resize',fit);fit();
 button.addEventListener('click',()=>{manual=!manual;apply()});calm.addEventListener('change',apply);
 document.body.classList.add('lab-background-active');document.body.append(button);apply();
 })();'''
@@ -298,6 +308,7 @@ def render(service,output,snapshot,*,preview=False):
             raw=pages._raw(state,pin);target=root/prefix/path;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(raw)
         (root/prefix/'controls.js').write_text(HALL_CONTROLS if spec.get('kind')=='hall' else CONTROLS.replace('window.LabBg','window.'+spec['api']))
         attrs=' '.join(f'data-{key}="{value}"' for key,value in item['settings'].items())
+        if spec.get('room_height'):attrs+=' data-room-height="'+str(spec['room_height'])+'"'
         static='/'+prefix+'/'+spec['static']
         block='<style data-lab-background>'+css(item['settings'],spec)+'</style>'
         scripts='<script src="/'+prefix+'/'+spec['script']+'" defer '+attrs+'></script><script src="/'+prefix+'/controls.js" defer '+attrs+'></script>'
