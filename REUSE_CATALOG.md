@@ -5,6 +5,15 @@ SPDX-License-Identifier: MPL-2.0
 
 # Veřejný katalog reuse
 
+Centrální aktualizace publikační knihovny **adaptuje** `SharedContent.render`,
+stávající DOM loader a omezené same-origin aliasy Workeru. **Reuse:** veřejná
+projekce, scoped vydání se zachováním ostatních domén, immutable manifest,
+nativní journal/CAS a provider reconciliation podle ADR 0091. **Reject:**
+kopie knihovny v každém webu, nový CMS store a automatické přepisování již
+vydaných HTML. Důvod: společné CSS, JavaScript a mapování slotů musí jít vydat
+jednou přes knihovnu. Nový externí zdroj se nepřebírá. Kontrakt:
+[sdílená knihovna](docs/publication-shared-content.md).
+
 Prodloužení IDE připojení z obou stran **adaptuje** stávající `IdeBridge`
 SQLite writer, kontrolu účtu/vlastníka, signed discovery, SecretStorage a
 stejný sync nad zachovanými relacemi. **Reuse:** serializovaný bridge HTTP
@@ -991,6 +1000,33 @@ reviewovaných SHA-256 runtime souborů. Git commit není runtime kontraktem.
 Obecný plugin loader, shell příkaz z konfigurace a přímý zápis do projektového
 Gitu byly odmítnuty.
 Rozhodnutí: [ADR 0027](docs/adr/0027-pinned-publication-cms-invocation.md).
+
+Publikační model A, etapa PUB-A, **reuse/adaptuje** `Workspace.transact`,
+existující artifact layout, snapshot/transition validaci, nativní receipts,
+`CrossReferences`, projektový vztahový resolver, `project_output_publication`,
+stávající CMS editor a generátor a Cloudflare transport. `output_execution`
+poskytuje použitelný vzor atomické materializace a manifestové kontroly, jeho
+provozní store se však nestává projektovou CMS databází. Soukromá inventura byla
+zohledněna bez přebírání kódu či detailů. Per-project kopie globální DB, zápisy
+modulem přímo do Gitu, živý `dist/sites` jako autorita vydání a univerzální
+publikační registry jsou **reject**. Implementace adaptuje modul 0.5.0 pro
+explicitní katalogovou projekci a zachovává samostatný verzovaný checkout;
+neprovádí nové licenční ověření externího zdroje. Kontrakty k review:
+[ADR 0091](docs/adr/0091-project-publication-model-a.md).
+
+PUB-CONTENT-01 **reuse/adaptuje** `Sources.import_sources` pro verzované
+redakční podklady, `Workspace.transact` a existující native journal/receipts pro
+kurátorované stránky a modulový sitegen/šablonu pro datově řízený graf webů.
+ZIP adaptér pouze vytváří normalizovaný importní plán; není druhý CMS ani
+publikační oprávnění. Soukromý hlavní intent koordinuje nativní dávky po dvaceti
+zdrojích a stránkové operace s deterministickými ID. Existující web-static
+renderer vrací escaped pre, proto byl pro galerie a společnou navigaci
+**reject**; jeho oddělené schopnosti zůstávají zachované. Bez převzetí externího
+kódu. DNS rozšíření adaptuje stejný privátní provider store a writer lock s oddělenou
+tabulkou intentů, pevné Cloudflare API a samostatný preview/confirm. Nezavádí
+druhý credential store ani klientská oprávnění z pouhé deklarace domény.
+Podrobnosti a recovery:
+[projektové stránky a soukromý náhled](docs/publication-portfolio-preview.md).
 
 M0-06b **reuse** stávající launcher a desktopový kód ve zdrojovém archivu. Samostatný allowlist zdrojové distribuce zahrnuje testy a veřejné dokumenty; užší allowlist Omnia deploye zůstává oddělený, protože nepřenáší celý vývojový balíček. Nezavádí se bundler ani kopie Qt runtime.
 
@@ -2012,3 +2048,87 @@ Zobrazení dvou dokumentů a další aplikační okno **adaptují** společné
 a stávající Qt profil/interceptor. Druhý panel má vlastní výběr a stránkování,
 nové okno vlastní projekt a editor. **Reject:** druhý backend, kopie editoru
 nebo nový způsob ukládání; souběžné zápisy nadále ověřují očekávaný HEAD.
+
+Publikování jedním potvrzením (`spikes/publication_workflow.py`): **adapt/reuse**
+`ProjectPublications.generate/approve`, nativní Workspace journal a přesné
+release assets; `PublicationMigration._lock/_backup` pro zálohu a jediného
+writera; `PublicationDeployment` pro přesný provider plán, dispatch a unknown
+reconciliation. Nový je pouze privátní koordinující intent se stabilními child
+operation IDs. Důvod: ruční skládání těchto kroků v editoru bránilo použití;
+nevzniká alternativní generátor, Git writer ani transport.
+
+## Sdílená knihovna publikačních prvků
+
+**Reuse/adapt:** `ProjectPublications._write/_replay`, Workspace CAS/journal,
+uzavřený publication schema validator, redakční PNG zdroje a jejich limity,
+`PublicationWorkflow`, scope jednoho hostname a zachování aktivního vydání,
+Worker Static Assets routing a projektový doménový editor. Nové sdílené záznamy
+zůstávají projektovými artefakty; veřejný JSON vzniká až v přesném vydání.
+**Reject:** paralelní CMS DB, živé veřejné čtení privátního Workspace, kopírování
+textů mezi weby a vykonávání libovolného HTML/JS uloženého v prvku. Soukromá
+inventura byla zkontrolována; externí kód ani assety se nepřenášely.
+Rozsah a recovery: [sdílený obsah](docs/publication-shared-content.md).
+
+
+Doplnění generického layoutu a automatických položek **adaptuje** stejný
+`SharedContent` snapshot, nativní `shared/configure`, metadata redakčních
+stránek a již bezpečně vyrenderovaný `<main>` z reviewovaného publikačního
+modulu. Společný CSS a odvozené JSON vstupují do existujícího přesného vydání.
+**Reject:** nový CMS store, druhý Markdown parser, čtení DNS jako zdroje
+obsahových popisů a automatické přepsání stávajících prezentačních webů.
+Dědění a recovery: [knihovna](docs/publication-shared-content.md).
+
+
+Konverze hlavních webů **adaptuje** stávající redakční page artefakty a mapování
+v knihovně. Přesný obsah článku extrahuje standardní `HTMLParser` z výstupu
+reviewovaného modulu, včetně vnořených karet; nevzniká další Markdown renderer.
+Původní šablona a zdroje zůstávají v projektu a historii. Nativní Workspace
+transakce zajišťuje atomický zápis souvisejících redakčních změn i jejich replay.
+
+Oprava veřejného načítání **adaptuje** host-based Worker a jeho asset binding:
+relativní veřejné cesty mapuje na přesné soubory společné knihovny ve stejném
+vydání. Zachovává nativní scoped publish, ověřený baseline manifest a unknown
+recovery. **Reject:** kopírování knihovny do jednotlivých stránek, veřejná proxy
+do Workspace, nové DNS operace a neomezené přesměrování libovolných www hostů.
+
+Pomalé publikování a `server busy`: **adapt/reuse** nativních publikačních
+receipts, Git tree/blob čtení a stávající ochrany historie. Historický důkaz
+ověřuje přesný jediný blob místo plných kopií obrazových snapshotů. Frontend
+adaptuje stávající omezený pre-dispatch retry vzor IDE bridge, ale pouze pro
+publikační facade, s přesně stejným tělem a operation ID. **Reject:** cache
+oprávnění mezi požadavky, vypnutí validace, zvýšení worker limitu, uvolnění
+application lane bez auditu a retry nejasného externího výsledku.
+[Měření a kontrakt](docs/publication-model-a-verification.md#oprava-pomalé-publikace-a-přechodného-server-busy).
+
+Vzhled sdíleného layoutu **adaptuje** barvy, pozadí a typografii stávající
+publikační šablony `modules.local/publication-experiment-registry/templates/site.html`.
+Společný renderer zachovává jednoduché redakční texty a dynamické artefakty;
+úplný adresář webů zpřístupňuje přes nativní `details`/`summary`. **Reject:**
+kopie stylů do jednotlivých redakčních stránek a rozbalený adresář před hlavním
+obsahem. Nový externí zdroj ani persistentní vrstva se nepřebírá.
+
+Nesoulad nového HTML a starého CSS při scoped publish **adaptuje** existující
+immutable manifest a zachování baseline. Jedinou novou závislostí mimo vybranou
+doménu je přesný obsahově adresovaný stylesheet z rendereru; starší styly se
+zachovávají. **Reject:** přepis živé knihovny při publikování stránky, kontrola
+pouhé existence `layout.css`, cache-busting query nad starými bajty a samostatný
+upload mimo schválené vydání. Viz doplnění ADR 0091.
+
+Strom webů **adaptuje** plochou veřejnou projekci a stávající statický renderer
+i DOM loader. Nejbližší uvedený rodič se určuje podle celého hostname a hranice
+doménové části; běžné seznamy mimo navigaci zůstávají ploché. **Reject:** odhad
+registrovatelné domény z posledních dvou částí, externí DNS/PSL závislost a druhý
+ručně udržovaný seznam. Nový writer ani datové schéma nejsou potřeba.
+
+Obnova výsledku po změně draftu **adaptuje** stávající provider reconciliation,
+nativní build receipt a přesnou identitu vydání. Read-only status ověřuje
+aktuální práva, cíl a původní nativní důkaz bez renderování dnešního draftu.
+**Reject:** redispatch nejasného účinku, zrušení unknown z pouhé neshody aktivní
+verze, změna bezpečnostních kontrol před deployem a reset publikačního journalu.
+
+Výslovné ruční uzavření **adaptuje** stejný deployment journal, scope kontrolu,
+digest preview a nativní workflow receipt. Stav `closed-unverified` uchovává
+unknown outcome a audit; nedeklaruje úspěch a není automatickým retry.
+**Reject:** odstranění původního requestu/erroru, uzavírání aktivního dispatch,
+nepotvrzený přechod z unknown a společné potvrzení uzavření s novým deployem.
+Crash boundary: SQLite receipt před workflow intentem, idempotentní status/replay.

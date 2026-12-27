@@ -22,6 +22,8 @@ from spikes.task_stream_ui import TASK_STREAM_JS
 from spikes.task_file_edit_ui import FILE_EDIT_HTML, FILE_EDIT_CSS, FILE_EDIT_JS
 from spikes.artifact_sharing_ui import SHARING_ATTACH_BUTTON, SHARING_CSS, SHARING_HTML, SHARING_JS
 from spikes.project_relations_panel import ROUTES as RELATION_ROUTES
+from spikes.project_publication_api import ROUTES as PUBLICATION_ROUTES
+from spikes.project_publication_ui import HTML as PUBLICATION_HTML, JS as PUBLICATION_JS, CSS as PUBLICATION_CSS
 from spikes.project_relations_graph_ui import HTML as RELATION_GRAPH_HTML, CSS as RELATION_GRAPH_CSS, JS as RELATION_GRAPH_JS
 from spikes.project_relations_ui import HTML as RELATIONS_HTML, CSS as RELATIONS_CSS, JS as RELATIONS_JS
 from spikes.artifact_history import ArtifactHistory
@@ -273,7 +275,7 @@ HTML = '''<!doctype html><html lang="cs"><meta charset="utf-8">
 <li class="sidebar-list-row" data-settings-item="settings-backend-tab"><button class="sidebar-list-main" type="button" data-settings-tab="settings-backend-tab">AI backend</button><details class="sidebar-item-menu"><summary aria-label="Akce nastavení AI backend">⋮</summary><div class="sidebar-item-menu-items" role="menu"><button type="button" role="menuitem" data-settings-menu-tab="settings-backend-tab">Otevřít</button></div></details></li>
 <li class="sidebar-list-row" data-settings-item="settings-models-tab"><button class="sidebar-list-main" type="button" data-settings-tab="settings-models-tab">Modely</button><details class="sidebar-item-menu"><summary aria-label="Akce nastavení modelů">⋮</summary><div class="sidebar-item-menu-items" role="menu"><button type="button" role="menuitem" data-settings-menu-tab="settings-models-tab">Otevřít</button></div></details></li>
 <li class="sidebar-list-row" data-settings-item="settings-ide-tab"><button class="sidebar-list-main" type="button" data-settings-tab="settings-ide-tab">IDE a editory</button></li>
-<li class="sidebar-list-row" data-settings-item="settings-cms-tab"><button class="sidebar-list-main" type="button" data-settings-tab="settings-cms-tab">Weby</button><details class="sidebar-item-menu"><summary aria-label="Akce nastavení Weby">⋮</summary><div class="sidebar-item-menu-items" role="menu"><button type="button" role="menuitem" data-settings-menu-tab="settings-cms-tab">Otevřít</button></div></details></li>
+<li class="sidebar-list-row" data-settings-item="settings-cms-tab"><button class="sidebar-list-main" type="button" data-settings-tab="settings-cms-tab">Publikační modul</button><details class="sidebar-item-menu"><summary aria-label="Akce publikačního modulu">⋮</summary><div class="sidebar-item-menu-items" role="menu"><button type="button" role="menuitem" data-settings-menu-tab="settings-cms-tab">Otevřít</button></div></details></li>
 <li class="sidebar-list-row" data-settings-item="settings-access-tab" hidden><button class="sidebar-list-main" type="button" data-settings-tab="settings-access-tab">Dostupnost aplikace</button><details class="sidebar-item-menu"><summary aria-label="Akce nastavení dostupnosti aplikace">⋮</summary><div class="sidebar-item-menu-items" role="menu"><button type="button" role="menuitem" data-settings-menu-tab="settings-access-tab">Otevřít</button></div></details></li>
 <li class="sidebar-list-row" data-settings-item="settings-profile-tab" hidden><button class="sidebar-list-main" type="button" data-settings-tab="settings-profile-tab">Profil</button><details class="sidebar-item-menu"><summary aria-label="Akce nastavení Profil">⋮</summary><div class="sidebar-item-menu-items" role="menu"><button type="button" role="menuitem" data-settings-menu-tab="settings-profile-tab">Otevřít</button></div></details></li>
 <li class="sidebar-list-row" data-settings-item="settings-users-tab" hidden><button class="sidebar-list-main" type="button" data-settings-tab="settings-users-tab">Uživatelé</button><details class="sidebar-item-menu"><summary aria-label="Akce nastavení Uživatelé">⋮</summary><div class="sidebar-item-menu-items" role="menu"><button type="button" role="menuitem" data-settings-menu-tab="settings-users-tab">Otevřít</button></div></details></li>
@@ -504,7 +506,7 @@ práva, identitu projektu ani obsah neznámého poškozeného stavu.</p>
 <button id="settings-backend-tab" type="button" role="tab" aria-selected="true" aria-controls="settings-backend-panel">AI backend</button>
 <button id="settings-models-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-models-panel" tabindex="-1">Modely</button>
 <button id="settings-ide-tab" type="button" role="tab" aria-selected="false" aria-controls="ide-bridge-panel" tabindex="-1">IDE a editory</button>
-<button id="settings-cms-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-cms-panel" tabindex="-1" hidden>Weby</button>
+<button id="settings-cms-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-cms-panel" tabindex="-1" hidden>Publikační modul</button>
 <button id="settings-access-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-access-panel" tabindex="-1" hidden>Dostupnost</button>
 <button id="settings-profile-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-profile-panel" tabindex="-1" hidden>Profil</button>
 <button id="settings-users-tab" type="button" role="tab" aria-selected="false" aria-controls="admin-users-panel" tabindex="-1" hidden>Uživatelé</button>
@@ -704,14 +706,22 @@ práva, identitu projektu ani obsah neznámého poškozeného stavu.</p>
 <h3>Zprávy z IDE</h3><p>Výsledky a dotazy čekají na vaše posouzení. Přijetí zprávy samo nemění stav úkolu.</p><div id="ide-bridge-sessions"></div>
 </section>
 <section id="settings-cms-panel" class="settings-card cms-card" role="tabpanel" aria-labelledby="settings-cms-tab" hidden>
-<h2>Publikační CMS</h2>
+<h2>Publikační modul a připojení</h2>
 <p id="cms-status" role="status" aria-live="polite">Modul zatím nebyl načten.</p>
 <h3>Dostupné moduly</h3><div id="cms-module-list"></div>
 <div id="cms-module" class="module-card">
 <button id="cms-enable" type="button" hidden>Povolit modul</button>
 <button id="cms-disable" type="button" hidden>Zakázat modul</button></div>
-<small>Workspace moduly automaticky detekuje, ale nikdy je bez výslovného povolení nespustí. Kompatibilita se řídí verzí reviewovaného manifestu, ne Git commitem. Nastavení CMS zatím platí pro celý uzel.</small>
-<div id="cms-editor" hidden>
+<small>Workspace moduly automaticky detekuje, ale nikdy je bez výslovného povolení nespustí. Kompatibilita se řídí verzí reviewovaného manifestu, ne Git commitem. Obsah webů, náhledy a vydání spravujte v Projekt → Výstupy → Webové stránky.</small>
+<form id="cms-deployment-form"><input name="portal_id" type="hidden" value="main">
+<input name="provider" type="hidden" value="cloudflare">
+<label>Cloudflare Account ID <input name="account_id" maxlength="32" pattern="[0-9a-f]{32}" required></label>
+<label>Název existujícího Workeru <input name="worker_name" maxlength="63" required></label>
+<label>API token <input name="api_token" type="password" autocomplete="new-password" maxlength="4096" required></label>
+<button type="submit">Uložit připojení</button>
+<button id="cms-deployment-refresh" type="button">Ověřit připojení</button></form>
+<p id="cms-node-deployment-status" role="status" aria-live="polite">Připojení poskytovatele zatím nebylo načteno.</p>
+<div id="cms-editor" hidden><p id="cms-editor-status" role="status" aria-live="polite"></p>
 <hr><h3>Domény a povolené části</h3>
 <p>Každá doména může zveřejnit vlastní kombinaci částí. Vypnutí části její rozepsaný obsah nesmaže.</p>
 <div class="cms-domain-row"><label>Doména <select id="cms-hostname"></select></label>
@@ -737,13 +747,7 @@ práva, identitu projektu ani obsah neznámého poškozeného stavu.</p>
 <button id="cms-generate-button" type="button" disabled>Vygenerovat statické weby</button></div>
 <hr><h3>Cloudflare deployment</h3>
 <p>Jeden portál používá jeden existující Worker pro všechny uvedené domény. Token zůstává pouze na tomto uzlu; připojení Custom Domains a DNS se tímto krokem nemění.</p>
-<form id="cms-deployment-form"><input name="portal_id" type="hidden" value="main">
-<input name="provider" type="hidden" value="cloudflare">
-<label>Cloudflare Account ID <input name="account_id" maxlength="32" pattern="[0-9a-f]{32}" required></label>
-<label>Název existujícího Workeru <input name="worker_name" maxlength="63" required></label>
-<label>API token <input name="api_token" type="password" autocomplete="new-password" maxlength="4096" required></label>
-<button type="submit">Uložit připojení</button>
-<button id="cms-deployment-refresh" type="button">Načíst skutečný stav</button></form>
+
 <p id="cms-deployment-status" role="status" aria-live="polite">Cloudflare zatím nebyl načten.</p>
 <div id="cms-deployment-domains"></div>
 <button id="cms-deployment-preview-button" type="button" hidden>Připravit plán deploymentu</button>
@@ -2414,7 +2418,7 @@ async function projectRequest(path,body,timeout=60000){
    }throw error;}
   if(path==='/v1/projects/open'&&result&&typeof result==='object'&&response.fpwAdmissionTiming)try{Object.defineProperty(result,'fpwAdmissionTiming',{value:response.fpwAdmissionTiming});}catch(error){}
   if(!response.ok){const error=new Error(result.error || 'Požadavek byl odmítnut.');
-   error.status=response.status;error.diagnostic=result.diagnostic;error.privacyConflict=result.privacy_conflict;
+   error.status=response.status;error.code=result.code;error.diagnostic=result.diagnostic;error.privacyConflict=result.privacy_conflict;
    error.outcome=result.outcome;error.retry=result.retry;throw error;}
   return result;
  }finally{if(!monitorRequest)scheduleBackendStateRefresh();if(typeof taskWorkActivityFinished==='function')taskWorkActivityFinished(path);}
@@ -4919,7 +4923,8 @@ async function closeSettings(){
 }
 for(const button of document.querySelectorAll('#sidebar-settings-list [data-settings-tab]'))button.addEventListener('click',()=>openSettings(button.dataset.settingsTab));
 for(const button of document.querySelectorAll('#sidebar-settings-list [data-settings-menu-tab]'))button.addEventListener('click',event=>{event.currentTarget.closest('details').open=false;openSettings(button.dataset.settingsMenuTab);});
-const cmsStatus=document.querySelector('#cms-status');
+const nodeCmsStatus=document.querySelector('#cms-status');
+const cmsStatus=document.querySelector('#cms-editor-status');
 const cmsEditor=document.querySelector('#cms-editor');
 const cmsHostname=document.querySelector('#cms-hostname');
 let cmsConfig=null,cmsPreview=null,cmsGenerationAttempt=null,cmsActiveHostname=null,cmsDeploymentPreview=null,cmsDeploymentAttempt=null;
@@ -4951,25 +4956,28 @@ function renderCmsSite(){const site=selectedCmsSite();if(!site)return;
  document.querySelector('#cms-timeline').value=cmsRows(site.timeline,['date','title','description','url']);cmsActiveHostname=site.hostname;
  document.querySelector('#cms-remove-domain').disabled=cmsConfig.sites.length===1;invalidateCmsPreview();
 }
-function fillCmsStatus(result){cmsStatus.textContent=result.message;cmsEditor.hidden=!result.compatible;
+function fillCmsStatus(result){nodeCmsStatus.textContent=result.message;
  const moduleList=document.querySelector('#cms-module-list');moduleList.replaceChildren();for(const item of result.modules || []){const row=document.createElement('p'),name=document.createElement('strong'),detail=document.createElement('span');name.textContent=item.display_name;detail.textContent=` · ${item.module_version} · ${item.compatible ? 'kompatibilní' : item.message}`;row.append(name,detail);moduleList.append(row);}if(!result.modules?.length)moduleList.textContent='Nebyl nalezen žádný modul s validním manifestem.';
  const module=result.modules?.find(item=>item.module_id==='cz.proofofidea.publication-experiment-registry'),enabled=Boolean(module?.enabled);
  document.querySelector('#cms-enable').hidden=!module || enabled || !module.compatible;document.querySelector('#cms-disable').hidden=!enabled;
- if(!result.compatible || !result.config){cmsConfig=null;return;}cmsConfig=structuredClone(result.config);cmsHostname.replaceChildren();
- for(const site of cmsConfig.sites){const option=document.createElement('option');option.value=site.hostname;option.textContent=site.hostname;cmsHostname.append(option);}renderCmsSite();
 }
 const cmsDeploymentStatus=document.querySelector('#cms-deployment-status');
+const cmsNodeDeploymentStatus=document.querySelector('#cms-node-deployment-status');
 function fillCmsDeploymentStatus(result){cmsDeploymentStatus.textContent=result.message+(result.state ? ` Stav: ${result.state}.` : '');
  const form=document.querySelector('#cms-deployment-form');if(result.binding){form.elements.account_id.value=result.binding.account_id;form.elements.worker_name.value=result.binding.worker_name;}
  const domains=document.querySelector('#cms-deployment-domains');domains.replaceChildren();for(const item of result.domains || []){const row=document.createElement('p');row.textContent=`${item.hostname} · obsah: ${item.content} · Custom Domain: ${item.custom_domain}`;domains.append(row);}
  document.querySelector('#cms-deployment-preview-button').hidden=!result.configured || !['partial','current','outdated'].includes(result.state);
  cmsDeploymentPreview=null;cmsDeploymentAttempt=null;document.querySelector('#cms-deployment-preview').hidden=true;document.querySelector('#cms-deployment-confirm').checked=false;document.querySelector('#cms-deployment-run').disabled=true;
 }
-async function loadCmsDeploymentStatus(){try{fillCmsDeploymentStatus(await projectRequest('/v1/publication-cms/deployment/status',{}));}catch(error){cmsDeploymentStatus.textContent=error.message;}}
-async function loadCmsStatus(){try{const result=await projectRequest('/v1/publication-cms/status',{});fillCmsStatus(result);if(result.compatible)await loadCmsDeploymentStatus();}catch(error){cmsStatus.textContent=error.message;cmsEditor.hidden=true;}}
-async function setCmsEnabled(enabled){cmsStatus.textContent=enabled ? 'Ověřuji verzi manifestu a povoluji modul…' : 'Zakazuji modul…';
+async function loadCmsDeploymentStatus(){try{
+ const result=await projectRequest('/v1/publication-cms/connection/status',{});
+ cmsNodeDeploymentStatus.textContent=result.message||('Připojení: '+(result.configured?'nastaveno':'nenastaveno'));
+ if(result.binding){const form=document.querySelector('#cms-deployment-form');form.elements.account_id.value=result.binding.account_id;form.elements.worker_name.value=result.binding.worker_name;}
+}catch(error){cmsNodeDeploymentStatus.textContent=error.message;}}
+async function loadCmsStatus(){try{const result=await projectRequest('/v1/publication-cms/status',{});fillCmsStatus(result);await loadCmsDeploymentStatus();}catch(error){nodeCmsStatus.textContent=error.message;}}
+async function setCmsEnabled(enabled){nodeCmsStatus.textContent=enabled ? 'Ověřuji verzi manifestu a povoluji modul…' : 'Zakazuji modul…';
  try{fillCmsStatus(await projectRequest('/v1/publication-cms/configure',{module_id:'cz.proofofidea.publication-experiment-registry',enabled}));}
- catch(error){cmsStatus.textContent=error.message;cmsEditor.hidden=true;}}
+ catch(error){nodeCmsStatus.textContent=error.message;}}
 document.querySelector('#cms-enable').addEventListener('click',()=>setCmsEnabled(true));
 document.querySelector('#cms-disable').addEventListener('click',()=>setCmsEnabled(false));
 cmsHostname.addEventListener('change',()=>{if(cmsActiveHostname)saveCmsSiteForm(cmsActiveHostname);renderCmsSite();});
@@ -5001,9 +5009,9 @@ document.querySelector('#cms-generate-button').addEventListener('click',async ev
  try{const result=await projectRequest('/v1/publication-cms/generate',cmsGenerationAttempt,60000);cmsStatus.textContent=`Vygenerováno ${result.generated_hostnames.length} webů · modul ${result.module_version} · ${result.output}.`;cmsGenerationAttempt=null;}
  catch(error){cmsStatus.textContent=error.message;eventTarget.disabled=false;}});
 document.querySelector('#cms-deployment-form').addEventListener('submit',async event=>{event.preventDefault();const form=event.currentTarget;
- try{const request=Object.fromEntries(new FormData(form));cmsDeploymentStatus.textContent='Ukládám node-local Cloudflare připojení…';
-  const result=await projectRequest('/v1/publication-cms/deployment/configure',request);form.elements.api_token.value='';cmsDeploymentStatus.textContent=result.message;await loadCmsDeploymentStatus();
- }catch(error){cmsDeploymentStatus.textContent=error.message;}});
+ try{const request=Object.fromEntries(new FormData(form));cmsNodeDeploymentStatus.textContent='Ukládám node-local Cloudflare připojení…';
+  const result=await projectRequest('/v1/publication-cms/deployment/configure',request);form.elements.api_token.value='';cmsNodeDeploymentStatus.textContent=result.message;await loadCmsDeploymentStatus();
+ }catch(error){cmsNodeDeploymentStatus.textContent=error.message;}});
 document.querySelector('#cms-deployment-refresh').addEventListener('click',loadCmsDeploymentStatus);
 document.querySelector('#cms-deployment-preview-button').addEventListener('click',async event=>{const eventTarget=event.currentTarget;eventTarget.disabled=true;
  try{cmsDeploymentStatus.textContent='Načítám provider stav a připravuji přesný plán…';cmsDeploymentPreview=await projectRequest('/v1/publication-cms/deployment/preview',{});cmsDeploymentAttempt=null;
@@ -8688,6 +8696,16 @@ CSS += TASK_WORK_CSS
 from spikes.task_record_roadmap_ui import JS as TASK_RECORD_ROADMAP_JS
 JS += TASK_RECORD_ROADMAP_JS
 JS += ADMIN_JS + FILE_EDIT_JS + SHARING_JS + TASK_STREAM_JS + TASK_WORK_JS + PAGE_LAYOUT_JS + RELATIONS_JS + RELATION_GRAPH_JS
+HTML = HTML.replace('<div id="outputs-overview-panel" role="tabpanel" aria-labelledby="outputs-overview-tab" hidden>', '<div id="outputs-overview-panel" role="tabpanel" aria-labelledby="outputs-overview-tab" hidden><button id="project-websites-open" type="button">Webové stránky</button>'+PUBLICATION_HTML,1)
+HTML = HTML.replace('<ul id="sidebar-output-tree">','<button id="sidebar-websites-open" type="button">Webové stránky</button><ul id="sidebar-output-tree">',1)
+# The content editor belongs to Outputs in the initial document, even before JS runs.
+_publication_editor_start = HTML.index('<div id="cms-editor" hidden>')
+_publication_editor_end = HTML.index('\n</div>\n</section>\n<section id="settings-access-panel"', _publication_editor_start) + len('\n</div>')
+_publication_editor_html = HTML[_publication_editor_start:_publication_editor_end]
+HTML = HTML[:_publication_editor_start] + HTML[_publication_editor_end:]
+HTML = HTML.replace('<div id="project-publication-editor-slot"></div>', '<div id="project-publication-editor-slot">'+_publication_editor_html+'</div>', 1)
+CSS += PUBLICATION_CSS
+JS += PUBLICATION_JS
 DESKTOP_BOOTSTRAP = """document.body.dataset.runtime='desktop';
 document.querySelector('#settings-profile-tab').hidden=false;
 document.querySelector('[data-settings-item="settings-profile-tab"]').hidden=false;
@@ -8778,6 +8796,7 @@ class DesktopHandler(Handler):
         '/v1/artifacts/delete/preview', '/v1/artifacts/delete/confirm',
         *SHARING_ROUTES,
         *RELATION_ROUTES,
+        *PUBLICATION_ROUTES,
         '/v1/sources/import', '/v1/google-drive/status', '/v1/google-drive/configure',
         '/v1/google-drive/authorize', '/v1/google-drive/preview',
         '/v1/google-drive/confirm', '/v1/google-drive/recover',
@@ -8844,7 +8863,7 @@ class DesktopHandler(Handler):
         '/v1/metadata-suggestions/publish', '/v1/media/status',
         '/v1/media/comfyui/configure', '/v1/media/openai/configure',
         '/v1/media/preview', '/v1/media/confirm', '/v1/media/publish',
-        '/v1/publication-cms/status', '/v1/publication-cms/configure',
+        '/v1/publication-cms/connection/status', '/v1/publication-cms/status', '/v1/publication-cms/configure',
         '/v1/publication-cms/preview', '/v1/publication-cms/generate',
         '/v1/publication-cms/deployment/configure', '/v1/publication-cms/deployment/status',
         '/v1/publication-cms/deployment/preview', '/v1/publication-cms/deployment/confirm'}
@@ -9695,6 +9714,21 @@ class DesktopHandler(Handler):
             if self.path == '/v1/media/publish' and isinstance(request, dict):
                 return self.reply(200, self.server.media_service.publish(
                     request, owner_id=self.request_owner_id()))
+            if self.path in PUBLICATION_ROUTES:
+                from spikes.project_publication_api import dispatch as publication_dispatch
+                from spikes.administration import AccessDenied
+                try:
+                    return self.reply(200, publication_dispatch(self, request))
+                except AccessDenied:
+                    return self.reply(403, {'error': 'Publikační operace není pro tento projekt povolena.'})
+                except CloudflareUnknown as exc:
+                    from spikes.publication_workflow import publication_error
+                    return self.reply(409, {**publication_error(exc),'outcome':'unknown','retry':'refresh-state'})
+                except (ValueError,OSError) as exc:
+                    from spikes.publication_workflow import publication_error
+                    return self.reply(422, publication_error(exc))
+            if self.path == '/v1/publication-cms/connection/status' and request == {}:
+                return self.reply(200, self.server.publication_cms.connection_status())
             if self.path == '/v1/publication-cms/status' and request == {}:
                 return self.reply(200, self.server.publication_cms.status())
             if self.path == '/v1/publication-cms/configure' and isinstance(request, dict):
@@ -10153,7 +10187,7 @@ class DesktopHandler(Handler):
                        'neopakujte; pro nový pokus použijte nové ID.'))
             return self.reply(409, {'error': message})
         except CloudflareUnknown:
-            return self.reply(409, {'error': 'Výsledek Cloudflare deploymentu není známý. '
+            return self.reply(409, {'error': 'Výsledek Cloudflare operace není známý. '
                                    'Požadavek automaticky neopakujte; načtěte skutečný stav provideru.'})
         except CloudflareUnavailable:
             return self.reply(502, {'error': 'Cloudflare stav nyní nelze bezpečně načíst. '

@@ -133,7 +133,7 @@ class Workspace:
 
     def transact(self, operation_id, request, prepare, *, expected_head=None,
                  allow_privacy_relaxation=False, additional_parents=(), adopt_staged=False,
-                 checkpoint=lambda stage: None, _relation_write=None):
+                 checkpoint=lambda stage: None, _relation_write=None, _publication_write=None):
         """Bind a native request to one durable operation, including lost-response retries.
 
         prepare runs under the writer lock, only for a new request, and returns
@@ -168,12 +168,12 @@ class Workspace:
                                       operation_id=operation_id, request_digest=digest, expected_head=expected_head,
                                       allow_privacy_relaxation=allow_privacy_relaxation,
                                       additional_parents=additional_parents, adopt_staged=adopt_staged,
-                                      _relation_write=_relation_write)
+                                      _relation_write=_relation_write, _publication_write=_publication_write)
 
     def _apply_locked(self, db, changes, author_name, author_email, message, checkpoint,
                       *, operation_id=None, request_digest=None, expected_head=None,
                       allow_privacy_relaxation=False, additional_parents=(), adopt_staged=False,
-                      _relation_write=None):
+                      _relation_write=None, _publication_write=None):
         for value in (author_name, author_email):
             require(isinstance(value, str) and value.strip() == value and bool(value)
                     and not any(c in value for c in '\n\r\0<>'), 'Explicit Git identity required')
@@ -214,6 +214,9 @@ class Workspace:
         from spikes.project_relation_schema import protect
         if any(path.endswith('/relation.json') for path in base_files.keys() | candidate_files.keys()):
             protect(base_files, candidate_files, validate_snapshot(base_files), entities, _relation_write)
+        from spikes.publication_schema import protect as protect_publication
+        if any(path.endswith('/publication.json') for path in base_files.keys() | candidate_files.keys()):
+            protect_publication(base_files, candidate_files, validate_snapshot(base_files), entities, _publication_write)
         from spikes.reporting_schema import validate_git
         validate_git(self.git, candidate_files, entities, base_files)
         if adopt_staged:
@@ -238,6 +241,10 @@ class Workspace:
             from spikes.project_relation_schema import _WRITE
             require(_relation_write is _WRITE, 'Invalid native relation capability')
             record['relation_lifecycle'] = True
+        if _publication_write is not None:
+            from spikes.publication_schema import _WRITE as publication_write
+            require(_publication_write is publication_write, 'Invalid native publication capability')
+            record['publication_lifecycle'] = True
         if adopt_staged:record.update(kind='staged-artifact-commit',index_tree=index_tree,file_modes={path:self.git.run('ls-tree',index_tree,'--',path).stdout.split()[0] for path in paths})
         db.execute('INSERT INTO operations(id, record) VALUES (?, ?)',
                    (record['operation_id'], json.dumps(record)))
@@ -621,6 +628,10 @@ class Workspace:
         candidate_files = self.git.snapshot(tree)
         entities = validate_transition(base_files, candidate_files,
                                        allow_privacy_relaxation=record.get('allow_privacy_relaxation', False))
+        from spikes.publication_schema import protect as protect_publication, _WRITE as publication_write
+        if any(path.endswith('/publication.json') for path in base_files.keys() | candidate_files.keys()):
+            protect_publication(base_files, candidate_files, validate_snapshot(base_files), entities,
+                                publication_write if record.get('publication_lifecycle') is True else None)
         from spikes.reporting_schema import validate_git
         validate_git(self.git, candidate_files, entities, base_files)
         if record.get('kind')=='staged-artifact-commit':

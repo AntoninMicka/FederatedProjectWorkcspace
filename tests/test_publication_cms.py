@@ -87,12 +87,12 @@ def cms_module(base):
 import argparse,json
 from html import escape
 from pathlib import Path
-p=argparse.ArgumentParser();p.add_argument('--registry');p.add_argument('--sites');p.add_argument('--template');p.add_argument('--output');a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--registry');p.add_argument('--sites');p.add_argument('--template');p.add_argument('--output');p.add_argument('--catalog-projection');a=p.parse_args()
 value=json.loads(Path(a.sites).read_text());sites=value.get('sites')
 if value.get('schema_version')!=2 or not isinstance(sites,list) or not sites:raise SystemExit(2)
 for site in sites:
  host=site['hostname'];target=Path(a.output)/host/'index.html';target.parent.mkdir(parents=True,exist_ok=True)
- target.write_text('<!doctype html><h1>'+escape(site['title'])+'</h1>',encoding='utf-8')
+ target.write_text('<!doctype html><h1>'+escape(site['title'])+'</h1><pre>'+escape(Path(a.registry).read_text())+'</pre>',encoding='utf-8')
 ''', encoding='utf-8')
     config = {'schema_version': 2, 'sites': [
         {'hostname': 'proofofidea.cz', 'presentation': 'proof-of-idea',
@@ -143,7 +143,7 @@ class PublicationCmsTests(unittest.TestCase):
     def test_discovery_enable_and_manifest_version_replace_git_pin(self):
         preview = self.cms.preview({'config': self.config, 'hostname': 'antoninmicka.cz'})
         self.assertIn('<h1>Antonín</h1>', preview['html'])
-        self.assertEqual(preview['module_version'], '0.4.0')
+        self.assertEqual(preview['module_version'], '0.6.0')
         self.assertEqual(len(preview['preview_sha256']), 64)
         (self.module / 'unreviewed.txt').write_text('change')
         self.assertTrue(self.cms.status()['compatible'])
@@ -170,7 +170,7 @@ class PublicationCmsTests(unittest.TestCase):
     def test_changed_manifest_version_requires_new_review_and_enable(self):
         manifest_path = self.module / 'module.json'
         manifest = json.loads(manifest_path.read_text())
-        manifest['module_version'] = '0.5.0'
+        manifest['module_version'] = '999.0.0'
         manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
         status = self.cms.status()
         self.assertFalse(status['compatible'])
@@ -228,13 +228,119 @@ class PublicationCmsTests(unittest.TestCase):
         self.assertEqual(recovered['config'], self.config)
         self.assertEqual(self.service().generate(request)['state'], 'completed')
 
+    def _configured_release(self, **kwargs):
+        transport = FakeCloudflare(**kwargs)
+        cms, release = self._generated_service(transport)
+        cms.deployment_configure({'portal_id': 'main', 'provider': 'cloudflare',
+            'account_id': 'a' * 32, 'worker_name': 'publication-site-set', 'api_token': 'x' * 32})
+        return cms, transport, release
+
+    def test_registry_change_invalidates_confirmation(self):
+        preview = self.cms.preview({'config': self.config, 'hostname': 'proofofidea.cz'})
+        (self.module / 'data/registry.json').write_text('{"new":"public content"}')
+        changed = self.cms.preview({'config': self.config, 'hostname': 'proofofidea.cz'})
+        self.assertNotEqual(changed['html'], preview['html'])
+        self.assertNotEqual(changed['preview_sha256'], preview['preview_sha256'])
+        with self.assertRaises(ValidationError):
+            self.cms.generate(dict(operation_id=str(uuid4()), preview_sha256=preview['preview_sha256'],
+                                   approved=True, config=self.config))
+
+    def test_generation_recovery_uses_original_registry_bytes(self):
+        registry = self.module / 'data/registry.json'; registry.write_text('{"value":"ORIGINAL"}')
+        preview = self.cms.preview({'config': self.config, 'hostname': 'proofofidea.cz'})
+        request = dict(operation_id=str(uuid4()), preview_sha256=preview['preview_sha256'],
+                       approved=True, config=self.config)
+        crashing = self.service(checkpoint=lambda stage: (_ for _ in ()).throw(Crash()) if stage == 'prepared' else None)
+        with self.assertRaises(Crash):
+            crashing.generate(request)
+        registry.write_text('{"value":"CHANGED"}')
+        self.assertTrue(self.service().status()['compatible'])
+        body = (self.module / 'dist/sites/proofofidea.cz/index.html').read_text()
+        self.assertIn('ORIGINAL', body); self.assertNotIn('CHANGED', body)
+        self.assertEqual(self.service().generate(request)['preview_sha256'], preview['preview_sha256'])
+
+    def test_release_identity_is_separate_and_dist_is_not_upload_source(self):
+        cms, transport, release_id = self._configured_release()
+        pointer = json.loads((self.state / 'publication-active-release.json').read_text())
+        self.assertNotEqual(pointer['input_digest'], release_id)
+        plan = cms.deployment_preview({})
+        (self.module / 'dist/sites/proofofidea.cz/index.html').write_text('UNAPPROVED')
+        cms.deployment_confirm(dict(operation_id=str(uuid4()), preview_sha256=plan['preview_sha256'], approved=True))
+        call = next(c for c in transport.calls if c[0] == 'deploy')
+        self.assertNotEqual(call[3], self.module / 'dist/sites')
+        self.assertNotIn('UNAPPROVED', (call[3] / 'proofofidea.cz/index.html').read_text())
+
+    def test_tampered_snapshot_is_rejected_before_provider_mutation(self):
+        cms, transport, release_id = self._configured_release()
+        plan = cms.deployment_preview({})
+        target = self.state / 'publication-releases' / release_id / 'files/proofofidea.cz/index.html'
+        target.chmod(0o600); target.write_text('UNAPPROVED')
+        with self.assertRaises(ValidationError):
+            cms.deployment_confirm(dict(operation_id=str(uuid4()), preview_sha256=plan['preview_sha256'], approved=True))
+        self.assertFalse(any(c[0] == 'deploy' for c in transport.calls))
+
+    def test_binding_changed_after_preview_is_rejected(self):
+        cms, transport, _ = self._configured_release(); plan = cms.deployment_preview({})
+        def change(stage):
+            if stage == 'deployment-plan-ready':
+                binding = cms.deployment._binding(); binding['worker_name'] = 'another-worker'
+                cms.deployment.binding_path.write_text(json.dumps(binding))
+        cms.deployment.checkpoint = change
+        with self.assertRaises(ValidationError):
+            cms.deployment_confirm(dict(operation_id=str(uuid4()), preview_sha256=plan['preview_sha256'], approved=True))
+        self.assertFalse(any(c[0] == 'deploy' for c in transport.calls))
+
+    def test_parallel_generation_does_not_replace_captured_upload_bytes(self):
+        cms, transport, release_id = self._configured_release(); plan = cms.deployment_preview({})
+        def generate(stage):
+            if stage != 'deployment-snapshot-ready': return
+            config = json.loads(json.dumps(self.config)); config['sites'][0]['title'] = 'NEW GENERATION'
+            preview = cms.preview(dict(config=config, hostname='proofofidea.cz'))
+            cms.generate(dict(operation_id=str(uuid4()), preview_sha256=preview['preview_sha256'], approved=True, config=config))
+        cms.deployment.checkpoint = generate
+        receipt = cms.deployment_confirm(dict(operation_id=str(uuid4()), preview_sha256=plan['preview_sha256'], approved=True))
+        self.assertEqual(receipt['release_sha256'], release_id)
+        call = next(c for c in transport.calls if c[0] == 'deploy')
+        self.assertNotIn('NEW GENERATION', (call[3] / 'proofofidea.cz/index.html').read_text())
+        self.assertEqual(cms.deployment_status()['state'], 'outdated')
+
+    def test_pre_dispatch_crash_resumes_same_operation_without_duplicate_effect(self):
+        cms, transport, _ = self._configured_release(); plan = cms.deployment_preview({})
+        request = dict(operation_id=str(uuid4()), preview_sha256=plan['preview_sha256'], approved=True)
+        cms.deployment.checkpoint = lambda stage: (_ for _ in ()).throw(Crash()) if stage == 'deployment-prepared' else None
+        with self.assertRaises(Crash): cms.deployment_confirm(request)
+        self.assertFalse(any(c[0] == 'deploy' for c in transport.calls))
+        cms.deployment.checkpoint = lambda stage: None
+        receipt = cms.deployment_confirm(request)
+        self.assertEqual(cms.deployment_confirm(request), receipt)
+        self.assertEqual(sum(c[0] == 'deploy' for c in transport.calls), 1)
+
+    def test_unknown_blocks_new_operation_and_reports_content_not_causality(self):
+        cms, transport, _ = self._configured_release(fail=True); plan = cms.deployment_preview({})
+        request = dict(operation_id=str(uuid4()), preview_sha256=plan['preview_sha256'], approved=True)
+        with self.assertRaises(CloudflareUnknown): cms.deployment_confirm(request)
+        with self.assertRaises(ValidationError): cms.deployment_confirm(dict(request, operation_id=str(uuid4())))
+        cms.deployment_status()
+        receipt = cms.deployment_confirm(request)
+        self.assertTrue(receipt['content_observed_current']); self.assertFalse(receipt['operation_effect_proven'])
+
+    def test_connection_status_does_not_require_a_module_or_generated_release(self):
+        transport=FakeCloudflare();cms=self.service(deployment_transport=transport)
+        cms.deployment_configure(dict(portal_id='main',provider='cloudflare',account_id='a'*32,worker_name='publication',api_token='x'*32))
+        cms._deployment_release=lambda:(_ for _ in ()).throw(AssertionError('Connection status must not resolve a release'))
+        cms.deployment.release_resolver=cms._deployment_release
+        cms.binding_path.unlink(missing_ok=True)
+        result=cms.connection_status()
+        self.assertEqual(result['state'],'connected');self.assertNotIn('x'*32,json.dumps(result))
+        self.assertFalse(any(c[0]=='deploy' for c in transport.calls))
+
     def _generated_service(self, transport):
         cms = self.service(deployment_transport=transport)
         preview = cms.preview({'config': self.config, 'hostname': 'proofofidea.cz'})
-        cms.generate({'operation_id': str(uuid4()),
+        receipt = cms.generate({'operation_id': str(uuid4()),
                       'preview_sha256': preview['preview_sha256'],
                       'approved': True, 'config': self.config})
-        return cms, preview['preview_sha256']
+        return cms, receipt['release_sha256']
 
     def test_cloudflare_deployment_has_node_local_binding_preview_and_confirmation(self):
         transport = FakeCloudflare()

@@ -151,7 +151,7 @@ class ProjectRelationResolver:
     @staticmethod
     def _controlled(meta):
         return SHARE in meta.get('tags', ()) or any(
-            t.startswith('fpw-project-relation-') for t in meta.get('tags', ()))
+            t.startswith(('fpw-project-relation-', 'fpw-publication-')) for t in meta.get('tags', ()))
 
     @staticmethod
     def _content(files, entities, id_, reference_ids=None):
