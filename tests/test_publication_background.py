@@ -20,18 +20,19 @@ from tests import test_publication_shared as shared_fixtures
 from tests.test_publication_cms import Crash
 
 
-def background_zip(extra=None,script=None):
+def background_zip(extra=None,script=None,variant='lab-bg'):
     # Synthetic raster fixtures: a blank 1024x640 PNG and one-pixel GIF frame
     # within a 256x128 logical screen. Actual uploaded art is tested locally.
     def chunk(kind,data):return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data)&0xffffffff)
     png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',1024,640,8,2,0,0,0))+chunk(b'IDAT',zlib.compress((b'\0'+b'\0'*3072)*640))+chunk(b'IEND',b'')
     gif=base64.b64decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7')
     gif=gif[:6]+struct.pack('<HH',256,128)+gif[10:]
-    script=script if script is not None else (Path(__file__).parent/'data/publication-lab-background.js').read_bytes()
-    files={p:script if p=='lab-bg.js' else png if p.endswith('.png') else gif for p in PATHS}
+    script=script if script is not None else (Path(__file__).parent/'data'/('publication-archiv-background.js' if variant=='archiv-bg' else 'publication-lab-background.js')).read_bytes()
+    paths={p for p in PATHS if p.endswith('.gif')}|({variant+'.js','archiv-static.png'} if variant=='archiv-bg' else {'lab-bg.js','lab-static.png'})
+    files={p:script if p.endswith('.js') else png if p.endswith('.png') else gif for p in paths}
     stream=io.BytesIO()
     with zipfile.ZipFile(stream,'w',compression=zipfile.ZIP_DEFLATED) as z:
-        for path,raw in files.items():z.writestr('lab-bg/'+path,raw)
+        for path,raw in files.items():z.writestr(variant+'/'+path,raw)
         if extra:z.writestr(*extra)
     return stream.getvalue()
 
@@ -113,6 +114,10 @@ class BackgroundTests(unittest.TestCase):
         from spikes.publication_background import inert
         text='<html><body>Text about data-lab-background</body></html>'
         self.assertEqual(inert(text,{},'example.cz'),text)
+        text='<style data-lab-background>body{background:url("/archiv-bg/archiv-static.png")}</style><p>/lab-bg/lab-static.png</p>'
+        converted=inert(text,{'example.cz/archiv-bg/archiv-static.png':b'archive'},'example.cz')
+        self.assertIn('data:image/png;base64,',converted)
+        self.assertIn('<p>/lab-bg/lab-static.png</p>',converted)
 
     def test_scoped_library_build_preserves_background_host_baseline(self):
         selected=self.install();baseline=self.generate()
@@ -125,3 +130,24 @@ class BackgroundTests(unittest.TestCase):
         old=dict(self.service._materialize_release(state,baseline)[2].contents)
         new=dict(self.service._materialize_release(state,release)[2].contents)
         self.assertEqual({p:raw for p,raw in old.items() if p.startswith('proofofidea.cz/')},{p:raw for p,raw in new.items() if p.startswith('proofofidea.cz/')})
+
+    def add_archive(self):
+        raw=background_zip(variant='archiv-bg');assets=package(raw)
+        self.background.import_package(dict(project_id=self.pid,site_set_id=self.sid,expected_head=self.head(),operation_id=str(uuid4()),package_base64=base64.b64encode(raw).decode(),package_sha256=digest(raw)))
+        selected=dict(project_id=self.pid,site_set_id=self.sid,expected_head=self.head(),operation_id=str(uuid4()),hostname='antoninmicka.cz',settings=dict(scale=2,dim=.74,parallax=.2),assets={p:identifier(self.sid,'lab-background:'+p+':'+digest(data)) for p,data in assets.items()})
+        self.background.select(selected)
+        return assets
+
+    def test_archive_variant_coexists_without_changing_lab_site_bytes(self):
+        from spikes.publication_background import profile
+        self.install();baseline=self.generate();state=self.service._snapshot(self.pid)
+        old=dict(self.service._materialize_release(state,baseline)[2].contents)
+        assets=self.add_archive()
+        release=self.generate();state=self.service._snapshot(self.pid);new=dict(self.service._materialize_release(state,release)[2].contents)
+        self.assertEqual({p:r for p,r in old.items() if p.startswith('proofofidea.cz/')},{p:r for p,r in new.items() if p.startswith('proofofidea.cz/')})
+        self.assertIn(b'window.ArchivBg',new['antoninmicka.cz/archiv-bg/controls.js'])
+        self.assertEqual(new['antoninmicka.cz/archiv-bg/archiv-bg.js'],assets['archiv-bg.js'])
+        self.assertIn('data:image/png;base64,',self.service.release_preview(self.pid,self.sid,release['id'],'antoninmicka.cz')['html'])
+        mixed=dict(assets);mixed['lab-bg.js']=mixed.pop('archiv-bg.js')
+        with self.assertRaises(ValueError):profile(mixed)
+        with self.assertRaises(ValueError):package(background_zip(variant='archiv-bg',script=(Path(__file__).parent/'data/publication-lab-background.js').read_bytes()))
