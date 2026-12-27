@@ -420,6 +420,7 @@ APPLICATION_ROUTES = frozenset({
     '/v1/project-publication/pages/relocate',
     '/v1/project-publication/pages/list',
     '/v1/project-publication/pages/save',
+    '/v1/project-publication/pages/save-many',
     '/v1/project-publication/pages/preview',
     # Publication reads multiple projects and node-local intents; retain conservative application ownership.
     '/v1/project-publication/approve',
