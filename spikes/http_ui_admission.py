@@ -10,7 +10,6 @@ from spikes.http_admission_policy import ROUTE_LANES, PROJECT_ROUTES, ACTION_LAN
 HTTP_UI_ADMISSION_JS = r'''
 (()=>{
  const send=window.fetch.bind(window),lanes=new Map();let totalPending=0;
- const queueWaitMs=5000;
  const now=()=>globalThis.performance?.now?.()??Date.now();
  const routeLanes=Object.freeze(__FPW_ROUTE_LANES__);
  const projectFields=Object.freeze(__FPW_PROJECT_FIELDS__);
@@ -28,6 +27,10 @@ HTTP_UI_ADMISSION_JS = r'''
   const method=(options.method||input?.method||'GET').toUpperCase();
   if(url.origin!==location.origin||method!=='POST'||!url.pathname.startsWith('/v1/'))return send(input,options);
   const queuedAt=now();
+  // Publication already has a 120 s total request deadline (including this
+  // queue). Its validated project reads can themselves exceed 5 s. Preserve
+  // FIFO ownership while waiting; the caller signal can still end it earlier.
+  const queueWaitMs=url.pathname.startsWith('/v1/project-publication/')?120000:5000;
   const timing=url.pathname==='/v1/projects/open'?{queued_at:queuedAt,queue_ms:null,headers_ms:null,drain_ms:null}:null;
   const signal=options.signal||input?.signal;
   const aborted=()=>signal?.reason||new DOMException('Požadavek byl zrušen.','AbortError');

@@ -146,6 +146,43 @@ assert.deepEqual(calls.map(v=>v[0]),['/v1/held','/v1/retry']);assert.equal(calls
 controls.get('/v1/retry').close();await sent.text();await tick();assert.equal(timers.size,0);
 ''')
 
+    def test_publication_waits_behind_slow_read_and_sends_original_body_once(self):
+        self.run_deadline_case(r'''
+const controls=new Map();
+global.fetch=async(path,options)=>{calls.push([path,options.body]);return new Response(new ReadableStream({start(c){controls.set(path,c);}}));};
+''', r'''
+const held=await post('/v1/held');
+const body='{"operation_id":"original-publication"}';
+const publication=post('/v1/project-publication/publish/prepare',{body});
+const ordinary=post('/v1/ordinary').catch(e=>e);
+await advance(6000);
+assert.equal((await ordinary).outcome,'not-started');assert.equal(calls.length,1);
+controls.get('/v1/held').close();await held.text();
+const response=await publication;
+assert.deepEqual(calls,[['/v1/held',undefined],['/v1/project-publication/publish/prepare',body]]);
+controls.get('/v1/project-publication/publish/prepare').close();await response.text();await tick();
+assert.equal(timers.size,0);
+''')
+
+    def test_publication_queue_is_bounded_and_caller_can_cancel_before_dispatch(self):
+        self.run_deadline_case(r'''
+global.fetch=async(path)=>{calls.push(path);return new Response('{}');};
+let parked=[];
+Object.defineProperty(globalThis,'navigator',{configurable:true,value:{locks:{request(name,options,callback){return new Promise((resolve,reject)=>{
+ parked.push(callback);options.signal.addEventListener('abort',()=>reject(options.signal.reason),{once:true});
+});}}}});
+''', r'''
+const expired=post('/v1/project-publication/status').catch(e=>e);await tick();
+await advance(119999);assert.equal(calls.length,0);
+await advance(1);assert.equal((await expired).outcome,'not-started');
+await assert.rejects(parked[0]());
+const controller=new AbortController();
+const cancelled=post('/v1/project-publication/generate',{signal:controller.signal}).catch(e=>e);await tick();
+await advance(6000);controller.abort();assert.equal((await cancelled).outcome,'not-started');
+await assert.rejects(parked[1]());
+assert.equal(calls.length,0);assert.equal(timers.size,0);
+''')
+
     def test_web_lock_wait_has_same_deadline_and_no_late_dispatch(self):
         self.run_deadline_case(r'''
 let parked;

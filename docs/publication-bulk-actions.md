@@ -116,3 +116,20 @@ Po opravě souběžných odpovědí prošel závěrečný cílený běh všech 1
 testů knihovny, projektového editoru, hromadných akcí a opožděných načtení.
 Dále prošlo 33 backendových testů workflow, hromadných akcí a process recovery.
 Plná projektová brána pro předání PR zůstává neprovedená.
+
+## Čekání publikace na HTTP linku
+
+Publikační POST požadavky čekají ve stávající FIFO frontě nejvýše 120 sekund,
+včetně čekání na Web Lock jiného okna. `publicationRequest` nadále omezuje
+celou cestu (frontu, přenos i případný potvrzený server-busy retry) na svých
+120 sekund; jeho AbortSignal může čekání ukončit dříve. Ostatní HTTP požadavky
+si ponechávají pětisekundovou frontu. Na místním projektu trvalo samotné
+validované načtení snapshotu 5,758 s, takže původní pěti sekundový limit mohl
+odmítnout další publikaci ještě před odesláním.
+
+Úprava adaptuje existující browser admission a jeho časový rozpočet, nevytváří
+další frontu ani persistenci. Požadavek si ponechá původní tělo a místo ve FIFO;
+zůstává limit 64 požadavků a vlastnictví linky až do EOF. Vypršení před
+odesláním je `not-started`; po odeslání platí dosavadní `unknown` a obnova
+původní operace podle ADR 0091. Hranice filesystem/Git/index/journal a jejich
+recovery se nemění. Tato změna nezrychluje validaci projektu.
