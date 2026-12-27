@@ -73,14 +73,13 @@ class Projects:
             try:
                 root = directory(binding['root']); directory(root / '.git')
                 git = Git(root, deadline=deadline)
-                require(Path(git.run('rev-parse', '--show-toplevel').stdout.strip()) == root,
-                        'Registration must refer to the repository root')
-                head = git.head()
+                top, head = git.run('rev-parse', '--show-toplevel', 'HEAD').stdout.splitlines()
+                require(Path(top) == root, 'Registration must refer to the repository root')
                 meta = committed_project(git, head, binding['project_id'])
                 if self.network:
-                    from spikes.metadata import validate_snapshot
+                    from spikes.validated_commits import snapshot
                     require(all(item['privacy'] != 'local-only'
-                                for item in validate_snapshot(git.snapshot(head)).values()),
+                                for item in snapshot(git, head)[1].values()),
                             'Project contains local-only data')
                 require(git.head() == head, 'Project changed during catalog read')
                 row.update(title=meta['title'], description=meta.get('description', ''), available=True)

@@ -42,7 +42,8 @@ def checklist_items(body):
 
 def document(files, entities, artifact_id):
     prefix = f'artifacts/{artifact_id}/'
-    entries = {p: data for p, data in files.items() if p.startswith(prefix)}
+    from spikes.validated_commits import under
+    entries = under(files, prefix)
     require(entries and artifact_id in entities, 'Artifact does not exist')
     meta = entities[artifact_id]
     require(meta['kind'] == 'document', 'Only document artifacts are editable')

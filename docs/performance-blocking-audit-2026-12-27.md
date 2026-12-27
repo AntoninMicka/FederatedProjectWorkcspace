@@ -340,6 +340,23 @@ Pořadí odpovídá doporučenému postupu.
 - **Zdroje:** `spikes/task_queue.py` (`_lock`), `spikes/ide_bridge.py` (`database`), `spikes/task_work.py` (`_db`).
 - **Akceptace:** Opakovaný přístup nespustí Git; nahrazený adresář se ověří znovu.
 
+## Výsledek dávky AUDIT-B8
+
+Měřeno na stejných kopiích projektů, druhé čtení téhož commitu:
+
+| Operace | Před | Po |
+|---|---|---|
+| Publikační stav `proof-of-idea` | 5,68 s, 591 volání Gitu | 0,07 s, 11 volání |
+| Dotaz IDE na dva projekty | 2,62 s, 27 volání | 0,01 s, 7 volání |
+| Definice monitoringu `pokus` | 1,42 s, 134 volání | 0,01 s, 4 volání |
+
+Generovaný anonymní projekt (přes 2400 souborů, 200 MB): opakovaný cyklus
+monitoringu a dotazu IDE trvá 17 ms, což je asi 0,15 % jádra při periodě 10 s.
+
+Publikační záznamy (365) i důvěryhodné doklady (149) vyšly shodně. První čtení
+nového commitu velkého projektu dál trvá asi 2,7 s. Živý desktop s novou verzí
+se zatím neměřil. Návrh popisuje [ADR 0092](adr/0092-derived-results-of-immutable-commits.md).
+
 ## Co je v pořádku a zůstane
 
 - Journal, zápis přes Git a obnova po pádu.

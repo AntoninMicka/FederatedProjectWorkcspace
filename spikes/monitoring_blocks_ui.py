@@ -50,6 +50,12 @@ function blockText(tag,text){const e=document.createElement(tag);e.textContent=t
 function blockStatus(text){document.querySelector('#monitoring-block-state').textContent=text;}
 function blockRows(){return [...(blockCatalog?.blocks||[]).filter(b=>!blockProposal?.proposal.blocks.some(p=>p.id===b.id)),...(blockProposal?.proposal.blocks||[]).map(b=>({...b,ref:b.previous[0]||null,used_by:[],tasks:[]}))];}
 function blockName(id){return blockRows().find(b=>b.id===id)?.value.title||'Nedostupný blok';}
+function monitoringReleaseIntake(jobId){
+ return monitoringButton('Uzavřít neznámý příjem a povolit další kontrolu',async()=>{
+  if(!window.confirm('Původní výsledek zůstane neznámý. Povolit další kontrolu zdroje?'))return;
+  await monitoringRequest('block-release',{job_id:jobId,confirm:true});await loadMonitoringBlocks();
+ },blockReadOnly());
+}
 function blockReadOnly(){return activeProject?.readOnly||!blockCatalog?.can_manage;}
 async function loadMonitoringBlocks(){
  if(!activeProject)return;const pid=activeProject.id,sequence=++blockLoadSequence;
@@ -92,10 +98,7 @@ function renderMonitoringBlocks(){
     if(!window.confirm('Vydat přesně tento návrh zprávy do projektu?'))return;
     await monitoringRequest('block-publish',{run_id:j.id,approval_digest:j.result.approval_digest,confirm:true});await loadMonitoringBlocks();
    },blockReadOnly()||!!(j.result?.protection&&!j.result.protection.finalized)));
-   if(j.state==='unknown'&&j.intent.kind==='intake'&&j.intent.connector!=='x-twitter')article.append(monitoringButton('Uzavřít neznámý příjem a povolit další kontrolu',async()=>{
-    if(!window.confirm('Původní výsledek zůstane neznámý. Povolit další kontrolu zdroje?'))return;
-    await monitoringRequest('block-release',{job_id:j.id,confirm:true});await loadMonitoringBlocks();
-   },blockReadOnly()));
+   if(j.state==='unknown'&&j.intent.kind==='intake'&&j.intent.connector!=='x-twitter')article.append(monitoringReleaseIntake(j.id));
    content.append(article);
   }
   return;
@@ -128,7 +131,12 @@ function renderMonitoringBlocks(){
     if(row.latest_intake?.state==='prepared')article.append(monitoringButton('Dokončit původní načtení X',()=>read(row.latest_intake.id),readonly));
    }
    if(c.connector==='rss-atom'){
-    article.append(blockText('p','Tento uzel: '+(row.runtime?.enabled?'sběr zapnutý':'sběr vypnutý')+' · poslední úspěch: '+(row.runtime?.last_success||'zatím žádný')+' · příští kontrola: '+(row.runtime?new Date(row.runtime.next_due*1000).toLocaleString():'nenastavena')));
+    const paused=row.runtime?.enabled&&row.runtime.paused;
+    article.append(blockText('p','Tento uzel: '+(paused?'sběr stojí':row.runtime?.enabled?'sběr zapnutý':'sběr vypnutý')+' · poslední úspěch: '+(row.runtime?.last_success||'zatím žádný')+' · příští kontrola: '+(paused?'až po uzavření neznámého příjmu':row.runtime?new Date(row.runtime.next_due*1000).toLocaleString():'nenastavena')));
+    if(paused){
+     article.append(blockText('p','Kontrola zdroje'+(paused.started_at?' z '+new Date(paused.started_at*1000).toLocaleString():'')+' skončila s neznámým výsledkem. Další kontroly se samy nespustí.'));
+     article.append(monitoringReleaseIntake(paused.job_id));
+    }
     if(row.runtime?.error)article.append(blockText('p',row.runtime.error));
     for(const reason of row.latest_intake?.result?.selection_summary||[])article.append(blockText('p',blockName(reason.filter_id)+' · '+({selected:'Vybráno',discarded:'Vyřazeno',waiting:'Čeká',error:'Chyba'})[reason.decision]+' '+reason.count+' · '+reason.reason));
     article.append(monitoringButton(row.runtime?.enabled?'Pozastavit sběr':'Zapnout sběr',async()=>{

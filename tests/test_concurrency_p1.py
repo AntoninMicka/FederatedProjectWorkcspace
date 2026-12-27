@@ -198,26 +198,27 @@ class HTTPP1Tests(unittest.TestCase):
 class SnapshotP1Tests(unittest.TestCase):
     def test_slow_pure_view_does_not_own_writer_and_rejects_changed_head(self):
         from spikes.artifacts import Artifacts
-        from spikes.storage import Git, StaleIndex
+        from spikes import workspace as workspace_module
+        from spikes.storage import StaleIndex
         f = ownership.ProjectHTTPOwnershipTests(); f.setUp(); self.addCleanup(f.doCleanups)
         pid = f.ids[0]; ws = f.projects.workspace(pid)
         head = ws.git.head()
         f.projects.open(pid)
         entered, release = threading.Event(), threading.Event()
-        original = Git.snapshot; outcome = []
-        def pause(git, *args, **kwargs):
+        original = workspace_module.project_task_graph; outcome = []
+        def pause(*args, **kwargs):
             if threading.current_thread().name == 'pure-view':
                 entered.set()
                 if not release.wait(5):
                     raise AssertionError('Read not released')
-            return original(git, *args, **kwargs)
+            return original(*args, **kwargs)
         def read():
             try:
                 with bounded_project_requests():
                     f.projects.plan_view(pid)
             except Exception as exc:
                 outcome.append(exc)
-        with patch.object(Git, 'snapshot', pause):
+        with patch.object(workspace_module, 'project_task_graph', pause):
             worker = threading.Thread(target=read, name='pure-view'); worker.start()
             try:
                 self.assertTrue(entered.wait(2))

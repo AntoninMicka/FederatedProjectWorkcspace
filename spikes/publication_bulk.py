@@ -18,23 +18,28 @@ class PublicationBulk:
         self.flow=PublicationWorkflow(service)
 
     def _scope(self,request):
-        self.service._authorize(request['project_id'],manage=True);self.service._admin()
+        self._access(request)
         state,site,snapshot,identity,_=self.service._inputs(request['project_id'],request['site_set_id'])
+        return state,site,snapshot,identity
+
+    def _access(self,request):
+        self.service._authorize(request['project_id'],manage=True);self.service._admin()
         target=self.service._read_target()
         require(not target or all(target[k]==request[k] for k in ('project_id','site_set_id')),'Another project owns this publication target')
         if target:self.service._target(request['project_id'],request['site_set_id'])
-        return state,site,snapshot,identity
 
     def list(self,request):
         require(set(request)=={'project_id','site_set_id'},'Invalid bulk publication scope')
-        state,site,snapshot,_=self._scope(request)
-        library=(snapshot.get('shared_content') or {}).get('hostname')
+        # An inventory needs names only; rendering inputs belong to check().
+        self._access(request)
+        state,site=self.service._site(request['project_id'],request['site_set_id'])
+        library,hostnames=self.service._domains(state,site)
         titles={s['hostname']:s['title'] for s in site['config']['sites']}
         pending=self.flow.pending(request)['attempt'];selection=[]
         if pending:
             intent=json.loads(releases.read_file(self.service.cms._root()/'publication-workflows'/pending['operation_id']/'intent.json'))
             selection=intent['preview']['plan'].get('selected_hostnames',[intent['request'].get('hostname')])
-        return dict(expected_head=state[1],pending=pending,pending_selection=selection,domains=[dict(hostname=h,title='Sdílená knihovna' if h==library else titles.get(h,h),kind='library' if h==library else 'website') for h in self.service.cms._hostnames(snapshot)])
+        return dict(expected_head=state[1],pending=pending,pending_selection=selection,domains=[dict(hostname=h,title='Sdílená knihovna' if h==library else titles.get(h,h),kind='library' if h==library else 'website') for h in hostnames])
 
     def check(self,request):
         require(set(request)=={'project_id','site_set_id','expected_head','hostnames'},'Invalid bulk check')

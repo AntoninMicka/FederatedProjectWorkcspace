@@ -16,7 +16,7 @@ from uuid import UUID, uuid5
 from spikes.administration import Administration, AccessDenied
 from spikes.configuration import committed_project, parse_node, read_config
 from spikes.cross_references import CrossReferences
-from spikes.metadata import MAX_FILE, require, uuid, validate_snapshot
+from spikes.metadata import MAX_FILE, ValidationError, require, uuid
 from spikes.project_creation import ProjectCreation
 from spikes.project_relations import ProjectRelations
 from spikes.project_relation_resolver import ProjectRelationResolver
@@ -26,6 +26,8 @@ from spikes.publication_cloudflare import PublicationDeployment, read_project_ta
 from spikes import publication_schema as schema
 from spikes import publication_release as releases
 from spikes.sqlite_ownership import bounded_connect
+from spikes.storage import StaleIndex
+from spikes.validated_commits import publication_records, snapshot as validated_snapshot
 
 
 def now():
@@ -69,57 +71,73 @@ class ProjectPublications:
     @staticmethod
     def _known(ws, db, head):
         known = {}
-        checked = set()
+        ancestors = None
         for op, raw in db.execute("SELECT id,record FROM operations WHERE done=1 AND record LIKE '%publication_lifecycle%'"):
             record = json.loads(raw)
             if not record.get('publication_lifecycle'):
                 continue
             commit = record['commit_id']
-            if commit not in checked:
-                require(not ws.git.run('merge-base', '--is-ancestor', commit, head, check=False).returncode,
-                        'Known publication history is missing; restore project history')
-                checked.add(commit)
+            if ancestors is None:
+                ancestors = set(ws.git.run('rev-list', head).stdout.split())
+            require(commit in ancestors, 'Known publication history is missing; restore project history')
             known[op] = record
         return known
 
     @staticmethod
-    def _trusted(ws, db, head, value, *, known=None):
-        op = value.get('operation_id')
-        if not op:
-            return False
-        if known is None:
-            row = db.execute('SELECT record FROM operations WHERE id=? AND done=1', (op,)).fetchone()
-            if not row:
-                return False
-            record = json.loads(row[0])
-            if not record.get('publication_lifecycle') or ws.git.run(
-                    'merge-base', '--is-ancestor', record['commit_id'], head, check=False).returncode:
-                return False
-        else:
-            # This map belongs only to the current locked, HEAD-pinned read.
-            record = known.get(op)
-            if record is None:
-                return False
-        path = f"artifacts/{value['id']}/publication.json"
-        if path not in record['paths']:
-            return False
-        expected = releases.encoded(value)
-        # Inspect only the attested path. Historical images and unrelated assets
-        # are not evidence for this record; the current full snapshot is still validated.
-        entry = ws.git.run('ls-tree', '-l', '-z', record['commit_id'], '--', path).stdout
-        if not entry:
-            return False
-        entries = list(filter(None, entry.split('\0')))
-        require(len(entries) == 1, 'Invalid publication evidence tree')
-        info, name = entries[0].split('\t', 1)
-        mode, kind, oid, size = info.split()
-        require(name == path and mode in {'100644', '100755'} and kind == 'blob',
-                'Invalid publication evidence entry')
-        require(len(oid) in {40, 64} and all(c in '0123456789abcdef' for c in oid),
-                'Invalid publication evidence object')
-        if int(size) != len(expected) or len(expected) > MAX_FILE:
-            return False
-        return ws.git.run('cat-file', 'blob', oid, binary=True).stdout == expected
+    def _trusted_ids(ws, records, known):
+        """Match every record with the exact bytes its own native write committed.
+
+        Inspect only the attested path of each native receipt: historical images
+        are no evidence for the record. Two Git processes serve all records.
+        """
+        def batch(names):
+            raw = ws.git.run('cat-file', '--batch', binary=True,
+                             input=''.join(name + '\n' for name in names).encode('ascii')).stdout
+            offset, found = 0, []
+            for name in names:
+                end = raw.find(b'\n', offset)
+                require(end >= 0, 'Invalid publication evidence header')
+                header = raw[offset:end]; offset = end + 1
+                if header == name.encode('ascii') + b' missing':
+                    found.append(None)
+                    continue
+                oid, kind, size = header.decode('ascii').split()
+                size = int(size)
+                require(raw[offset + size:offset + size + 1] == b'\n', 'Truncated publication evidence')
+                found.append((oid, kind, raw[offset:offset + size])); offset += size + 1
+            require(offset == len(raw), 'Unexpected publication evidence data')
+            return found
+
+        claimed = []
+        for id_, value in records.items():
+            record = known.get(value.get('operation_id'))
+            if record is not None and f'artifacts/{id_}/publication.json' in record['paths']:
+                claimed.append((id_, value, record['commit_id'] + ':artifacts/' + id_))
+        if not claimed:
+            return set()
+        blobs = {}
+        for (id_, value, _), tree in zip(claimed, batch([name for _, _, name in claimed])):
+            if tree is None or tree[1] != 'tree':
+                continue
+            width, data, offset = len(tree[0]) // 2, tree[2], 0
+            while offset < len(data):
+                space = data.index(b' ', offset); end = data.index(b'\0', space)
+                mode, name = data[offset:space], data[space + 1:end]
+                oid = data[end + 1:end + 1 + width].hex(); offset = end + 1 + width
+                if name != b'publication.json':
+                    continue
+                require(mode in {b'100644', b'100755'}, 'Invalid publication evidence entry')
+                expected = releases.encoded(value)
+                # The object ID filters by content before any blob is requested.
+                algorithm = hashlib.sha1 if width == 20 else hashlib.sha256
+                if (len(expected) <= MAX_FILE
+                        and algorithm(b'blob %d\0' % len(expected) + expected).hexdigest() == oid):
+                    blobs[id_] = oid, expected
+        if not blobs:
+            return set()
+        found = batch([oid for oid, _ in blobs.values()])
+        return {id_ for (id_, (_, expected)), blob in zip(blobs.items(), found)
+                if blob is not None and blob[1:] == ('blob', expected)}
 
     def _snapshot(self, pid, *, public_pin=None):
         def authorize():
@@ -130,16 +148,18 @@ class ProjectPublications:
             require(read['privacy'] == 'public' and read.get('newer') is None, 'Public source is unavailable')
         authorize()
         ws = self.artifacts.workspace(pid); ws.repair_index()
+        # Own the journal only to pin HEAD with its native evidence. Reading and
+        # validating the immutable commit must not hold back a project writer.
         with ws.journal.lock(shared=True), ws.journal.connect() as db:
             ws._read_shared(db); head = ws.git.head(); committed_project(ws.git, head, pid)
             known = self._known(ws, db, head)
-            files = ws.git.snapshot(head); entities = validate_snapshot(files)
-            records = schema.records(files, entities)
-            require(all(v.get('project_id', v.get('source_project_id')) == pid for v in records.values()),
-                    'Publication record belongs to another project')
-            trusted = {id_ for id_, v in records.items() if self._trusted(ws, db, head, v, known=known)}
-            if public_pin is None: self._authorize(pid)
-            require(ws.git.head() == head, 'Publication project changed')
+        files, entities = validated_snapshot(ws.git, head)
+        records = publication_records(ws.git, head, files, entities)
+        require(all(v.get('project_id', v.get('source_project_id')) == pid for v in records.values()),
+                'Publication record belongs to another project')
+        trusted = self._trusted_ids(ws, records, known)
+        try: ws.snapshot_checkpoint(head)
+        except StaleIndex: raise ValidationError('Publication project changed') from None
         authorize()
         return ws, head, files, entities, records, trusted
 
@@ -172,9 +192,9 @@ class ProjectPublications:
         return self._result(pid, r)
 
     def _result(self, pid, receipt):
-        ws = self.artifacts.workspace(pid); files = ws.git.snapshot(receipt['commit_id'])
-        records = schema.records(files, validate_snapshot(files))
-        entities=validate_snapshot(files)
+        ws = self.artifacts.workspace(pid)
+        files, entities = validated_snapshot(ws.git, receipt['commit_id'])
+        records = publication_records(ws.git, receipt['commit_id'], files, entities)
         made = [v for i, v in records.items() if f'artifacts/{i}/publication.json' in receipt['paths']]
         require(all(self._readable(entities[v['id']]) for v in made), 'Publication result is unavailable at this boundary')
         for build in list(made):
@@ -310,6 +330,18 @@ class ProjectPublications:
                 authorization=authorization,sha256=releases.digest(releases.encoded(value))))
             heads[selected['source_project_id']] = head
         return projected, pins, heads
+
+    def _domains(self, state, site):
+        """Name the library and every publishable host without building render inputs."""
+        from spikes.publication_routing import projection as route_projection, hosts as route_hosts
+        from spikes.publication_shared import SharedContent
+        candidates=[p for p in state[4].values() if p['schema']==schema.schema('page') and p['site_set_id']==site['id'] and p['disclosure']=='candidate']
+        require(all(self._readable(state[3][p['id']]) for p in candidates), 'Page is unavailable at this boundary')
+        hosts={s['hostname'] for s in site['config']['sites']}|{p['hostname'] for p in candidates}|route_hosts(route_projection(candidates))
+        library=SharedContent(self).library(state,site)
+        if library:hosts.add(library['hostname'])
+        require(len(hosts)<=32,'A release supports at most 32 domains')
+        return library and library['hostname'], sorted(hosts)
 
     def _inputs(self, pid, site_id, publication_scope=None):
         state, site = self._site(pid, site_id); _, head, files, entities, _, _ = state

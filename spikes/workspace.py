@@ -18,6 +18,7 @@ from spikes.task_graph import project_task_graph
 from spikes.journal import Journal, RecoveryConflict, snapshot
 from spikes.metadata import MAX_METADATA, require, validate_snapshot, validate_transition
 from spikes.storage import Git, Index, StaleIndex, projection
+from spikes.validated_commits import snapshot as validated_snapshot, under
 
 
 
@@ -448,8 +449,7 @@ class Workspace:
         """Validate immutable Git outside writer ownership, then verify freshness."""
         head = self.snapshot_checkpoint()
         committed_project(self.git, head, project_id)
-        files = self.git.snapshot(head)
-        entities = validate_snapshot(files)
+        files, entities = validated_snapshot(self.git, head, validate_snapshot)
         require(not network or all(m['privacy'] != 'local-only' for m in entities.values()),
                 'Project contains local-only data')
         self.snapshot_checkpoint(head)
@@ -490,8 +490,7 @@ class Workspace:
                 result = json.loads(cached[0])
                 result['conflict_summary'] = self._project_conflict_hint(commit, branch)
                 return result
-        files = self.git.snapshot(commit)
-        entities = validate_snapshot(files)
+        files, entities = validated_snapshot(self.git, commit, validate_snapshot)
         if network:
             require(all(item['privacy'] != 'local-only' for item in entities.values()),
                     'Project contains local-only data')
@@ -504,7 +503,7 @@ class Workspace:
                 for id_, item in view['entities'].items()]
         if artifact_id is not None:
             prefix = f'artifacts/{artifact_id}/'
-            entries = {p: raw for p, raw in files.items() if p.startswith(prefix)}
+            entries = under(files, prefix)
             require(entries and artifact_id in entities, 'Artifact is not in this project')
             metadata = entities[artifact_id]
             sidecar = prefix + 'metadata.json' in entries

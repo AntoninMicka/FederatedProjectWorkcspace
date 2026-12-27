@@ -23,9 +23,8 @@ function bulkScope(ctx,sid,generation){return publicationContext===ctx&&activePr
 async function bulkLoad(){
  const ctx=publicationScope(),sid=ctx.site?.id,generation=++bulkGeneration;if(!sid)return;
  const previous=ctx.bulkSiteSet===sid?ctx.bulkSelected||null:null;bulkEl('domains').replaceChildren();bulkEl('message').textContent='Načítám weby…';
- const pending=await publicationRequest('publish/pending',{site_set_id:sid});if(!bulkScope(ctx,sid,generation))return;bulkEl('resume').hidden=!pending.attempt;if(pending.attempt)ctx.publishAttempt=ctx.publishAttempt||pending.attempt;
  const data=await publicationRequest('bulk/list',{site_set_id:sid});if(!bulkScope(ctx,sid,generation))return;
- ctx.bulkInventory=data;ctx.bulkRows=null;ctx.bulkSiteSet=sid;
+ if(data.pending)ctx.publishAttempt=ctx.publishAttempt||data.pending;ctx.bulkInventory=data;ctx.bulkRows=null;ctx.bulkSiteSet=sid;
  bulkEl('domains').replaceChildren();
  for(const row of data.domains){const label=document.createElement('label'),input=document.createElement('input'),state=document.createElement('span');input.type='checkbox';input.value=row.hostname;input.checked=!previous||previous.includes(row.hostname);input.addEventListener('change',()=>{ctx.bulkSelected=bulkSelected();});state.dataset.bulkState=row.hostname;state.textContent=' — Neověřeno';label.append(input,document.createTextNode(' '+row.hostname+(row.kind==='library'?' · knihovna':'')),state);bulkEl('domains').append(label);}
  ctx.bulkSelected=bulkSelected();bulkEl('update').disabled=!ctx.status.can_approve||!ctx.status.can_deploy;bulkEl('check').disabled=!ctx.status.can_approve||!ctx.status.can_deploy;
@@ -62,24 +61,24 @@ async function bulkObserve(){
 }
 bulkEl('resume').addEventListener('click',()=>bulkObserve().catch(bulkError));
 bulkEl('update').addEventListener('click',async()=>{
- let ctx=publicationScope();const sid=ctx.site?.id,button=bulkEl('update');if(!sid||ctx.publishBusy)return;ctx.publishBusy=true;button.disabled=true;document.querySelector('#publication-publish').disabled=true;
+ let ctx=publicationScope();const sid=ctx.site?.id,button=bulkEl('update');if(!sid||ctx.publishBusy)return;ctx.publishBusy=true;button.disabled=true;const budget=publicationBudget();document.querySelector('#publication-publish').disabled=true;
  try{
-  const inventory=await publicationRequest('bulk/list',{site_set_id:sid});if(!bulkScope(ctx,sid))return;
-  if(ctx.publishAttempt||inventory.pending){ctx.publishAttempt=ctx.publishAttempt||inventory.pending;const result=await publicationRequest('publish/status',ctx.publishAttempt);if(!bulkScope(ctx,sid))return;
+  const inventory=await budget.step('načtení webů','bulk/list',{site_set_id:sid});if(!bulkScope(ctx,sid))return;
+  if(ctx.publishAttempt||inventory.pending){ctx.publishAttempt=ctx.publishAttempt||inventory.pending;const result=await budget.step('ověření předchozí akce','publish/status',ctx.publishAttempt);if(!bulkScope(ctx,sid))return;
    if(['completed','closed-unverified'].includes(result.state)){ctx.publishAttempt=null;if(!await bulkRefresh(ctx,sid))return;bulkEl('message').textContent='Předchozí akce je uzavřená. Novou aktualizaci spusťte samostatně.';return;}
    if(result.state!=='prepared'){bulkPendingControls(ctx,result.state);throw Error('Předchozí akce je neověřená. Nové nasazení nebylo spuštěno.');}
    if(!window.confirm('Dokončit dříve potvrzenou akci pro '+(inventory.pending_selection||[]).join(', ')+'? Původní výběr zůstane zachovaný.'))return;
   }else{
-   const fresh=await publicationCurrentForPublish(ctx);if(!fresh)return;
+   const fresh=await budget.run('kontrola projektu',()=>publicationCurrentForPublish(ctx));if(!fresh)return;
    if(fresh!==ctx){ctx=fresh;await bulkLoad();if(!bulkScope(ctx,sid))return;}
    const selected=bulkSelected();if(!selected.length)throw Error('Vyberte alespoň jeden web.');
-   bulkEl('message').textContent='Ukládám a připravuji společné vydání…';await publicationSave();if(!bulkScope(ctx,sid))return;
-   const operation_id=crypto.randomUUID(),preview=await publicationRequest('publish/prepare',{site_set_id:sid,operation_id,expected_head:ctx.head,hostnames:selected});if(!bulkScope(ctx,sid))return;
+   bulkEl('message').textContent='Ukládám a připravuji společné vydání…';await budget.run('uložení',publicationSave);if(!bulkScope(ctx,sid))return;
+   const operation_id=crypto.randomUUID(),preview=await budget.step('příprava vydání','publish/prepare',{site_set_id:sid,operation_id,expected_head:ctx.head,hostnames:selected});if(!bulkScope(ctx,sid))return;
    ctx.head=preview.expected_head;activeProject.head=ctx.head;const plan=preview.plan,attempt={site_set_id:sid,operation_id,preview_sha256:preview.preview_sha256,approved:true};
    if(!window.confirm('Aktualizovat společně tyto weby?\n\n'+plan.selected_hostnames.join('\n')+'\n\n'+plan.files+' souborů. Ostatní weby zůstanou v poslední publikované podobě. DNS se nemění.'+(plan.activate_project?'\nSpráva portálu se převede do projektu se zálohou původního nastavení.':''))){await publicationRequest('publish/cancel',attempt);await bulkLoad();bulkEl('message').textContent='Aktualizace zrušena před nasazením.';return;}
    ctx.publishAttempt=attempt;
   }
-  bulkEl('message').textContent='Aktualizuji společné vydání…';await publicationRequest('publish/confirm',ctx.publishAttempt);if(!bulkScope(ctx,sid))return;
+  bulkEl('message').textContent='Aktualizuji společné vydání…';await budget.step('nasazení','publish/confirm',ctx.publishAttempt);if(!bulkScope(ctx,sid))return;
   ctx.publishAttempt=null;if(!await bulkRefresh(ctx,sid))return;bulkEl('message').textContent='Společná aktualizace dokončena. Stav obsahu můžete znovu zkontrolovat.';
  }catch(error){if(bulkScope(ctx,sid)){bulkError(error);if(ctx.publishAttempt){try{const current=await publicationRequest('publish/status',ctx.publishAttempt);bulkPendingControls(ctx,current.state);}catch(ignored){bulkEl('resume').hidden=false;}}}}
  finally{ctx.publishBusy=false;if(bulkScope(ctx,sid)){button.disabled=false;document.querySelector('#publication-publish').disabled=!ctx.status.can_approve||!ctx.status.can_deploy;}}
