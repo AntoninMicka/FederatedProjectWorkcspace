@@ -72,6 +72,19 @@ Selhání jedné položky brání uložení celé změny výběru. Individuáln�
 `import_package` / `select` zůstávají použitelné; jednotlivý halový ZIP má
 kořen `hala-bg/`. Nejde o obecný import JS ani editor libovolných scén.
 
+## Doplňková dvojice hal
+
+`pozadi-tonymicka-brainstorm.zip` používá jiný kontejner: dva kořeny
+`tonymicka.cz/hala-bg/` a `brainstorm.proofofidea.cz/hala-bg/`. Přijímá ho
+`Backgrounds.import_companions`. Profily a jejich hashe jsou v uzavřené
+`COMPANIONS` tabulce. Brainstorm má čtyři GIF vrstvy; tonymicka pět včetně
+`s5.gif`. Nastavení i ovládání zůstávají stejné jako u hal.
+
+Původní osmivariantní balík má nadále stejný kontrakt a lze opakovat i jeho
+staré requesty. Rozšíření nemění jeho seznam povinných složek. Ve všech
+variantách je pauza pouze pro aktuální stránku: preference se podle přímého
+rozhodnutí vlastníka do úložiště neukládá.
+
 ## Projektová data a kontrola kódu
 
 Volitelné pole `backgrounds` záznamu sdílené knihovny mapuje hostname na:

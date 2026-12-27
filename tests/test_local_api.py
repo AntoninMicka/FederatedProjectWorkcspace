@@ -38,6 +38,7 @@ class LocalAPITests(unittest.TestCase):
         from spikes.web_server import WebHandler
         validate_route_ownership(DesktopManagementHandler.post_paths)
         validate_route_ownership(WebHandler.post_paths)
+        self.assertEqual(request_lane('/v1/project-publication/pages/save-many'), 'application_lane')
         with self.assertRaisesRegex(ValueError, 'ownership audit'):
             validate_route_ownership(WebHandler.post_paths | {'/v1/new-mutation'})
         self.assertEqual(request_lane('/v1/administration', {'action':'list'}), 'node_status_lane')

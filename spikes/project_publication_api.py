@@ -5,7 +5,7 @@ from spikes.metadata import require
 from spikes.project_publication import ProjectPublications
 
 PREFIX='/v1/project-publication/'
-ACTIONS=('pages/route-preview','pages/relocate','bulk/list','bulk/check','analytics/status','analytics/configure','analytics/report','analytics/export','shared/list','shared/save','shared/configure','publish/close-preview','publish/close-confirm','publish/cancel','publish/pending','publish/prepare','publish/confirm','publish/status','domains/cancel','domains/status','domains/preview','domains/confirm','pages/list','pages/save','pages/preview','status','save','preview','release-preview','generate','approve','revoke','public-selection','candidates','target/configure',
+ACTIONS=('pages/route-preview','pages/relocate','bulk/list','bulk/check','analytics/status','analytics/configure','analytics/report','analytics/export','shared/list','shared/save','shared/configure','publish/close-preview','publish/close-confirm','publish/cancel','publish/pending','publish/prepare','publish/confirm','publish/status','domains/cancel','domains/status','domains/preview','domains/confirm','pages/list','pages/save','pages/save-many','pages/preview','status','save','preview','release-preview','generate','approve','revoke','public-selection','candidates','target/configure',
          'deployment/status','deployment/preview','deployment/confirm','deployment/cancel',
          'migration/preview','migration/import','migration/cutover-preview','migration/cutover','migration/rollback')
 ROUTES={PREFIX+a for a in ACTIONS}
@@ -48,6 +48,7 @@ def dispatch(handler, request):
         from spikes.publication_pages import PublicationPages
         pages=PublicationPages(service)
         if action=='pages/save':return pages.save(request)
+        if action=='pages/save-many':return pages.save_many(request)
         if action=='pages/route-preview':return pages.route_preview(request)
         if action=='pages/relocate':return pages.relocate(request)
         if action=='pages/list':
