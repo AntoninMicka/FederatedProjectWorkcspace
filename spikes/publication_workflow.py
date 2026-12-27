@@ -176,9 +176,11 @@ class PublicationWorkflow:
             provider = self._provider(intent).preview({})
             require(provider['current'].get('provider_release_sha256')==intent.get('baseline_provider_tag',intent['generate'].get('publication_scope',{}).get('baseline_release_id')), 'Published baseline changed during preparation')
             intent['provider'] = provider
+            built_input=next(r for r in result['records'] if r['schema']=='fpw-publication-input-v1')
+            selected=built_input['snapshot']['publication_scope'].get('hostnames',request.get('hostnames',[request.get('hostname')]))
             plan = dict(project_id=request['project_id'],site_set_id=request['site_set_id'],
                 operation_id=request['operation_id'],release_artifact_id=release['id'],release_id=release['release_id'],
-                hostname=request.get('hostname'),selected_hostnames=sorted(request.get('hostnames',[request.get('hostname')])),hostnames=hosts,files=len([a for a in release['manifest']['assets'] if a['path'].split('/')[0] in request.get('hostnames',[request.get('hostname')])]),worker_name=provider['plan']['worker_name'],
+                hostname=request.get('hostname'),selected_hostnames=sorted(selected),hostnames=hosts,files=len([a for a in release['manifest']['assets'] if a['path'].split('/')[0] in selected]),worker_name=provider['plan']['worker_name'],
                 account_id=provider['plan']['account_id'],source=intent['source'],
                 activate_project=(intent['source']['target'] or {}).get('mode') != 'project',
                 provider_preview_sha256=provider['preview_sha256'],dns='unchanged')
@@ -358,6 +360,18 @@ def publication_error(error):
     if isinstance(error,AnalyticsConnectionError):
         return dict(diagnostic='analytics-connection-unavailable',error='Připojení měření se neuložilo. Ověřte D1 database ID, schéma návštěvnosti a oprávnění tokenu D1 Read.')
     messages={
+        'Page address collides with another page or root presentation':('page-address-collision','Adresu už používá jiná stránka nebo úvodní prezentace domény. Zvolte jinou cestu nebo doménu.'),
+        'Duplicate page address':('page-address-duplicate','Stejná adresa je uvedená vícekrát. Hlavní adresu neopakujte mezi přesměrováními.'),
+        'Invalid page address hostname':('page-hostname-invalid','Zadejte platnou doménu malými písmeny, bez https://, portu a cesty.'),
+        'Page paths must use lowercase segments and a trailing slash':('page-path-invalid','Cestu pište malými písmeny, číslicemi a pomlčkami, například /dashboard/ nebo /dum/panely/.'),
+        'Reserved page path':('page-path-reserved','Tato cesta je vyhrazená pro soubory webu. Zvolte jiný název stránky.'),
+        'A nested page needs a domain root presentation or root alias':('page-root-missing','Doména potřebuje úvodní stránku nebo přesměrování kořenové adresy /. Nejprve je doplňte.'),
+        'A moved page still needs its previous host declared as an alias':('page-old-host-missing','Původní publikovaná doména musí zůstat deklarovaná. Zachovejte ji jako přesměrování nebo úvodní stránku.'),
+        'Page project changed':('draft-changed','Projekt se od načtení změnil. Uchovejte rozepsaný text a znovu načtěte stránky.'),
+        'Page move preview changed':('page-move-stale','Náhled přesunu se změnil. Znovu zkontrolujte adresy a potvrďte aktuální návrh.'),
+        'Page routing changed after generation':('draft-changed','Adresy stránek se od přípravy změnily. Připravte nové vydání.'),
+        'Prepared page routing renderer changed':('preparation-outdated','Příprava stránek se změnila. Vytvořte nový náhled.'),
+        'Use the confirmed page move to change an existing address':('page-move-required','Adresu uložené stránky změňte přes Přesunout stránku a spravovat další adresy.'),
         'Project changed before publication':('draft-changed','Projekt se od načtení editoru změnil. Znovu načtěte webový celek a připravte publikování znovu. Rozpracované změny nejprve uchovejte.'),
         'Publish the shared library before pages that depend on it':('shared-library-unpublished','Nejprve publikujte sdílenou knihovnu. Vybraná stránka odkazuje na dosud nevydané společné prvky.'),
         'Legacy publication preparation must be renewed':('preparation-outdated','Příprava vznikla pro starý společný postup. Spusťte Publikovat znovu pro vybranou doménu.'),

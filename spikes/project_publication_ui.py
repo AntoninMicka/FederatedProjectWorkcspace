@@ -78,6 +78,8 @@ async function publicationRequest(action,body={}){
  const checkScope=()=>{
   if(publicationContext!==ctx||activeProject?.id!==ctx.pid||request.site_set_id&&ctx.site?.id!==request.site_set_id)throw Error('Projekt nebo publikační celek se změnil; starý výsledek nebyl přenesen.');
   if(domainAction&&request.hostname&&ctx.selectedHost!==request.hostname)throw Error('Vybraná doména se změnila.');
+  if(domainAction&&request.path!==undefined&&request.path!==publicationRoutePath())throw Error('Vybraná stránka se změnila.');
+  if(['pages/route-preview','pages/relocate'].includes(action)&&request.page_id!==ctx.editPage?.id)throw Error('Vybraná stránka se změnila.');
  };
  let result;
  for(let attempt=0;;attempt++){
@@ -148,7 +150,7 @@ function publicationRelease(){const ctx=publicationScope(),rid=document.querySel
 async function publicationViewRelease(){
  const ctx=publicationScope(),r=publicationRelease();ctx.previewDisplayMode='release';ctx.reviewedReleaseId=null;if(!r.manifest.hostnames.includes(ctx.selectedHost))throw Error('Vybrané vydání neobsahuje tuto doménu.');document.querySelector('#project-publication-approve-confirm').checked=false;
  document.querySelector('#project-publication-approve').disabled=true;document.querySelector('#project-publication-approve-confirm').disabled=true;
- const result=await publicationRequest('release-preview',{site_set_id:ctx.site.id,release_artifact_id:r.id,hostname:ctx.selectedHost});
+ const result=await publicationRequest('release-preview',{site_set_id:ctx.site.id,release_artifact_id:r.id,hostname:ctx.selectedHost,path:publicationRoutePath()});
  document.querySelector('#cms-preview-frame').srcdoc=result.html;document.querySelector('#cms-request-preview').textContent=JSON.stringify({release_id:result.release_id,assets:result.assets},null,2);
  document.querySelector('#cms-preview').hidden=false;document.querySelector('#cms-generate-button').disabled=true;
  ctx.preview=null;ctx.reviewedReleaseId=result.release_id;
@@ -303,7 +305,7 @@ for(const [id,mode] of [['publication-graph-preview','candidate'],['publication-
  const heldSelection=ctx.pageData?.pages.some(p=>p.hostname===ctx.selectedHost&&p.disclosure==='hold');
  if(mode==='hold'&&!heldSelection){const selected=ctx.pageData.pages.find(p=>p.disclosure==='hold');if(!selected)throw Error('Není pozastavená stránka.');publicationOpenHost(selected.hostname);return;}
  if(mode==='candidate'&&heldSelection){queueMicrotask(()=>document.querySelector('#publication-hold-preview').click());return;}
- const result=mode==='candidate'?await publicationRequest('preview',{site_set_id:ctx.site.id,hostname:heldSelection?cmsHostname.value:ctx.selectedHost||cmsHostname.value}):await publicationRequest('pages/preview',{site_set_id:ctx.site.id,mode,hostname:ctx.pageData?.pages.some(p=>p.hostname===ctx.selectedHost&&p.disclosure==='hold')?ctx.selectedHost:undefined});ctx.graphPreview=result;ctx.previewDisplayMode=mode;
+ const result=mode==='candidate'?await publicationRequest('preview',{site_set_id:ctx.site.id,hostname:heldSelection?cmsHostname.value:ctx.selectedHost||cmsHostname.value,path:publicationRoutePath()}):await publicationRequest('pages/preview',{site_set_id:ctx.site.id,mode,path:publicationRoutePath(),hostname:ctx.pageData?.pages.some(p=>p.hostname===ctx.selectedHost&&p.disclosure==='hold')?ctx.selectedHost:undefined});ctx.graphPreview=result;ctx.previewDisplayMode=mode;
  if(mode==='candidate'){ctx.reviewedReleaseId=null;document.querySelector('#project-publication-approve-confirm').checked=false;ctx.preview=result;cmsPreview={request:{config:structuredClone(cmsConfig),hostname:ctx.selectedHost},result};document.querySelector('#cms-preview-frame').srcdoc=result.html;document.querySelector('#cms-preview').hidden=false;document.querySelector('#cms-confirm').checked=false;document.querySelector('#cms-generate-button').disabled=true;document.querySelector('#cms-request-preview').textContent=JSON.stringify({input_digest:result.input_digest,files:result.files},null,2);}else{ctx.preview=null;cmsPreview=null;document.querySelector('#cms-preview').hidden=true;}
  document.querySelector('#publication-graph-frame').hidden=mode==='candidate';
  document.querySelector('#publication-graph-frame').srcdoc=result.html;document.querySelector('#publication-graph-result').hidden=false;
@@ -317,6 +319,9 @@ from spikes.publication_workspace_ui import HTML as WORKSPACE_HTML, CSS as WORKS
 HTML += WORKSPACE_HTML
 CSS += WORKSPACE_CSS
 JS += WORKSPACE_JS
+
+from spikes.publication_routing_ui import JS as ROUTING_JS
+JS += ROUTING_JS
 
 from spikes.publication_shared_ui import HTML as SHARED_HTML, JS as SHARED_JS
 HTML += SHARED_HTML

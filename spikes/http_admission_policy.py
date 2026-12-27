@@ -416,6 +416,8 @@ APPLICATION_ROUTES = frozenset({
     '/v1/project-publication/shared/list',
     '/v1/project-publication/shared/save',
     '/v1/project-publication/shared/configure',
+    '/v1/project-publication/pages/route-preview',
+    '/v1/project-publication/pages/relocate',
     '/v1/project-publication/pages/list',
     '/v1/project-publication/pages/save',
     '/v1/project-publication/pages/preview',

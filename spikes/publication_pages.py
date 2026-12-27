@@ -33,7 +33,7 @@ class PublicationPages:
 
     def save(self,request):
         required={'project_id','site_set_id','expected_head','operation_id','page_id','slug','hostname','title','status','markdown','images','related','disclosure','placement','source_artifact_id'}
-        require(isinstance(request,dict) and required<=set(request)<=required|{'collections','description'},'Invalid editorial page request')
+        require(isinstance(request,dict) and required<=set(request)<=required|{'collections','description','path','aliases'},'Invalid editorial page request')
         service=self.service;self.pid=request['project_id'];service._authorize(self.pid,write=True)
         replay=service._replay('page-save',request)
         if replay:return replay
@@ -44,9 +44,6 @@ class PublicationPages:
         require(request['placement']!='page' or '.' in request['hostname'],'Invalid proposed page address')
         require(request['placement']=='page' or request['hostname'] in {s['hostname'] for s in site['config']['sites']},'Unknown root page')
         require(request['disclosure']!='hold' or service.boundary=='same-node','Held material is local-only')
-        if request['placement']=='page':
-            require(request['hostname'] not in {s['hostname'] for s in site['config']['sites']},'A project page cannot overwrite an existing root presentation')
-            require(not any(p['schema']==schema.schema('page') and p['placement']=='page' and p['hostname']==request['hostname'] and p['id']!=request['page_id'] for p in state[4].values()),'Duplicate page hostname')
         require(request['disclosure']!='hold' or request['placement']=='page','Held content must have a separate private page')
         held={p['slug'] for p in state[4].values() if p['schema']==schema.schema('page') and p['disclosure']=='hold'}
         require(request['disclosure']=='hold' or not held.intersection(request['related']),'Held pages cannot enter candidate navigation')
@@ -60,7 +57,14 @@ class PublicationPages:
         elif old and 'description' in old:value['description']=old['description']
         if 'collections' in request:value['collections']=schema.collections(request['collections'])
         elif old and 'collections' in old:value['collections']=old['collections']
+        for key in ('path','aliases'):
+            if key in request:value[key]=request[key]
+            elif old and key in old:value[key]=old[key]
         value.update(schema=schema.schema('page'),id=request['page_id'],images=images,source_pin=source)
+        require(not old or all(value.get(k,default)==old.get(k,default) for k,default in [('hostname',None),('path','/'),('aliases',[])]),
+                'Use the confirmed page move to change an existing address')
+        from spikes.publication_routing import validate_pages
+        validate_pages(site, [value, *[p for p in state[4].values() if p['schema']==schema.schema('page') and p['site_set_id']==value['site_set_id'] and p['id']!=value['id']]])
         for other in state[4].values():
             if other['schema']==schema.schema('page') and other['site_set_id']==value['site_set_id'] and other['id']!=value['id']:
                 require(other['slug']!=value['slug'],'Duplicate page slug')
@@ -79,6 +83,49 @@ class PublicationPages:
         require(path==pin['path'] and releases.digest(files[path])==pin['sha256']
             and releases.digest(releases.encoded(entities[aid]))==pin['metadata_sha256'],'Preview source changed; reselect it')
         return files[path]
+
+    def route_preview(self,request):
+        from spikes.publication_routing import addresses, validate_page, validate_pages, url
+        require(set(request)=={'project_id','site_set_id','page_id','expected_head','hostname','path','aliases','keep_previous'},'Invalid page move preview')
+        require(type(request['keep_previous']) is bool,'Choose whether to retain the previous address')
+        service=self.service;service._authorize(request['project_id'],write=True)
+        state,site=service._site(request['project_id'],request['site_set_id'])
+        require(state[1]==request['expected_head'],'Page project changed')
+        old=state[4].get(request['page_id'])
+        require(old and old['schema']==schema.schema('page') and old['site_set_id']==site['id'] and old['placement']=='page'
+                and service._readable(state[3][old['id']]),'Select a standalone page to move')
+        require(old['disclosure']!='hold' or service.boundary=='same-node','Held material is local-only')
+        value=dict(old,hostname=request['hostname'],path=request['path'],aliases=request['aliases'])
+        validate_page(value)
+        previous=dict(hostname=old['hostname'],path=old.get('path','/'))
+        if request['keep_previous'] and previous!=dict(hostname=value['hostname'],path=value['path']) and previous not in value['aliases']:
+            value['aliases']=[*value['aliases'],previous]
+        others=[p for p in state[4].values() if p['schema']==schema.schema('page') and p['site_set_id']==site['id'] and p['id']!=old['id']]
+        validate_pages(site,[value,*others])
+        manual=[]
+        old_url=url(old)
+        for page in [old,*others]:
+            if old_url in page['markdown'] and service._readable(state[3][page['id']]):
+                manual.append(dict(page_id=page['id'],title=page['title']))
+        plan=dict(page_id=value['id'],before=previous,after=dict(hostname=value['hostname'],path=value['path']),aliases=value['aliases'],
+            affected_hostnames=sorted({a['hostname'] for p in (old,value) for a in addresses(p)}),manual_links=manual,
+            expected_head=state[1])
+        return dict(plan=plan,preview_sha256=releases.digest(releases.encoded(plan)))
+
+    def relocate(self,request):
+        required={'project_id','site_set_id','page_id','expected_head','hostname','path','aliases','keep_previous','operation_id','preview_sha256','approved'}
+        require(set(request)==required and request['approved'] is True,'Confirm the exact page move preview')
+        service=self.service;service._authorize(request['project_id'],write=True)
+        replay=service._replay('page-route',request)
+        if replay:return replay
+        preview=self.route_preview({k:v for k,v in request.items() if k not in {'operation_id','preview_sha256','approved'}})
+        require(preview['preview_sha256']==request['preview_sha256'],'Page move preview changed')
+        state,_=service._site(request['project_id'],request['site_set_id']);old=state[4][request['page_id']]
+        require(state[1]==request['expected_head'],'Page project changed')
+        plan=preview['plan'];value=dict(old,hostname=plan['after']['hostname'],path=plan['after']['path'],aliases=plan['aliases'])
+        changes=service._record_changes(value,privacy=state[3][old['id']]['privacy'],title=value['title'])
+        changes[f"artifacts/{old['id']}/metadata.json"]=state[2][f"artifacts/{old['id']}/metadata.json"]
+        return service._write('page-route',request,changes)
 
     def projection(self,state,site,mode):
         service=self.service;site_set_id=site['id'];pages=[];assets={};proof=[];asset_pins={}
@@ -99,7 +146,7 @@ class PublicationPages:
         require(len(assets)<=128 and sum(len(base64.b64decode(v)) for v in assets.values())<=releases.MAX_RELEASE,'Site graph assets exceed limits')
         return pages,assets,asset_pins,proof
 
-    def preview(self,project_id,site_set_id,mode='candidate',hostname=None):
+    def preview(self,project_id,site_set_id,mode='candidate',hostname=None,path='/'):
         require(mode in {'candidate','hold'},'Invalid portfolio preview mode')
         service=self.service;service._authorize(project_id,write=True)
         require(mode!='hold' or service.boundary=='same-node','Held material is unavailable at this boundary')
@@ -115,6 +162,11 @@ class PublicationPages:
             context=dict(project_id=project_id,site_set_id=site_set_id,project_head=state[1],pages=proof,mode=mode,public_selections=pins))
         entry=next((p['hostname'] for p in pages if p['placement']=='home'),site['config']['sites'][0]['hostname'] if mode=='candidate' else pages[0]['hostname'])
         snapshot.update(catalog_projection=catalog,portfolio_projection=dict(mode=mode,pages=pages,entry_host=entry),portfolio_assets=assets)
+        from spikes.publication_routing import projection as route_projection, hosts as route_hosts
+        routes=route_projection([v for v in state[4].values() if v['schema']==schema.schema('page') and v['site_set_id']==site_set_id and v['disclosure']==mode])
+        if routes:
+            from spikes.publication_routing import revision
+            snapshot.update(page_routes=routes,page_routing_revision=revision())
         require(len(assets)<=128 and sum(len(base64.b64decode(v)) for v in assets.values())<=releases.MAX_RELEASE,'Site graph assets exceed limits')
         if mode=='candidate':
             from spikes.publication_shared import SharedContent
@@ -123,6 +175,7 @@ class PublicationPages:
         input_identity={k:v for k,v in snapshot.items() if k!='portfolio_assets'}
         require(len(releases.encoded(input_identity))<=MAX_FILE,'Site graph descriptor exceeds limits')
         hosts=sorted({p['hostname'] for p in pages}|({s['hostname'] for s in site['config']['sites']} if mode=='candidate' else set()))
+        hosts=sorted(set(hosts)|route_hosts(routes))
         if snapshot.get('shared_content'):hosts=sorted(set(hosts)|{snapshot['shared_content']['hostname']})
         require(len(hosts)<=32,'Site graph supports at most 32 total domains')
         if hostname is not None:
@@ -137,21 +190,25 @@ class PublicationPages:
             cache=releases.publish(service.cms._root()/'publication-graph-previews',preview_digest,output,hosts,routing)
         require(service._snapshot(project_id)[1]==state[1],'Project changed during preview')
         for pid,head in heads.items():require(service._snapshot(pid)[1]==head,'A list source changed during preview')
-        html=self._combined(files,mode,entry)
+        html=self._combined(files,mode,entry,path)
         require(len(html.encode())<=24*1024*1024,'Portfolio preview exceeds output limits')
         manifest=[dict(path=p,size=len(raw),sha256=releases.digest(raw)) for p,raw in sorted(files.items())]
         result=dict(project_id=project_id,site_set_id=site_set_id,mode=mode,hostname=entry,expected_head=state[1],preview_only=True,preview_id=cache.release_id,
             preview_sha256=releases.digest(releases.encoded(input_identity)),html=html,files=manifest,
             pages=[dict(hostname=h,title=next((p['title'] for p in pages if p['hostname']==h),h)) for h in hosts])
-        if service.boundary=='same-node':result['entry_file']=str(cache.root/entry/'index.html')
+        if service.boundary=='same-node':
+            from spikes.publication_routing import resolve_preview
+            result['entry_file']=str(cache.root/resolve_preview(files,entry,path)[2])
         return result
 
     @staticmethod
-    def _combined(files,mode,entry):
+    def _combined(files,mode,entry,path='/'):
         """An inert preview of exactly one host, with only that host's styles/assets."""
-        hosts=sorted(p.split('/')[0] for p in files if p.endswith('/index.html'))
-        require(entry in hosts,'Preview entry page is missing')
-        text=files[entry+'/index.html'].decode()
+        from spikes.publication_routing import resolve_preview
+        hosts=sorted({p.split('/')[0] for p in files if p.endswith('/index.html')})
+        entry,path,key=resolve_preview(files,entry,path)
+        page_prefix=key.rsplit('/',1)[0]+'/'
+        text=files[key].decode()
         # Release previews resolve mutable references from this release's frozen files.
         from spikes.publication_shared import SharedContent,shared_asset_key,preview_bindings
         text=preview_bindings(text,files,entry)
@@ -174,6 +231,12 @@ class PublicationPages:
         body=re.sub(r'<script\b[^>]*>.*?</script>','',body,flags=re.S|re.I)
         def navigation(match):
             value=match[1]
+            if value.startswith('#'):return match[0]
+            parsed=urlsplit(value)
+            if parsed.hostname in hosts:
+                if parsed.hostname==entry and parsed.path in {path,path+'index.html'}:
+                    return 'href="#'+escape(parsed.fragment,quote=True)+'"'
+                return 'aria-disabled="true" title="Jinou stránku otevřete v levém seznamu"'
             for host in hosts:
                 for prefix in ('https://'+host+'/', '../'+host+'/index.html'):
                     if value.startswith(prefix):
@@ -184,7 +247,7 @@ class PublicationPages:
             return match.group()
         body=re.sub(r'href="([^\"]*)"',navigation,body)
         for path,raw in files.items():
-            prefix=entry+'/'
+            prefix=page_prefix
             if path.startswith(prefix) and path.endswith('.png'):
                 body=body.replace('src="'+path[len(prefix):]+'"','src="data:image/png;base64,'+base64.b64encode(raw).decode()+'"')
         csp="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"

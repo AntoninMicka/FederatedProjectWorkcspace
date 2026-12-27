@@ -142,3 +142,12 @@ Jejich rozpracované změny ani nové nevybrané stránky se tím nezveřejní.
 Uložení, náhled a obnovení dat zachovávají vybranou doménu, stránku a záložku.
 Staré PoC tagy mají automatické ověření proti živému obsahu; jejich neexistující
 lokální cesta se nesmí hlásit jako poškozený projekt.
+
+### Stránky pod cestami a další adresy
+
+Doména může obsahovat více samostatných stránek, například `/dashboard/`
+a `/hub/`. Strom zobrazuje jejich cesty a aliasy. Potvrzený přesun zachová
+UUID, obsah i historii a může ponechat původní adresu jako přesměrování.
+Publikace přesunu zahrne všechny potřebné domény a při změně adres i katalog;
+její potvrzení proto může být širší než právě zvolená doména. Podrobný
+[postup, kompatibilita a recovery](publication-page-routing.md).

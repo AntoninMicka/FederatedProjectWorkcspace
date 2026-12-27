@@ -47,6 +47,7 @@ class PublicationDomains:
         self.service._authorize(pid,manage=True);self.service._admin()
         state,site=self.service._site(pid,sid)
         hosts={s['hostname'] for s in site['config']['sites']}|{p['hostname'] for p in state[4].values() if p['schema']==schema.schema('page') and p['site_set_id']==sid and p['disclosure']=='candidate'}
+        hosts.update(a['hostname'] for p in state[4].values() if p['schema']==schema.schema('page') and p['site_set_id']==site['id'] and p['disclosure']=='candidate' for a in p.get('aliases',[]))
         from spikes.publication_shared import SharedContent
         shared=SharedContent(self.service).projection(state,site)
         if shared:hosts.add(shared['hostname'])

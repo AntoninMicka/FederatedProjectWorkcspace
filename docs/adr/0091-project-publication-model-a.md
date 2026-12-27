@@ -434,3 +434,18 @@ persistentní vrstva, collector ani veřejné oprávnění; crash/recovery hrani
 publikace a D1 konfigurace zůstávají beze změny. UTC, možné vzorkování,
 provider limity a zkrácené top seznamy jsou explicitní metadata přehledu.
 Podrobnosti: [návštěvnost](../publication-analytics.md).
+
+## Stránky pod cestami a aliasy — 26. 12. 2026
+
+Uživatel schválil oddělení identity stránky od její hlavní adresy, strom
+webů a cest, potvrzené přesuny se zachováním historie a další adresy jako
+přímá přesměrování. Konkrétní potřeba: sjednotit projekty Smart Home pod
+jednou doménou. [Kontrakt a obnova](../publication-page-routing.md) rozšiřují
+projektový draft i přesné vydání; nepřidávají novou obsahovou autoritu.
+
+Přesun a aliasy jsou jeden nativní CAS/journal zápis. Routing je hashovaný
+release asset, který používá stávající Worker. Publikace uzavře rozsah na
+staré a nové domény stránky a při změně adres zahrne společný rozcestník.
+Potvrzuje se skutečný rozsah; nesouvisející domény zůstanou v baseline.
+DNS a připojení alias hostname se tím automaticky nemění. Toto doplnění
+nemění historický stav přijetí celého ADR ani nedokládá živou migraci.

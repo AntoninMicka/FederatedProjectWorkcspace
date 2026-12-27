@@ -54,6 +54,24 @@ export default {
     if(analytics)return analytics;
     if(request.method!=="GET"&&request.method!=="HEAD")return new Response("Method not allowed",{status:405});
     let path = url.pathname === "/" ? "/index.html" : url.pathname;
+    if (!url.pathname.startsWith('/_') && !url.pathname.startsWith('/assets/') && (!url.pathname.split('/').pop().includes('.') || url.pathname.endsWith('/index.html'))) {
+      const routeResponse = await env.ASSETS.fetch(new Request(new URL('/'+hostname+'/_routes.json',url.origin),{method:'GET'}));
+      if (routeResponse.ok) {
+        const table = await routeResponse.json();
+        if (table.schema !== 'fpw-publication-routes-v1') return new Response('Invalid routing',{status:503});
+        const lookup=url.pathname.endsWith('/index.html')?url.pathname.slice(0,-10):url.pathname.endsWith('/')?url.pathname:url.pathname+'/';
+        const target=table.routes[lookup];
+        if (target) {
+          if (!HOSTS.has(target.hostname) || !/^\/(?:[a-z0-9][a-z0-9-]*\/)*$/.test(target.path)) return new Response('Invalid routing target',{status:503});
+          if (hostname!==target.hostname || url.pathname!==target.path) {
+            url.hostname=target.hostname;url.pathname=target.path;url.protocol='https:';
+            return Response.redirect(url.href,308);
+          }
+          path=target.path+'index.html';
+        }
+      }
+    }
+    if (url.pathname === '/_routes.json') return new Response('Not found',{status:404});
     let assetHost = hostname;
     if (path.startsWith("/_shared/")) {
       const shared = path.match(/^\/_shared\/([^/]+)(\/(?:layout\.css|runtime\.js|bindings\.json|styles\/[0-9a-f]{64}\.css|artifacts\/[0-9a-f-]{36}\/latest\.json|assets\/[0-9a-f]{64}\.png))$/);
