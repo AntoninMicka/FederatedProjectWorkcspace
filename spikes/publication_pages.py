@@ -209,6 +209,8 @@ class PublicationPages:
         entry,path,key=resolve_preview(files,entry,path)
         page_prefix=key.rsplit('/',1)[0]+'/'
         text=files[key].decode()
+        from spikes.publication_background import inert
+        text=inert(text,files,entry)
         # Release previews resolve mutable references from this release's frozen files.
         from spikes.publication_shared import SharedContent,shared_asset_key,preview_bindings
         text=preview_bindings(text,files,entry)
@@ -251,4 +253,6 @@ class PublicationPages:
             if path.startswith(prefix) and path.endswith('.png'):
                 body=body.replace('src="'+path[len(prefix):]+'"','src="data:image/png;base64,'+base64.b64encode(raw).decode()+'"')
         csp="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
-        return '<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="'+escape(csp,quote=True)+'"><title>'+escape(entry)+' – neveřejný náhled</title>'+styles+'</head><body'+(' class="shared-layout"' if 'class="shared-layout"' in text else '')+'>'+body+'</body></html>'
+        background=bool(re.search(r'<style\b[^>]*\bdata-lab-background(?:\s|>)',text))
+        classes=('shared-layout'+(' lab-background-host' if background else '')) if re.search(r'class="shared-layout(?: |")',text) else ''
+        return '<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="'+escape(csp,quote=True)+'"><title>'+escape(entry)+' – neveřejný náhled</title>'+styles+'</head><body'+(' class="'+classes+'"' if classes else '')+'>'+body+'</body></html>'

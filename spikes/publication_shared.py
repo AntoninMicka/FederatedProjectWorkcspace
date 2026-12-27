@@ -54,6 +54,8 @@ def validate_record(value, kind):
         selected=value.get('content_pages',{})
         require(isinstance(selected,dict) and len(selected)<=32 and all(isinstance(h,str) and isinstance(a,str) for h,a in selected.items()),'Invalid root content mapping')
         for aid in selected.values():uuid(aid)
+        from spikes.publication_background import validate
+        validate(value.get('backgrounds',{}))
         require(not selected or value.get('layout')=='generic','Root content selection requires the generic layout')
         require(isinstance(value['bindings'], dict) and len(value['bindings']) <= 32, 'Invalid shared bindings')
         for hostname, slots in [(None,value.get('defaults',{})),*value['bindings'].items()]:
@@ -88,6 +90,8 @@ def validate_links(value, records, entities):
     hosts = {s['hostname'] for s in site['config']['sites']} | {p['hostname'] for p in records.values()
         if p['schema'] == schema.schema('page') and p['site_set_id'] == site['id'] and p['disclosure'] == 'candidate'}
     hosts.update(a['hostname'] for p in records.values() if p['schema']==schema.schema('page') and p['site_set_id']==site['id'] and p['disclosure']=='candidate' for a in p.get('aliases',[]))
+    from spikes.publication_background import links
+    links(value,records,entities,hosts)
     require(value['hostname'] not in hosts and set(value['bindings']) <= hosts, 'Content host or binding conflicts with website domains')
     roots={s['hostname'] for s in site['config']['sites']}
     for host,aid in value.get('content_pages',{}).items():
@@ -159,6 +163,7 @@ class SharedContent:
         aid=identifier(site['id'],'shared-library')
         value=dict(schema=schema.schema('shared-library'),id=aid,project_id=request['project_id'],site_set_id=site['id'],hostname=request['hostname'],bindings=request['bindings'])
         old=state[4].get(aid)
+        if old and 'backgrounds' in old:value['backgrounds']=old['backgrounds']
         for key in ('layout','defaults','content_pages'):
             if key in request:value[key]=request[key]
             elif old and key in old:value[key]=old[key]
@@ -213,7 +218,8 @@ class SharedContent:
             items.append(public)
         items.extend(dict(v,metadata_sha256=digest(encoded(v))) for v in self.generated(state,site,lib))
         bindings=self.bindings(state,site,lib)
-        return dict(root_pages={h:dict(id=a,slug=state[4][a]['slug']) for h,a in lib.get('content_pages',{}).items()},layout=lib.get('layout','existing'),runtime_revision=digest(Path(__file__).read_bytes()),hostname=lib['hostname'],bindings=bindings,items=items,metadata_sha256=digest(encoded(state[3][lib['id']])))
+        from spikes.publication_background import projection
+        return dict(root_pages={h:dict(id=a,slug=state[4][a]['slug']) for h,a in lib.get('content_pages',{}).items()},layout=lib.get('layout','existing'),runtime_revision=digest(Path(__file__).read_bytes()),hostname=lib['hostname'],bindings=bindings,items=items,metadata_sha256=digest(encoded(state[3][lib['id']])),**projection(self.service,state,lib))
 
     def render(self,output,snapshot,*,preview=False):
         shared=snapshot.get('shared_content')
@@ -282,6 +288,8 @@ class SharedContent:
                 html=re.sub(r'(<body\b[^>]*>)',lambda m:m[0]+''.join(prefix),html,count=1,flags=re.I)
                 html=re.sub(r'</body\s*>',lambda m:''.join(suffix)+('' if preview else '<script src="/_shared/'+host+'/runtime.js" data-shared-library="'+host+'" defer></script>')+m[0],html,count=1,flags=re.I)
                 path.write_text(html)
+        from spikes.publication_background import render
+        render(self.service,output,snapshot,preview=preview)
 
     @staticmethod
     def static(item, *, tree=False):
