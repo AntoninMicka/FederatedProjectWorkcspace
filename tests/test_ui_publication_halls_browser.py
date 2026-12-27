@@ -43,6 +43,10 @@ class HallBrowserTests(unittest.TestCase):
                         page.wait_js("[...document.querySelectorAll('.lab-bg img')].every(i=>i.complete&&i.naturalWidth>0)",'hall raster images')
                         self.assertFalse(page.evaluate('document.documentElement.scrollWidth>innerWidth'));self.assertEqual(page.evaluate('getComputedStyle(document.body).backgroundColor'),'rgba(0, 0, 0, 0)');self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('.lab-bg img')).borderRadius"),'0px')
                         self.assertEqual(page.evaluate("document.querySelector('.lab-bg').getBoundingClientRect().width"),page.evaluate('document.documentElement.clientWidth'))
+                        self.assertGreaterEqual(page.evaluate("document.querySelector('.lab-bg>div').getBoundingClientRect().width"),width)
+                        if width>=1100:
+                            self.assertEqual(page.evaluate("document.querySelector('main').getBoundingClientRect().width"),900)
+                            self.assertGreaterEqual(page.evaluate("document.querySelector('main').getBoundingClientRect().left"),250)
                         self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('.content-sample')).imageRendering"),'auto')
                         page.click('.lab-background-toggle');self.assertTrue(page.evaluate('LabBg.paused'));self.assertEqual(page.evaluate("document.querySelectorAll('.lab-bg img').length"),1)
                         motion('reduce');motion('no-preference');self.assertTrue(page.evaluate('LabBg.paused'))
@@ -50,5 +54,5 @@ class HallBrowserTests(unittest.TestCase):
                         page.click('.lab-background-toggle');self.assertFalse(page.evaluate('LabBg.paused'))
                         motion('reduce');page.evaluate('LabBg.play()');self.assertTrue(page.evaluate('LabBg.paused'));self.assertEqual(page.evaluate("document.querySelectorAll('.lab-bg img').length"),1)
                         page.navigate('https://'+host+'/inert.html');self.assertEqual(page.evaluate('document.scripts.length'),0);self.assertIn('data:image/png;base64,',page.evaluate('getComputedStyle(document.body).backgroundImage'))
-                        self.assertEqual(page.evaluate("getComputedStyle(document.body).backgroundSize"),'100% 100%, 1088px 736px')
+                        self.assertEqual(page.evaluate("getComputedStyle(document.body).backgroundSize"),'100% 100%, 1632px 1104px')
             self.assertFalse(missing,missing);self.assertEqual(page.exceptions,[]);self.assertTrue(all(urlsplit(u).hostname in {n+'.proofofidea.cz' for n in HALLS} for u in requests))

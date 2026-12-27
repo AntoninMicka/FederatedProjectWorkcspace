@@ -7,7 +7,7 @@ import re
 from spikes.metadata import require
 from spikes.publication_release import digest
 
-STATES={'idea':'Nápad','concept':'Koncept','critique':'Oponentura','experiment':'Experiment','proof':'Ověření','deferred':'Odloženo','rejected':'Zamítnuto'}
+STATES={'idea':'Nápad','concept':'Koncept','critique':'Oponentura','experiment':'Experiment','market-validation':'Marketingový průzkum','proof':'Ověření','deferred':'Odloženo','rejected':'Zamítnuto'}
 TYPES={'spawned':'Odvození','influenced':'Vliv','shares-technology':'Sdílená technologie','thematic':'Tematická vazba'}
 
 
