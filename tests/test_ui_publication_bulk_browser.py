@@ -54,7 +54,7 @@ class PublicationBulkBrowserTests(unittest.TestCase):
             page.evaluate('publicationReset()')
             self.assertEqual(page.text('#publication-bulk-domains'),'')
 
-    def test_check_does_not_advance_the_editors_stale_write_revision(self):
+    def test_check_keeps_write_revision_but_publish_refreshes_clean_editor(self):
         f=self.fixture()
         with BrowserPage(node=f.f.node) as page:
             self.open(page,f);page.wait_idle();original=page.evaluate('publicationContext.head')
@@ -64,6 +64,40 @@ class PublicationBulkBrowserTests(unittest.TestCase):
             page.click('#publication-bulk-check')
             page.wait_js("document.querySelector('#publication-bulk-message').textContent.includes('Obsah porovnán')",'check current draft')
             self.assertEqual(page.evaluate('publicationContext.head'),original)
+            page.click('#publication-bulk-none')
+            page.evaluate("document.querySelector('#publication-bulk-domains input[value="+json.dumps(f.page['hostname'])+"]').click()")
+            page.dialog_answers=[False]
             page.click('#publication-bulk-update')
-            page.wait_js("document.querySelector('#publication-bulk-message').textContent.includes('jiném okně')",'stale editor requires reload')
-            self.assertEqual(f.f.head(),current);self.assertFalse(any(c[0]=='deploy' for c in f.f.transport.calls))
+            page.wait_js("document.querySelector('#publication-bulk-message').textContent.includes('zrušena')",'fresh editor prepares exact selected hosts')
+            self.assertEqual(page.evaluate('publicationContext.head'),f.f.head())
+            self.assertEqual(page.evaluate('bulkSelected()'),[f.page['hostname']])
+            self.assertFalse(page.evaluate('publicationPanel.inert'))
+            self.assertEqual(page.evaluate('publicationContext.pageData.pages.find(p=>p.id==='+json.dumps(f.page['page_id'])+').markdown'),'Updated bulk content')
+            self.assertFalse(any(c[0]=='deploy' for c in f.f.transport.calls))
+
+    def test_stale_dirty_editor_is_preserved_without_build_or_deployment(self):
+        f=self.fixture()
+        with BrowserPage(node=f.f.node) as page:
+            self.open(page,f);original=page.evaluate('publicationContext.head')
+            page.evaluate("(()=>{const e=document.querySelector('#project-publication-title');e.value='Unsaved local title';e.dispatchEvent(new Event('input',{bubbles:true}))})()")
+            f.edit();current=f.f.head();page.click('#publication-bulk-update')
+            page.wait_js("document.querySelector('#publication-bulk-message').textContent.includes('neuložené změny')",'actual dirty conflict')
+            self.assertEqual(page.evaluate('publicationContext.head'),original)
+            self.assertEqual(page.evaluate("document.querySelector('#project-publication-title').value"),'Unsaved local title')
+            self.assertEqual(f.f.head(),current);self.assertFalse(page.dialogs)
+            self.assertFalse(page.evaluate('publicationPanel.inert'))
+            self.assertFalse(any(c[0]=='deploy' for c in f.f.transport.calls))
+
+    def test_single_publication_refreshes_clean_editor_before_preparing(self):
+        f=self.fixture()
+        with BrowserPage(node=f.f.node) as page:
+            self.open(page,f);original=page.evaluate('publicationContext.head')
+            page.evaluate('publicationOpenHost('+json.dumps(f.page['hostname'])+')');page.wait_idle()
+            f.edit();page.dialog_answers=[False];page.click('#publication-publish')
+            page.wait_js("document.querySelector('#publication-publish-state').textContent==='Publikování zrušeno'&&!publicationContext.publishBusy",'single-host refresh and preview')
+            self.assertNotEqual(page.evaluate('publicationContext.head'),original)
+            self.assertEqual(page.evaluate('publicationContext.head'),f.f.head())
+            self.assertEqual(page.evaluate('publicationContext.selectedHost'),f.page['hostname'])
+            self.assertFalse(page.evaluate('publicationPanel.inert'))
+            self.assertEqual(page.evaluate('publicationContext.pageData.pages.find(p=>p.id==='+json.dumps(f.page['page_id'])+').markdown'),'Updated bulk content')
+            self.assertFalse(any(c[0]=='deploy' for c in f.f.transport.calls))

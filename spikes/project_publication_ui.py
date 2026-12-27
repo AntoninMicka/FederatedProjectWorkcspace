@@ -95,6 +95,25 @@ async function publicationRequest(action,body={}){
  checkScope();return result;
 }
 function publicationMessage(error){publicationStatus.textContent=error.message||String(error);}
+let publicationRefreshLocks=0;
+async function publicationCurrentForPublish(ctx){
+ const sid=ctx.site?.id,head=ctx.head,pid=ctx.pid,hostname=ctx.selectedHost;
+ const status=await publicationRequest('status');
+ if(publicationContext!==ctx||activeProject?.id!==pid||ctx.site?.id!==sid||ctx.selectedHost!==hostname)return null;
+ if(ctx.head!==head)throw Error('Během kontroly skončila jiná operace. Spusťte aktualizaci znovu.');
+ if(status.expected_head===head)return ctx;
+ if(ctx.dirty||ctx.pageDirty||ctx.sharedDirty)throw Error('Projekt má novější revizi a editor obsahuje neuložené změny. Rozpracovaný text zůstává zachovaný; před znovunačtením jej uchovejte.');
+ const selected=ctx.bulkSelected?ctx.bulkSelected.slice():null;
+ publicationRefreshLocks++;publicationPanel.inert=true;
+ const loading=openProjectPublications(),fresh=publicationContext;
+ if(fresh!==ctx)fresh.publishBusy=true;
+ try{
+  await loading;
+  if(publicationContext!==fresh||activeProject?.id!==pid||fresh.site?.id!==sid||fresh.selectedHost!==hostname){fresh.publishBusy=false;return null;}
+  fresh.bulkSelected=selected;fresh.bulkSiteSet=sid;return fresh;
+ }catch(error){fresh.publishBusy=false;throw error;}
+ finally{publicationRefreshLocks--;publicationPanel.inert=publicationRefreshLocks>0;}
+}
 function publicationShow(site){
  const ctx=publicationScope();ctx.site=structuredClone(site);ctx.preview=null;ctx.dirty=false;
  document.querySelector('#project-publication-title').value=site.title;cmsConfig=structuredClone(site.config);
@@ -265,7 +284,7 @@ async function publicationLoadPages(){
  const ctx=publicationScope();if(!ctx.site)return;const sid=ctx.site.id,head=ctx.head,generation=(ctx.pageLoadGeneration||0)+1;ctx.pageLoadGeneration=generation;
  const data=await publicationRequest('pages/list',{site_set_id:sid});
  if(publicationContext!==ctx||ctx.site?.id!==sid||ctx.head!==head||ctx.pageLoadGeneration!==generation||ctx.pageDirty)return;
- if(data.expected_head!==head)throw Error('Projekt se změnil v jiném okně. Znovu načtěte webový celek; rozpracovaný text nejprve uchovejte.');
+ if(data.expected_head!==head)throw Error('Revize projektu se od načtení editoru změnila. Znovu načtěte webový celek; rozpracovaný text nejprve uchovejte.');
  ctx.pageData=data;
  const select=document.querySelector('#publication-page-select');select.replaceChildren();for(const page of data.pages){const option=new Option(page.title+(page.disclosure==='hold'?' — soukromá revize':''),page.id);select.append(option);}
  document.querySelector('#publication-hold-preview').hidden=!data.pages.some(p=>p.disclosure==='hold');

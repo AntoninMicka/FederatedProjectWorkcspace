@@ -60,11 +60,13 @@ async function publicationRefreshAfterPublish(ctx){
  catch(error){if(publicationContext?.pid===pid)document.querySelector('#publication-publish-state').textContent='Publikováno; návrh se nepodařilo znovu načíst.';}
 }
 document.querySelector('#publication-publish').addEventListener('click',async()=>{
- const ctx=publicationScope(),button=document.querySelector('#publication-publish'),state=document.querySelector('#publication-publish-state');if(ctx.publishBusy)return;ctx.publishBusy=true;button.disabled=true;
+ let ctx=publicationScope();const button=document.querySelector('#publication-publish'),state=document.querySelector('#publication-publish-state');if(ctx.publishBusy)return;ctx.publishBusy=true;button.disabled=true;
  try{
   if(ctx.pageData?.pages.some(p=>p.hostname===ctx.selectedHost&&p.disclosure==='hold'))throw Error('Tato stránka je soukromá. Pro publikování vyberte veřejnou doménu.');
   if(!ctx.publishAttempt){const pending=await publicationRequest('publish/pending',{site_set_id:ctx.site.id});ctx.publishAttempt=pending.attempt;}
   if(ctx.publishAttempt){state.textContent='Ověřuji předchozí publikování…';const result=await publicationRequest('publish/status',ctx.publishAttempt);if(result.state==='completed'){state.textContent='Publikováno';ctx.publishAttempt=null;await publicationRefreshAfterPublish(ctx);return;}if(result.state==='closed-unverified'){ctx.publishAttempt=null;state.textContent='Předchozí pokus byl uzavřen jako neověřený. Lze připravit nové publikování.';return;}if(result.state==='unknown'||result.state==='dispatching')throw Error('Výsledek nasazení není ověřený. Aplikace jej znovu neodešle.');if(result.state==='prepared'){state.textContent='Dokončuji publikování…';await publicationRequest('publish/confirm',ctx.publishAttempt);ctx.publishAttempt=null;state.textContent='Publikováno';await publicationRefreshAfterPublish(ctx);return;}throw Error('Předchozí publikování nelze opakovat.');}
+  const fresh=await publicationCurrentForPublish(ctx);if(!fresh)return;ctx=fresh;
+  if(ctx.pageData?.pages.some(p=>p.hostname===ctx.selectedHost&&p.disclosure==='hold'))throw Error('Tato stránka je soukromá. Pro publikování vyberte veřejnou doménu.');
   state.textContent='Ukládám a připravuji weby…';await publicationSave();
   const operation_id=crypto.randomUUID(),preview=await publicationRequest('publish/prepare',{site_set_id:ctx.site.id,operation_id,expected_head:ctx.head,hostname:ctx.selectedHost});ctx.head=preview.expected_head;activeProject.head=ctx.head;
   const plan=preview.plan;if(!window.confirm('Publikovat '+plan.selected_hostnames.join(', ')+' na Worker '+plan.worker_name+'?'+'\n\n'+plan.files+' souborů.'+(plan.activate_project?'\nSpráva portálu se převede do tohoto projektu se zálohou původního nastavení.':'')+'\nPřesuny zahrnují nové i původní domény. Ostatní domény zůstanou v poslední publikované podobě. DNS se nemění.')){state.textContent='Publikování zrušeno';return;}
