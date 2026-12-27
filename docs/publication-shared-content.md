@@ -3,6 +3,9 @@
 
 # Sdílená knihovna webových prvků
 
+Volitelné dekorativní [pozadí domény](publication-domain-backgrounds.md)
+používá připnuté projektové podklady a statický náhled při zachování sandboxu.
+
 Implementace ve feature větvi k review. Živé nasazení ani DNS nejsou tímto
 záznamem doložené. Rozsah vychází z přímého zadání uživatele: společné hlavičky,
 zápatí, loga a seznamy; stránky dynamicky používají nejnovější zveřejněný obsah.
