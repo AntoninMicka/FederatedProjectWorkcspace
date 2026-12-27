@@ -4,6 +4,7 @@
 import base64
 import io
 import json
+import os
 from pathlib import Path
 import re
 import struct
@@ -203,14 +204,16 @@ def render(service,output,snapshot,*,preview=False):
         static='/'+prefix+'/'+spec['static']
         block='<style data-lab-background>'+css(item['settings'],spec)+'</style>'
         scripts='<script src="/'+prefix+'/'+spec['script']+'" defer '+attrs+'></script><script src="/'+prefix+'/controls.js" defer '+attrs+'></script>'
-        if preview:
-            block=block.replace(static,'data:image/png;base64,'+base64.b64encode((root/prefix/spec['static']).read_bytes()).decode())
-            scripts=''
+        if preview:scripts=''
         for path in root.rglob('index.html'):
             html=path.read_text()
             if 'class="shared-layout"' not in html:continue
             html=html.replace('class="shared-layout"','class="shared-layout lab-background-host"',1)
-            path.write_text(html.replace('</head>',block+'</head>',1).replace('</body>',scripts+'</body>',1))
+            page_block=block
+            if preview:
+                relative=Path(os.path.relpath(root/prefix/spec['static'],path.parent)).as_posix()
+                page_block=block.replace(static,relative)
+            path.write_text(html.replace('</head>',page_block+'</head>',1).replace('</body>',scripts+'</body>',1))
 
 
 def inert(text,files,host):
@@ -219,8 +222,11 @@ def inert(text,files,host):
     style=marker[0]
     for prefix,spec in PROFILES.items():
         path='/'+prefix+'/'+spec['static']
-        if path in style:
+        pattern=r'(["\'])(?:/|(?:\.\./)*)'+re.escape(prefix+'/'+spec['static'])+r'\1'
+        if re.search(pattern,style):
             raw=files.get(host+path);require(raw is not None,'Frozen static background is missing')
-            return text[:marker.start()]+style.replace(path,'data:image/png;base64,'+base64.b64encode(raw).decode())+text[marker.end():]
+            uri='data:image/png;base64,'+base64.b64encode(raw).decode()
+            converted=re.sub(pattern,lambda m:m[1]+uri+m[1],style)
+            return text[:marker.start()]+converted+text[marker.end():]
     require('data:image/png;base64,' in style,'Frozen static background is missing')
     return text

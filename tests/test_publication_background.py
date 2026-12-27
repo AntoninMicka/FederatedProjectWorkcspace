@@ -63,6 +63,11 @@ class BackgroundTests(unittest.TestCase):
         self.assertIn('lab-background-host',preview['html']);self.assertIn('data:image/png;base64,',preview['html']);self.assertNotIn('<script',preview['html'])
         other=next(s['hostname'] for s in self.config['sites'] if s['hostname']!='proofofidea.cz')
         self.assertNotIn('lab-background-host',self.service.preview(self.pid,self.sid,other)['html'])
+        self.pages.save(dict(project_id=self.pid,site_set_id=self.sid,expected_head=self.head(),operation_id=str(uuid4()),page_id=str(uuid4()),slug='cache-fixture',hostname='cache.example',title='Cache fixture',status='Concept',markdown='Cache fixture',images=[],related=[],disclosure='candidate',placement='page',source_artifact_id=None))
+        cached=self.pages.preview(self.pid,self.sid,hostname='proofofidea.cz')
+        cached_html=Path(cached['entry_file']).read_text()
+        self.assertIn('url("lab-bg/lab-static.png")',cached_html)
+        self.assertIn('data:image/png;base64,',cached['html'])
         release=self.generate();state=self.service._snapshot(self.pid);_,_,materialized=self.service._materialize_release(state,release);files=dict(materialized.contents)
         self.assertEqual(digest(files['proofofidea.cz/lab-bg/lab-bg.js']),SCRIPT_SHA256)
         self.assertIn('proofofidea.cz/lab-bg/controls.js',files)
@@ -118,6 +123,8 @@ class BackgroundTests(unittest.TestCase):
         converted=inert(text,{'example.cz/archiv-bg/archiv-static.png':b'archive'},'example.cz')
         self.assertIn('data:image/png;base64,',converted)
         self.assertIn('<p>/lab-bg/lab-static.png</p>',converted)
+        relative=text.replace('/archiv-bg/archiv-static.png','../../archiv-bg/archiv-static.png')
+        self.assertIn('data:image/png;base64,',inert(relative,{'example.cz/archiv-bg/archiv-static.png':b'archive'},'example.cz'))
 
     def test_scoped_library_build_preserves_background_host_baseline(self):
         selected=self.install();baseline=self.generate()

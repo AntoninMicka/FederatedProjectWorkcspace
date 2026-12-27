@@ -33,7 +33,7 @@ class PublicationPages:
 
     def save(self,request):
         required={'project_id','site_set_id','expected_head','operation_id','page_id','slug','hostname','title','status','markdown','images','related','disclosure','placement','source_artifact_id'}
-        require(isinstance(request,dict) and required<=set(request)<=required|{'collections','description','path','aliases'},'Invalid editorial page request')
+        require(isinstance(request,dict) and required<=set(request)<=required|{'collections','description','path','aliases','idea_map'},'Invalid editorial page request')
         service=self.service;self.pid=request['project_id'];service._authorize(self.pid,write=True)
         replay=service._replay('page-save',request)
         if replay:return replay
@@ -57,9 +57,10 @@ class PublicationPages:
         elif old and 'description' in old:value['description']=old['description']
         if 'collections' in request:value['collections']=schema.collections(request['collections'])
         elif old and 'collections' in old:value['collections']=old['collections']
-        for key in ('path','aliases'):
+        for key in ('path','aliases','idea_map'):
             if key in request:value[key]=request[key]
             elif old and key in old:value[key]=old[key]
+        if request.get('idea_map',False) is None:value.pop('idea_map',None)
         value.update(schema=schema.schema('page'),id=request['page_id'],images=images,source_pin=source)
         require(not old or all(value.get(k,default)==old.get(k,default) for k,default in [('hostname',None),('path','/'),('aliases',[])]),
                 'Use the confirmed page move to change an existing address')

@@ -28,7 +28,10 @@ se volba znovu odvozuje od systému; nepřidává se lokální úložiště pref
 
 Bez JavaScriptu zůstává statické pozadí s odpovídajícím ztmavením. Vestavěný
 editor i historický náhled vydání zůstávají inertní: statický PNG je vložený
-jako data URI, skripty se nespouštějí a sandbox/CSP se neoslabují. Animaci
+jako data URI až při sestavení vybrané stránky. Soubory cache náhledu
+používají relativní odkaz na jednu kopii PNG, aby jeho opakované base64
+vložení do každé HTML stránky nevyčerpalo limit celého vydání. Skripty se
+nespouštějí a sandbox/CSP se neoslabují. Animaci
 lze ověřovat nad přesnými soubory místního vydání mimo tento inertní iframe.
 
 ## Projektová data a kontrola kódu

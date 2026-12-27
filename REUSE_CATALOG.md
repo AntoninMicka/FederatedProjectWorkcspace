@@ -16,6 +16,13 @@ sady cest, hashů a klientského API. **Reuse:** původní renderer, nativní pi
 ovládání pohybu, statický náhled a journal. **Reject:** druhý nezávislý writer,
 změna stávajících laboratorních cest a přijetí libovolného JS z nového ZIPu.
 
+Mapa Brainstormu **adaptuje** nativní stránkové záznamy, routování a sdílený
+layout. **Reuse:** serializovaný CAS/journal, připnutá projekce, přesné vydání
+a inertní náhled. **Reject:** druhý CMS, libovolný JS z redakčního archivu a
+přenesení privilegovaného editoru roadmapy do veřejného webu. Malé SVG a
+progresivní klientská vrstva mají uzavřený datový kontrakt a čitelný seznam.
+[Kontrakt, přístupnost a obnova](docs/publication-brainstorm.md).
+
 Nastavitelné velikosti **adaptují** stávající Git preflight, validaci snapshotu
 a manifesty vydání. **Reuse:** shodná politika při čtení a zápisu, původní
 CAS/journal a immutable identity. **Reject:** limity přebírané z projektu,
