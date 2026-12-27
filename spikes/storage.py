@@ -74,7 +74,7 @@ class Git:
         return self.head()
 
     def snapshot(self, commit, *, env_extra=None, _blob_cache=None):
-        """Read artifact/registry bytes from a fixed commit or tree under PoC limits."""
+        """Read a fixed artifact/registry tree under the node's snapshot limits."""
         entries = self.run('ls-tree', '-r', '-l', '-z', commit, '--', 'artifacts/',
                            'registries/', env_extra=env_extra).stdout
         objects = []
@@ -88,7 +88,7 @@ class Git:
             size = int(length)
             total += size
             require(0 <= size <= MAX_FILE and total <= MAX_SNAPSHOT and len(objects) < 10000,
-                    'Snapshot exceeds limits')
+                    f'Snapshot exceeds limits ({MAX_SNAPSHOT // (1024 * 1024)} MiB or 10000 files)')
             objects.append((path, oid, size))
         if not objects:
             return {}

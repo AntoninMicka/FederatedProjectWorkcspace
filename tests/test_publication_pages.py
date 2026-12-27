@@ -142,9 +142,10 @@ class PublicationPageTests(unittest.TestCase):
         self.assertIn('HUB BODY',html);self.assertIn('.hub-only',html);self.assertNotIn('PORTAL BODY',html);self.assertNotIn('PANEL BODY',html);self.assertNotIn('.portal-only',html);self.assertNotIn('.panel-only',html)
         self.assertNotIn(':has(',html);self.assertIn('Related panel link',html);self.assertNotIn('href="https://panel.example/"',html)
 
-    def test_pooled_images_fit_the_existing_release_budget_above_sixteen_mib(self):
+    def test_pooled_images_follow_the_configured_release_budget(self):
         import copy
         from unittest.mock import patch
+        from spikes import publication_release as releases
         req,_=self.page();state,site=self.service._site(self.pid,self.sid)
         state=list(state);state[3]=dict(state[3]);state[4]=dict(state[4]);original=state[4][req['page_id']]
         for index in range(1,5):
@@ -156,8 +157,11 @@ class PublicationPageTests(unittest.TestCase):
             return PNG+bytes([next(counter)])*(6*1024*1024-len(PNG))
         # Three source pages total 18 MiB, which fits the native 25-MiB release.
         first=list(state);first[4]={k:v for k,v in state[4].items() if v.get('schema')!='fpw-publication-page-v1' or v['slug'] in {original['slug'],'budget-1','budget-2'}}
-        with patch.object(self.pages,'_raw',side_effect=lambda *args:PNG if args[1]==original['source_pin'] else raw()):
+        with patch.object(releases,'MAX_RELEASE',25*1024*1024),patch.object(self.pages,'_raw',side_effect=lambda *args:PNG if args[1]==original['source_pin'] else raw()):
             self.assertEqual(len(self.pages.projection(tuple(first),site,'candidate')[2]),3)
         counter=iter(range(5))
-        with patch.object(self.pages,'_raw',side_effect=lambda *args:PNG if args[1]==original['source_pin'] else raw()):
+        with patch.object(releases,'MAX_RELEASE',25*1024*1024),patch.object(self.pages,'_raw',side_effect=lambda *args:PNG if args[1]==original['source_pin'] else raw()):
             with self.assertRaises(ValidationError):self.pages.projection(tuple(state),site,'candidate')
+        counter=iter(range(5))
+        with patch.object(releases,'MAX_RELEASE',64*1024*1024),patch.object(self.pages,'_raw',side_effect=lambda *args:PNG if args[1]==original['source_pin'] else raw()):
+            self.assertEqual(len(self.pages.projection(tuple(state),site,'candidate')[2]),5)

@@ -14,9 +14,11 @@ from uuid import UUID
 
 import yaml
 
+from spikes.resource_limits import LIMITS
+
 MAX_METADATA = 64 * 1024
 MAX_FILE = 16 * 1024 * 1024
-MAX_SNAPSHOT = 64 * 1024 * 1024
+MAX_SNAPSHOT = LIMITS.project_snapshot_bytes
 STATES = {
     'assumptions': {'open', 'confirmed', 'rejected'},
     'hypotheses': {'open', 'supported', 'rejected'},
@@ -499,7 +501,7 @@ def _subject(kind, subject, call):
 def _validate_snapshot(files, *, metadata_cache=None):
     """Validate artifact/registry projection only; project/node configuration is separate."""
     require(len(files) <= 10000 and sum(len(v) for v in files.values()) <= MAX_SNAPSHOT,
-            'Snapshot exceeds PoC limits')
+            f'Snapshot exceeds limits ({MAX_SNAPSHOT // (1024 * 1024)} MiB or 10000 files)')
     groups, entities = {}, {}
 
     def insert(meta):

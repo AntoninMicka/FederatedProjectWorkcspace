@@ -13,8 +13,10 @@ import stat
 import tempfile
 
 from spikes.metadata import parse_json, require
+from spikes.resource_limits import LIMITS
 
-MAX_RELEASE = 25 * 1024 * 1024
+MAX_RELEASE = LIMITS.publication_release_bytes
+MAX_ASSET_BYTES = 25 * 1024 * 1024
 MAX_FILES = 1000
 
 
@@ -26,7 +28,7 @@ def digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def read_file(path, maximum=MAX_RELEASE):
+def read_file(path, maximum=MAX_ASSET_BYTES):
     path = Path(path)
     require(path.absolute() == path.resolve(), 'Publication path contains symlinks')
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -73,7 +75,7 @@ def files(root, hostnames):
         require(PurePosixPath(relative).parts[0] in hostnames, 'Unexpected publication host')
         result[relative] = read_file(path)
         require(len(result) <= MAX_FILES and sum(map(len, result.values())) <= MAX_RELEASE,
-                'Publication release exceeds limits')
+                f'Publication release exceeds limits ({MAX_RELEASE // (1024 * 1024)} MiB or {MAX_FILES} files)')
     require(all(h + '/index.html' in result for h in hostnames), 'Missing publication index')
     return result
 
