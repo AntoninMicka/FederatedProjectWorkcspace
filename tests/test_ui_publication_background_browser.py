@@ -10,6 +10,34 @@ from tests import test_publication_background as fixtures
 from spikes.publication_pages import PublicationPages
 
 
+def assert_foreground(test,page):
+    selector='.lab-foreground-control input'
+    test.assertEqual(page.evaluate("document.querySelector('"+selector+"').value"),'100')
+    page.evaluate("document.querySelector('"+selector+"').focus()")
+    for kind in ('keyDown','keyUp'):
+        page._call('Input.dispatchKeyEvent',dict(type=kind,key='Home',code='Home',windowsVirtualKeyCode=36),session=page._session)
+    page.wait_js("document.querySelector('main').inert",'hidden foreground is inert')
+    test.assertEqual(page.evaluate("getComputedStyle(document.querySelector('main')).opacity"),'0')
+    test.assertEqual(page.evaluate("getComputedStyle(document.querySelector('.lab-background-controls')).opacity"),'1')
+    page.evaluate("(()=>{const e=document.createElement('header');e.id='late-foreground';e.textContent='Late shared content';document.body.prepend(e)})()")
+    page.wait_js("document.querySelector('#late-foreground').inert",'late shared foreground is hidden')
+    test.assertEqual(page.evaluate("getComputedStyle(document.querySelector('#late-foreground')).opacity"),'0')
+    test.assertTrue(page.evaluate("[...document.body.children].filter(e=>!['SCRIPT','STYLE'].includes(e.tagName)&&!['lab-bg','archiv-bg','lab-background-controls'].some(c=>e.classList.contains(c))).every(e=>getComputedStyle(e).opacity==='0'&&e.inert)"))
+    page.evaluate("(()=>{const r=document.querySelector('"+selector+"');r.value='50';r.dispatchEvent(new Event('input'))})()")
+    test.assertFalse(page.evaluate("document.querySelector('main').inert"))
+    test.assertFalse(page.evaluate("document.querySelector('#late-foreground').inert"))
+    test.assertEqual(page.evaluate("getComputedStyle(document.querySelector('#late-foreground')).opacity"),'0.5')
+    test.assertEqual(page.evaluate("getComputedStyle(document.querySelector('main')).opacity"),'0.5')
+    page.evaluate("document.querySelector('"+selector+"').focus()")
+    for kind in ('keyDown','keyUp'):
+        page._call('Input.dispatchKeyEvent',dict(type=kind,key='End',code='End',windowsVirtualKeyCode=35),session=page._session)
+    page.wait_js("document.querySelector('.lab-foreground-control input').value==='100'",'foreground restored')
+    test.assertFalse(page.evaluate("document.querySelector('main').inert"))
+    test.assertEqual(page.evaluate("getComputedStyle(document.querySelector('#late-foreground')).opacity"),'1')
+    page.evaluate("document.querySelector('#late-foreground').remove()")
+    test.assertFalse(page.evaluate('document.documentElement.scrollWidth>innerWidth'))
+
+
 @require_browser
 class BackgroundBrowserTests(unittest.TestCase):
     setUp=fixtures.BackgroundTests.setUp
@@ -57,6 +85,7 @@ class BackgroundBrowserTests(unittest.TestCase):
                     result=evaluate("(()=>{const r=document.querySelector('.lab-bg').getBoundingClientRect();return {left:r.left,width:r.width,height:r.height,viewport:document.documentElement.clientWidth,body:getComputedStyle(document.body).backgroundColor,radius:getComputedStyle(document.querySelector('.lab-bg img')).borderRadius,overflow:document.documentElement.scrollWidth>innerWidth};})()")
                     self.assertEqual((result['left'],result['width'],result['height']),(0,result['viewport'],900))
                     self.assertEqual(result['body'],'rgba(0, 0, 0, 0)');self.assertEqual(result['radius'],'0px');self.assertFalse(result['overflow'])
+                    assert_foreground(self,page)
                     evaluate('scrollTo(0,300)');page.settle()
                     self.assertNotEqual(evaluate("document.querySelector('.lab-bg>div').style.transform"),'translate3d(0px, 0px, 0px)')
                     page.click('.lab-background-toggle');self.assertTrue(evaluate('LabBg.paused'))

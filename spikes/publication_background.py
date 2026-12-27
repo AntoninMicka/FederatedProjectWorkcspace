@@ -242,7 +242,14 @@ def css(value,spec=None):
             '.shared-layout>.lab-bg{width:auto;margin:0}'
             '.shared-layout .lab-bg img{max-width:none;border-radius:0}'
             '.lab-background-toggle{position:fixed;right:12px;bottom:12px;z-index:10;min-height:44px;padding:8px 12px;border:1px solid #71808e;border-radius:8px;background:#12161b;color:#f2f4f7;font:14px system-ui;cursor:pointer}'
-            '.lab-background-toggle:focus-visible{outline:3px solid #8bd3ff;outline-offset:3px}')
+            '.lab-background-toggle:focus-visible,.lab-foreground-control input:focus-visible{outline:3px solid #8bd3ff;outline-offset:3px}'
+            '.lab-background-controls{position:fixed;right:12px;bottom:12px;z-index:10;display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;max-width:calc(100vw - 24px);padding:4px 8px;border:1px solid #71808e;border-radius:8px;background:#12161b;color:#f2f4f7;font:14px system-ui}'
+            '.shared-layout>.lab-background-controls{width:auto;margin:0}'
+            '.lab-background-controls .lab-background-toggle{position:static}'
+            '.lab-foreground-control{display:flex;align-items:center;gap:6px;max-width:100%}'
+            '.lab-foreground-control input{width:clamp(72px,10vw,140px);max-width:100%;min-height:44px;margin:0}'
+            '.lab-foreground-control output{min-width:4ch;text-align:right}'
+            '@media(max-width:500px){.lab-foreground-control span{display:none}}')
     if spec:return raw.replace('/lab-bg/lab-static.png','/'+spec['prefix']+'/'+spec['static']).replace('>.lab-bg','>.'+spec['prefix']).replace('.lab-bg img','.'+spec['prefix']+' img')
     return raw
 
@@ -263,6 +270,19 @@ def hall_css(value,spec=None):
     return result+legacy[legacy.index('.shared-layout>.lab-bg'):]+'.shared-layout img{image-rendering:auto}.shared-layout .lab-bg img{image-rendering:pixelated}@media(min-width:1100px){body.lab-background-host>header,body.lab-background-host>main,body.lab-background-host>footer,body.lab-background-host>.shared-directory{width:900px}}'
 
 
+FOREGROUND_CONTROLS=r'''function mountControls(button){
+const controls=document.createElement('div');controls.className='lab-background-controls';controls.setAttribute('role','group');controls.setAttribute('aria-label','Zobrazení pozadí');
+const label=document.createElement('label'),name=document.createElement('span'),range=document.createElement('input'),value=document.createElement('output');label.className='lab-foreground-control';name.textContent='Popředí';range.type='range';range.min='0';range.max='100';range.step='1';range.value='100';range.setAttribute('aria-label','Viditelnost popředí');value.textContent='100 %';
+const original=new WeakMap();let level=1;
+function foreground(){for(const e of document.body.children){if(['SCRIPT','STYLE'].includes(e.tagName)||['lab-bg','archiv-bg','lab-background-controls'].some(c=>e.classList.contains(c)))continue;
+let item=original.get(e);if(level===1){if(item){e.style.opacity=item.opacity;e.inert=item.inert;original.delete(e)}continue}
+if(!item){item={opacity:e.style.opacity,inert:e.inert,computed:Number(getComputedStyle(e).opacity)};original.set(e,item)}e.style.opacity=String(level*item.computed);e.inert=level===0||item.inert}}
+range.addEventListener('input',()=>{level=Number(range.value)/100;foreground();value.textContent=range.value+' %'});
+label.append(name,range,value);controls.append(button,label);document.body.append(controls);
+new MutationObserver(foreground).observe(document.body,{childList:true});
+}'''
+
+
 HALL_CONTROLS=r'''(()=>{
 const api=window.LabBg;if(!api)return;
 const calm=matchMedia('(prefers-reduced-motion: reduce)');let manual=false,automatic=document.currentScript.dataset.scale==='auto';
@@ -275,8 +295,8 @@ function fit(){if(automatic)set({scale:Math.min(16,Math.max(2,Math.ceil(Math.max
 api.set=p=>{const safe={};if(p.scale==='auto'){automatic=true;safe.scale='auto'}else if(Number.isFinite(p.scale)){automatic=false;safe.scale=Math.max(1,Math.min(4,Math.round(p.scale)))}for(const k of ['dim','x'])if(Number.isFinite(p[k]))safe[k]=Math.max(0,Math.min(1,p[k]));set(safe);fit();apply()};
 addEventListener('resize',fit);fit();
 button.addEventListener('click',()=>{manual=!manual;apply()});calm.addEventListener('change',apply);
-document.body.classList.add('lab-background-active');document.body.append(button);apply();
-})();'''
+document.body.classList.add('lab-background-active');mountControls(button);apply();
+})();'''.replace('mountControls(button);',FOREGROUND_CONTROLS+'\nmountControls(button);')
 
 
 CONTROLS=r'''(()=>{
@@ -289,8 +309,8 @@ function apply(){const stopped=manual||calm.matches;set({parallax:stopped?0:para
 api.pause=()=>{manual=true;apply()};api.play=()=>{manual=false;apply()};
 api.set=p=>{const safe={};if(Number.isFinite(p.scale))safe.scale=Math.max(1,Math.min(4,Math.round(p.scale)));if(Number.isFinite(p.dim))safe.dim=Math.max(0,Math.min(1,p.dim));if(Number.isFinite(p.parallax))parallax=Math.max(0,Math.min(1,p.parallax));set(safe);apply()};
 button.addEventListener('click',()=>{manual=!manual;apply()});calm.addEventListener('change',apply);
-document.body.classList.add('lab-background-active');document.body.append(button);apply();
-})();'''
+document.body.classList.add('lab-background-active');mountControls(button);apply();
+})();'''.replace('mountControls(button);',FOREGROUND_CONTROLS+'\nmountControls(button);')
 
 
 def render(service,output,snapshot,*,preview=False):
