@@ -16,6 +16,13 @@ sady cest, hashů a klientského API. **Reuse:** původní renderer, nativní pi
 ovládání pohybu, statický náhled a journal. **Reject:** druhý nezávislý writer,
 změna stávajících laboratorních cest a přijetí libovolného JS z nového ZIPu.
 
+Halové varianty osmi poddomén **adaptují** stejný kontrakt pozadí: uzavřené
+sady hashů, rozměrů a nastavení `auto/dim/x`. **Reuse:** původní dodané
+skripty a obrazy, nativní piny, společný layout, inertní náhled, CAS/journal.
+Hromadný import a výběr používají stejné transakce; nevzniká druhý writer.
+**Reject:** směšování profilů, doplňování chybějících vrstev podle domněnky,
+volný upload spustitelného kódu a zapnutí skriptů v editoru.
+
 Mapa Brainstormu **adaptuje** nativní stránkové záznamy, routování a sdílený
 layout. **Reuse:** serializovaný CAS/journal, připnutá projekce, přesné vydání
 a inertní náhled. **Reject:** druhý CMS, libovolný JS z redakčního archivu a
