@@ -21,6 +21,7 @@ from urllib.parse import quote
 
 from spikes.metadata import require, uuid
 from spikes.publication_release import VerifiedRelease
+from spikes.publication_analytics_worker import WORKER as ANALYTICS_WORKER
 
 
 API_HOST = 'api.cloudflare.com'
@@ -30,7 +31,7 @@ MAX_ASSETS = 1000
 MAX_ASSET_BYTES = 25 * 1024 * 1024
 ACCOUNT_ID = re.compile(r'[0-9a-f]{32}')
 WORKER_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,62}')
-WORKER_SCRIPT = r'''const HOSTS = new Set(__HOSTS__);
+WORKER_SCRIPT = ANALYTICS_WORKER + r'''const HOSTS = new Set(__HOSTS__);
 const WWW = new Map([
   ["www.proofofidea.cz", "proofofidea.cz"],
   ["www.antoninmicka.cz", "antoninmicka.cz"],
@@ -38,8 +39,6 @@ const WWW = new Map([
 ]);
 export default {
   async fetch(request, env) {
-    if (request.method !== "GET" && request.method !== "HEAD")
-      return new Response("Method not allowed", {status: 405});
     const url = new URL(request.url);
     const hostname = url.hostname.toLowerCase();
     if (!HOSTS.has(hostname)) {
@@ -50,6 +49,10 @@ export default {
       url.protocol = "https:";
       return Response.redirect(url.href, 308);
     }
+    const config=visitConfig(env,hostname);
+    const analytics=await visitEndpoint(request,env,hostname,config);
+    if(analytics)return analytics;
+    if(request.method!=="GET"&&request.method!=="HEAD")return new Response("Method not allowed",{status:405});
     let path = url.pathname === "/" ? "/index.html" : url.pathname;
     let assetHost = hostname;
     if (path.startsWith("/_shared/")) {
@@ -60,13 +63,21 @@ export default {
       path = shared[2];
     }
     const assetUrl = new URL("/" + assetHost + path, url.origin);
-    const response = await env.ASSETS.fetch(new Request(assetUrl, {method: request.method, headers: request.headers}));
+    const assetHeaders=new Headers(request.headers);
+    if(config&&request.method==='GET'&&(path==='/index.html'||path.endsWith('.html'))){assetHeaders.delete('If-None-Match');assetHeaders.delete('If-Modified-Since');}
+    const response = await env.ASSETS.fetch(new Request(assetUrl, {method: request.method, headers: assetHeaders}));
     if (['/layout.css', '/runtime.js', '/bindings.json'].includes(path) || /^\/artifacts\/[0-9a-f-]{36}\/latest\.json$/.test(path)) {
       const headers = new Headers(response.headers);
       headers.set("Access-Control-Allow-Origin", "*");
       headers.set("Cache-Control", "no-store");
       headers.set("X-Content-Type-Options", "nosniff");
       return new Response(response.body, {status: response.status, headers});
+    }
+    if(config&&env.FPW_VISITS_DB&&request.method==='GET'&&assetHost===hostname&&response.status===200&&(response.headers.get('Content-Type')||'').toLowerCase().startsWith('text/html')){
+      let injected=false;const collector='<script src="/_analytics/client.js" defer></script>';
+      const transformed=new HTMLRewriter().on('body',{element(element){if(!injected){element.append(collector,{html:true});injected=true;}}}).onDocument({end(end){if(!injected)end.append(collector,{html:true});}}).transform(response);
+      const headers=new Headers(transformed.headers);headers.set('Cache-Control','no-store');for(const name of ['ETag','Last-Modified','Content-Length'])headers.delete(name);
+      return new Response(transformed.body,{status:transformed.status,headers});
     }
     return response;
   }
@@ -91,6 +102,12 @@ class CloudflareUnknown(RuntimeError):
 def _canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True,
                       separators=(',', ':')).encode()
+
+
+def analytics_bindings(config):
+    if not config or not config['hosts']:return []
+    return [dict(type='d1',name='FPW_VISITS_DB',database_id=config['database_id']),
+            dict(type='plain_text',name='FPW_VISITS_CONFIG',text=json.dumps(dict(version=1,scope=config['project_id']+':'+config['site_set_id'],hosts=config['hosts'])))]
 
 
 def _atomic_write(path, data):
@@ -245,7 +262,7 @@ class CloudflareTransport:
             'main_module': 'main.js', 'compatibility_date': compatibility_date,
             'annotations': {'workers/tag': release_sha256,
                             'workers/message': 'Federated Workspace publication release'},
-            'bindings': [{'type': 'assets', 'name': 'ASSETS'}],
+            'bindings': [{'type': 'assets', 'name': 'ASSETS'}] + analytics_bindings(binding.get('analytics')),
             'assets': {'jwt': completion},
             'modules': [{'name': 'main.js', 'content_type': 'application/javascript+module',
                          'content_base64': base64.b64encode(script.encode()).decode()}]})
@@ -295,6 +312,8 @@ class PublicationDeployment:
         db.execute('CREATE TABLE IF NOT EXISTS credentials ('
                    'portal_id TEXT PRIMARY KEY, secret TEXT NOT NULL, revision INTEGER NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS publication_target (portal_id TEXT PRIMARY KEY, value_json TEXT NOT NULL)')
+        db.execute('CREATE TABLE IF NOT EXISTS publication_analytics (portal_id TEXT PRIMARY KEY, value_json TEXT NOT NULL)')
+        db.execute('CREATE TABLE IF NOT EXISTS analytics_receipts (operation_id TEXT PRIMARY KEY, request_json TEXT NOT NULL, receipt_json TEXT NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS operations ('
                    'operation_id TEXT PRIMARY KEY, request_sha256 TEXT NOT NULL, '
                    'request_json TEXT NOT NULL, state TEXT NOT NULL, receipt_json TEXT, error TEXT)')
@@ -336,6 +355,15 @@ class PublicationDeployment:
             and type(value['credential_revision']) is int and value['credential_revision'] >= 1,
             'Invalid publication deployment binding')
         return value
+
+    def analytics_config(self, binding=None):
+        binding=binding or self._binding()
+        with self._database() as db:
+            row=db.execute('SELECT value_json FROM publication_analytics WHERE portal_id=?',(PORTAL_ID,)).fetchone()
+        if row:
+            analytics=json.loads(row[0])
+            if all(analytics[k]==binding[k] for k in ('account_id','worker_name')):return analytics
+        return None
 
     def _credential(self, binding):
         with self._database() as db:
@@ -485,6 +513,10 @@ class PublicationDeployment:
                 'custom_domains': 'unchanged', 'dns': 'unchanged'}
         if self.plan_context is not None:
             plan['context'] = self.plan_context()
+        analytics=self.analytics_config(binding)
+        if analytics:
+            require(self.plan_context is not None and all(plan['context'].get(k)==analytics[k] for k in ('project_id','site_set_id')),'Analytics belongs to another publication target')
+            plan['analytics']=analytics
         return {'preview_sha256': hashlib.sha256(_canonical(plan)).hexdigest(),
                 'plan': plan, 'current': summary}
 
@@ -525,6 +557,9 @@ class PublicationDeployment:
             require(release_sha256 == plan['release_sha256'] and hostnames == plan['hostnames']
                     and all(binding[key] == plan[key] for key in ('account_id', 'worker_name', 'credential_revision')),
                     'Deployment inputs or binding changed after preview')
+            analytics=self.analytics_config(binding)
+            require(analytics==plan.get('analytics'),'Analytics binding changed after preview')
+            if analytics:binding=dict(binding,analytics=analytics)
             if self.plan_context is not None:
                 require(plan.get('context') == self.plan_context(), 'Publication authority changed after preview')
             require(isinstance(output, VerifiedRelease), 'Deployment requires an immutable publication snapshot')

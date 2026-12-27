@@ -317,3 +317,7 @@ JS += WORKSPACE_JS
 from spikes.publication_shared_ui import HTML as SHARED_HTML, JS as SHARED_JS
 HTML += SHARED_HTML
 JS += SHARED_JS
+
+from spikes.publication_analytics_ui import HTML as ANALYTICS_HTML, JS as ANALYTICS_JS
+HTML += ANALYTICS_HTML
+JS += ANALYTICS_JS
