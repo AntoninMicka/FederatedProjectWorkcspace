@@ -23,6 +23,14 @@ Hromadný import a výběr používají stejné transakce; nevzniká druhý writ
 **Reject:** směšování profilů, doplňování chybějících vrstev podle domněnky,
 volný upload spustitelného kódu a zapnutí skriptů v editoru.
 
+Redakční přehledy **adaptují** stávající stránková metadata, routování a
+sdílený layout. **Reuse:** zdrojové piny, úplná transakční validace, CAS,
+journal a přesná vydání. Hromadné uložení používá shodný validátor jako
+individuální editor. **Reject:** druhý katalog URL, datum buildu jako důkaz
+věcného ověření a redakční stav jako oprávnění k publikaci. Privilegované
+editační komponenty roadmapy se do veřejného katalogu nepřenášejí.
+[Kontrakt, přístupnost a obnova](docs/publication-studies-audit.md).
+
 Mapa Brainstormu **adaptuje** nativní stránkové záznamy, routování a sdílený
 layout. **Reuse:** serializovaný CAS/journal, připnutá projekce, přesné vydání
 a inertní náhled. **Reject:** druhý CMS, libovolný JS z redakčního archivu a

@@ -10,7 +10,7 @@ import re
 import struct
 import zipfile
 
-from spikes.publication_hall_profiles import HALLS
+from spikes.publication_hall_profiles import HALLS, COMPANIONS
 from spikes.metadata import require, uuid
 from spikes.reference_schema import pin as validate_pin
 from spikes.publication_release import digest, encoded
@@ -28,7 +28,7 @@ def profile(paths,script_hash=None):
     for prefix,spec in PROFILES.items():
         expected={spec['script'],spec['static']}|{p for p in PATHS if p.endswith('.gif')}
         if set(paths)==expected:return dict(spec,prefix=prefix,paths=expected)
-    for name,value in HALLS.items():
+    for name,value in (HALLS|COMPANIONS).items():
         expected={'hala-bg.js','hala.png'}|{row[0] for row in value['layers']}
         if set(paths)==expected and script_hash==value['sha256']:
             return dict(value,name=name,kind='hall',prefix='hala-bg',script='hala-bg.js',static='hala.png',api='LabBg',paths=expected)
@@ -120,6 +120,16 @@ def laboratories(raw):
     return groups
 
 
+def companions(raw):
+    entries=read_package(raw,set(COMPANIONS)|{'README.md'});entries.pop('README.md',None);groups={}
+    for path,value in entries.items():
+        parts=path.split('/');require(len(parts)==3 and parts[0] in COMPANIONS and parts[1]=='hala-bg','Unexpected companion ZIP entry')
+        groups.setdefault(parts[0],{})[parts[2]]=value
+    require(set(groups)==set(COMPANIONS),'Incomplete companion bundle')
+    for host,assets in groups.items():require(check_assets(assets).get('name')==host,'Companion script differs from folder')
+    return groups
+
+
 def check_assets(entries):
     script='hala-bg.js' if 'hala-bg.js' in entries else 'archiv-bg.js' if 'archiv-bg.js' in entries else 'lab-bg.js'
     require(script in entries,'Background script is missing');spec=profile(entries,digest(entries[script]))
@@ -148,6 +158,13 @@ class Backgrounds:
         raw=base64.b64decode(request['package_base64'],validate=True);require(digest(raw)==request['package_sha256'],'Background package digest differs')
         groups=laboratories(raw)
         return self._import(request,{name+'/'+p:v for name,assets in groups.items() for p,v in assets.items()},action='laboratory-import')
+
+    def import_companions(self,request):
+        require(set(request)=={'project_id','site_set_id','expected_head','operation_id','package_base64','package_sha256'},'Invalid companion import request')
+        require(isinstance(request['package_base64'],str) and len(request['package_base64'])<=4*((MAX_PACKAGE+2)//3),'Encoded background ZIP exceeds limit')
+        raw=base64.b64decode(request['package_base64'],validate=True);require(digest(raw)==request['package_sha256'],'Background package digest differs')
+        groups=companions(raw)
+        return self._import(request,{host+'/'+p:v for host,assets in groups.items() for p,v in assets.items()},action='companion-import')
 
     def _import(self,request,assets,action='background-import'):
         service=self.service;service._authorize(request['project_id'],write=True)
