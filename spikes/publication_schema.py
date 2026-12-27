@@ -36,7 +36,7 @@ def record(value):
     require(kind is not None, 'Unknown publication schema')
     _version(name, PREFIX + kind + '-', (1,), 'publication')
     expected={'schema','id',*FIELDS[kind].split()}
-    require(expected<=set(value)<=expected|({'collections','description','path','aliases'} if kind=='page' else {'layout','defaults','content_pages','backgrounds'} if kind=='shared-library' else set()),'Invalid publication record fields')
+    require(expected<=set(value)<=expected|({'collections','description','path','aliases','idea_map'} if kind=='page' else {'layout','defaults','content_pages','backgrounds'} if kind=='shared-library' else set()),'Invalid publication record fields')
     for key in ('id', 'project_id', 'source_project_id', 'recipient_project_id', 'site_set_id',
                 'input_id', 'release_artifact_id', 'approval_id', 'selection_id', 'operation_id',
                 'approved_by', 'revoked_by', 'generated_by'):
@@ -54,6 +54,9 @@ def record(value):
         from spikes.publication_routing import validate_page
         validate_page(value)
         collections(value.get('collections',[]))
+        if 'idea_map' in value:
+            from spikes.publication_idea_map import validate
+            validate(value['idea_map'])
         require(isinstance(value.get('description',''),str) and len(value.get('description',''))<=512 and '\0' not in value.get('description',''),'Invalid page description')
         require(isinstance(value['slug'],str) and re.fullmatch(r'[a-z0-9][a-z0-9-]{0,62}',value['slug']), 'Invalid page slug')
         require(value['placement'] in {'page','home','profile','timeline'} and value['disclosure'] in {'candidate','hold'}, 'Invalid page scope')
@@ -176,6 +179,8 @@ def records(files, entities):
             from spikes.publication_shared import validate_links
             validate_links(value, result, entities)
         if kind=='page':
+            from spikes.publication_idea_map import validate_links
+            validate_links(value,result,entities)
             require(value['site_set_id'] in result and result[value['site_set_id']]['schema']==schema('site-set') and result[value['site_set_id']]['project_id']==value['project_id'], 'Page site set is missing')
             if value['disclosure']=='hold':require(entities[value['id']]['privacy']=='local-only', 'Held pages must stay local-only')
             roots={s['hostname'] for s in result[value['site_set_id']]['config']['sites']}

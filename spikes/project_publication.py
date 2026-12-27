@@ -410,6 +410,9 @@ class ProjectPublications:
                 from spikes.publication_pages import PublicationPages
                 contents=releases.files(output,self.cms._hostnames(snapshot));html=PublicationPages._combined(contents,'candidate',hostname,path)
                 extra=dict(mode='candidate',preview_only=True,pages=[dict(hostname=h,title=h) for h in self.cms._hostnames(snapshot)],files=[dict(path=p,size=len(v),sha256=releases.digest(v)) for p,v in sorted(contents.items())])
+        if 'portfolio_projection' not in snapshot:
+            from spikes.publication_background import inert
+            html=inert(html,contents,hostname)
         require(len(html.encode())<=24*1024*1024,'Publication preview exceeds output limits')
         return dict(project_id=project_id, site_set_id=site_set_id, expected_head=state[1], hostname=hostname,
                     html=html, preview_sha256=input_digest, input_digest=input_digest, module_version=snapshot['module_version'],**extra)

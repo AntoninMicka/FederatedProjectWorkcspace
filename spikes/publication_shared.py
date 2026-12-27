@@ -219,7 +219,8 @@ class SharedContent:
         items.extend(dict(v,metadata_sha256=digest(encoded(v))) for v in self.generated(state,site,lib))
         bindings=self.bindings(state,site,lib)
         from spikes.publication_background import projection
-        return dict(root_pages={h:dict(id=a,slug=state[4][a]['slug']) for h,a in lib.get('content_pages',{}).items()},layout=lib.get('layout','existing'),runtime_revision=digest(Path(__file__).read_bytes()),hostname=lib['hostname'],bindings=bindings,items=items,metadata_sha256=digest(encoded(state[3][lib['id']])),**projection(self.service,state,lib))
+        from spikes.publication_idea_map import projection as idea_projection
+        return dict(root_pages={h:dict(id=a,slug=state[4][a]['slug']) for h,a in lib.get('content_pages',{}).items()},layout=lib.get('layout','existing'),runtime_revision=digest(Path(__file__).read_bytes()),hostname=lib['hostname'],bindings=bindings,items=items,metadata_sha256=digest(encoded(state[3][lib['id']])),**projection(self.service,state,lib),**idea_projection(state,site))
 
     def render(self,output,snapshot,*,preview=False):
         shared=snapshot.get('shared_content')
@@ -290,6 +291,8 @@ class SharedContent:
                 path.write_text(html)
         from spikes.publication_background import render
         render(self.service,output,snapshot,preview=preview)
+        from spikes.publication_idea_map import render as render_ideas
+        render_ideas(output,snapshot,preview=preview)
 
     @staticmethod
     def static(item, *, tree=False):
