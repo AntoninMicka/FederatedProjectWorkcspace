@@ -2217,3 +2217,10 @@ unknown outcome a audit; nedeklaruje úspěch a není automatickým retry.
 **Reject:** odstranění původního requestu/erroru, uzavírání aktivního dispatch,
 nepotvrzený přechod z unknown a společné potvrzení uzavření s novým deployem.
 Crash boundary: SQLite receipt před workflow intentem, idempotentní status/replay.
+
+Validační projekty **reuse** nativní stránky, kolekce, mapu a journalovaný
+import. **Adapt:** nový veřejný stav marketingového průzkumu oddělený od PoC,
+a boční viditelnost hal při zachování čitelnosti. Statické návrhy místností
+adaptují reviewovaný halový skript bez GIF vrstev. **Reject:** přepis cizího
+kampaňového webu, veřejná interní rozhodovací data a nový publikační writer.
+[Kontrakt](docs/publication-validation-projects.md).

@@ -151,3 +151,24 @@ Nevzniká nová persistentní vrstva ani nový writer:
 Obě obsahové transakce mají vlastní ID, nejsou jednou atomickou dávkou.
 Deaktivace nemění ani nepřepisuje stará vydání. Oprávnění, veřejné schválení,
 deployment a případný rollback nadále používají původní lifecycle.
+
+## Boční viditelnost a nové koncepční místnosti
+
+Jednolaboratorní haly mají při `scale="auto"` celočíselné měřítko pokrývající
+viewport, stejné v JS i statickém CSS. Od šířky 1100 px má čtecí panel,
+hlavička, patička a adresář šířku 900 px; po stranách zůstává prostor pro
+scénu. Kontrast čtecího podkladu se nemění. Ostatní typy pozadí zůstávají
+beze změny. Explicitní celočíselné nastavení měřítka je nadále respektované.
+
+Dva tematické návrhy používají statickou AI ilustraci místnosti a společný
+reviewovaný skript bez GIF vrstev (`publication-concept-hall.js` ve fixtures).
+Jeho přesný SHA-256 je povolen v rendereru; obecný upload JS povolen není.
+Obrazový vstup má omezené rozměry 256–2048 px. Proporce místnosti jsou
+544 × 306 oproti původním 544 × 368. Nejde o nové animované pracoviště;
+původní animované haly zachovávají všechny své GIFy a původní skripty.
+
+Přetrvává obnova podle ADR 0091: import podkladů, dávka stránek a výběr
+pozadí jsou oddělené journalované transakce. Mezi nimi může zůstat bezpečně
+rozpracované soukromé vydání. Každý krok má vlastní stabilní operation ID,
+CAS a opakování přesného requestu; staré vydání se nemění. Tato dávka
+neprovádí veřejné schválení ani deployment.
