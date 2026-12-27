@@ -5,6 +5,12 @@ SPDX-License-Identifier: MPL-2.0
 
 # Veřejný katalog reuse
 
+Laboratorní pozadí **reuse** dodaný reviewovaný skript a rasterové podklady,
+sdílený layout, nativní piny, CAS/journal a immutable vydání. **Adapt:**
+kompozice pro jednu doménu, statický náhled a ovládání pohybu. **Reject:**
+obecný upload spustitelného kódu, vypnutí sandboxu a ruční druhá kopie živého
+webu mimo projekt. [Kontrakt a obnova](docs/publication-domain-backgrounds.md).
+
 Nastavitelné velikosti **adaptují** stávající Git preflight, validaci snapshotu
 a manifesty vydání. **Reuse:** shodná politika při čtení a zápisu, původní
 CAS/journal a immutable identity. **Reject:** limity přebírané z projektu,
