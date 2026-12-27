@@ -28,6 +28,26 @@ def companion_bundle():
 
 
 class StudiesAuditTests(unittest.TestCase):
+    def test_portfolio_cache_defers_header_but_inert_detail_freezes_it(self):
+        import tempfile
+        from spikes.publication_shared import SharedContent,LAYOUT_CSS
+        from spikes.publication_pages import PublicationPages
+        from spikes import publication_release as releases
+        self.install()
+        request,_=shared_fixtures.SharedContentTests.item(self,payload=dict(text='Unique frozen portfolio header',items=[]))
+        self.configure(layout='generic',defaults={'header':[request['item_id']]})
+        _,site,snapshot,_,_=self.service._inputs(self.pid,self.sid)
+        with tempfile.TemporaryDirectory() as t:
+            output=Path(t)/'sites';module=self.service._module()[2]
+            self.service.cms._run(module,releases.encoded(site['config']),output,inputs=self.service._render_inputs(snapshot))
+            SharedContent(self.service).render(output,snapshot,preview=True)
+            self.assertNotIn('Unique frozen portfolio header',(output/'another.example/index.html').read_text())
+            self.assertNotIn(LAYOUT_CSS,(output/'another.example/index.html').read_text())
+            html=PublicationPages._combined(releases.files(output,self.service.cms._hostnames(snapshot)),'candidate','another.example')
+            self.assertIn('Unique frozen portfolio header',html)
+            self.assertIn(LAYOUT_CSS,html)
+            self.assertNotIn('<script',html)
+
     def setUp(self):
         fixtures.PublicationPageTests.setUp(self)
         generator=fixtures.GENERATOR.replace("escape(x['markdown'])",'''('<h1>'+escape(x['title'])+'</h1><p class="status">'+escape(x['status'])+'</p>'+escape(x['markdown']))''')

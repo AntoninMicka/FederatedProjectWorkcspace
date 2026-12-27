@@ -45,9 +45,15 @@ nedostupné/neověřené. Kontrola nepřepíná publikační autoritu, neopakuje
 rozpracované deploymenty a nepřepisuje lokální text editoru.
 
 Hromadný přehled si drží samostatnou revizi přečtené inventury. Čtení nového
-návrhu nesmí posunout write revizi starého editoru. Při změně projektu v jiném
-okně musí být před aktualizací znovu načtený celek; místní rozpracovaný text
-zůstane zachovaný. Po úspěšném vydání se čistý editor znovu načte. Pokud během
+návrhu nesmí posunout write revizi starého editoru. Před novou jednotlivou i
+hromadnou publikací se porovná revize projektu. Novější revize může vzniknout
+i vytvořením vydání nebo jinou projektovou operací, bez editace v jiném okně.
+Čistý editor se před přípravou automaticky znovu načte, včetně konfigurace,
+stránek a zachování vybraného webu i hromadného výběru. Během této obnovy je
+panel dočasně inertní. Při neuložené konfiguraci, stránce nebo knihovně se
+obnova odmítne a text zůstane zachovaný. Backendové CAS kontroly se nemění.
+Rozpracované publikování se tímto postupem neobnovuje ani nerebasuje; vždy
+se používá jeho původní identita a stavový postup. Po úspěšném vydání se čistý editor znovu načte. Pokud během
 publikování vzniknou další neuložené změny, automatické znovunačtení je nesmaže.
 
 ## Přerušení a obnova
@@ -110,3 +116,20 @@ Po opravě souběžných odpovědí prošel závěrečný cílený běh všech 1
 testů knihovny, projektového editoru, hromadných akcí a opožděných načtení.
 Dále prošlo 33 backendových testů workflow, hromadných akcí a process recovery.
 Plná projektová brána pro předání PR zůstává neprovedená.
+
+## Čekání publikace na HTTP linku
+
+Publikační POST požadavky čekají ve stávající FIFO frontě nejvýše 120 sekund,
+včetně čekání na Web Lock jiného okna. `publicationRequest` nadále omezuje
+celou cestu (frontu, přenos i případný potvrzený server-busy retry) na svých
+120 sekund; jeho AbortSignal může čekání ukončit dříve. Ostatní HTTP požadavky
+si ponechávají pětisekundovou frontu. Na místním projektu trvalo samotné
+validované načtení snapshotu 5,758 s, takže původní pěti sekundový limit mohl
+odmítnout další publikaci ještě před odesláním.
+
+Úprava adaptuje existující browser admission a jeho časový rozpočet, nevytváří
+další frontu ani persistenci. Požadavek si ponechá původní tělo a místo ve FIFO;
+zůstává limit 64 požadavků a vlastnictví linky až do EOF. Vypršení před
+odesláním je `not-started`; po odeslání platí dosavadní `unknown` a obnova
+původní operace podle ADR 0091. Hranice filesystem/Git/index/journal a jejich
+recovery se nemění. Tato změna nezrychluje validaci projektu.

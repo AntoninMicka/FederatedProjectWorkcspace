@@ -270,13 +270,13 @@ class SharedContent:
                     title=re.search(r'<title[^>]*>.*?</title>',html,re.S|re.I)
                     description=re.search(r'<meta\b[^>]*name=[\"\']description[\"\'][^>]*>',html,re.I)
                     canonical=re.search(r'<link\b[^>]*rel=[\"\']canonical[\"\'][^>]*>',html,re.I)
-                    styles='<style>'+LAYOUT_CSS+'</style>' if preview else '<link rel="stylesheet" href="/_shared/'+host+'/'+layout_asset()+'"><link data-shared-stylesheet rel="stylesheet" href="/_shared/'+host+'/layout.css">'
+                    styles='<style>'+LAYOUT_CSS+'</style>' if preview and 'portfolio_projection' not in snapshot else '<link rel="stylesheet" href="/_shared/'+host+'/'+layout_asset()+'"><link data-shared-stylesheet rel="stylesheet" href="/_shared/'+host+'/layout.css">'
                     html='<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+(title[0] if title else '<title>'+escape(hostname)+'</title>')+(description[0] if description else '')+(canonical[0] if canonical else '')+styles+'</head><body class="shared-layout"><a class="skip-link" href="#page-content">Přejít na obsah</a><main id="page-content">'+main_text+'</main></body></html>'
                 for slot in ('logo','header','navigation','lists','footer'):
                     for aid in slots.get(slot,[]):
                         tag={'header':'header','footer':'footer','logo':'div','navigation':'nav','lists':'section'}[slot]
                         url='/_shared/'+host+'/artifacts/'+aid+'/latest.json'
-                        inline=preview and (slot!='navigation' or 'portfolio_projection' not in snapshot)
+                        inline=preview and 'portfolio_projection' not in snapshot
                         body=self.static(previews[aid],tree=slot=='navigation') if inline else 'Načítání sdíleného obsahu…'
                         block='<'+tag+(' aria-label="Weby a poddomény"' if slot=='navigation' else '')+' data-shared-url="'+escape(url,quote=True)+'" data-shared-kind="'+items[aid]['kind']+'" aria-live="polite">'+body+'</'+tag+'>'
                         if slot=='navigation' and shared.get('layout')=='generic':

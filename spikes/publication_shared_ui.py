@@ -34,11 +34,11 @@ async function sharedLoad(){
  const sid=ctx.site.id,head=ctx.head,generation=(ctx.sharedLoadGeneration||0)+1;ctx.sharedLoadGeneration=generation;
  const data=await publicationRequest('shared/list',{site_set_id:sid});
  if(publicationContext!==ctx||ctx.site?.id!==sid||ctx.head!==head||ctx.sharedLoadGeneration!==generation||ctx.sharedDirty)return;
- if(data.expected_head!==head)throw Error('Projekt se změnil v jiném okně. Znovu načtěte webový celek; rozpracovaný text nejprve uchovejte.');
+ if(data.expected_head!==head)throw Error('Revize projektu se od načtení editoru změnila. Znovu načtěte webový celek; rozpracovaný text nejprve uchovejte.');
  ctx.shared=data;
  sharedEl('hostname').value=data.library?.hostname||'';sharedEl('layout').value=data.library?.layout||(data.library?'existing':'generic');sharedEl('hostname').disabled=Boolean(data.library)||!ctx.status.can_edit;const selection=sharedEl('item-select'),selected=selection.value;selection.replaceChildren(new Option('Nový prvek',''));
  for(const item of data.items)selection.append(new Option(item.title+' · '+item.kind,item.id));selection.value=data.items.some(i=>i.id===selected)?selected:'';
- if(!ctx.pageData){const pages=await publicationRequest('pages/list',{site_set_id:sid});if(publicationContext!==ctx||ctx.site?.id!==sid||ctx.head!==head||ctx.sharedLoadGeneration!==generation||ctx.sharedDirty)return;if(pages.expected_head!==head)throw Error('Projekt se změnil v jiném okně. Znovu načtěte webový celek.');ctx.pageData=pages;}sharedEl('logo-source').replaceChildren();for(const image of ctx.pageData?.image_sources||[])if(['project','public'].includes(image.privacy))sharedEl('logo-source').append(new Option(image.title,image.id));
+ if(!ctx.pageData){const pages=await publicationRequest('pages/list',{site_set_id:sid});if(publicationContext!==ctx||ctx.site?.id!==sid||ctx.head!==head||ctx.sharedLoadGeneration!==generation||ctx.sharedDirty)return;if(pages.expected_head!==head)throw Error('Revize projektu se od načtení editoru změnila. Znovu načtěte webový celek.');ctx.pageData=pages;}sharedEl('logo-source').replaceChildren();for(const image of ctx.pageData?.image_sources||[])if(['project','public'].includes(image.privacy))sharedEl('logo-source').append(new Option(image.title,image.id));
  sharedShow(data.items.find(i=>i.id===selection.value));sharedBindings();sharedDefaults();sharedGenerated();sharedRootPages();publicationRenderTree();const rootPage=data.library?.content_pages?.[ctx.selectedHost];if(rootPage&&ctx.selectedPageId!==rootPage)publicationOpenHost(ctx.selectedHost,rootPage);
  sharedEl('layout').disabled=!ctx.status.can_edit;for(const id of ['configure','save','new','row-add'])sharedEl(id).disabled=!ctx.status.can_edit;
 }
