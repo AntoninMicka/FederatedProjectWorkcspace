@@ -19,6 +19,9 @@ Hlavní příčinou není počet zámků, ale opakovaná práce pod nimi. Progra
 dokola ověřuje neměnné Git commity, drží u toho zámky a ostatní požadavky po
 100 ms odmítá. Předchozí nápravy rozdělovaly zámky, ale cenu práce pod nimi nesnížily.
 
+Samostatná závada: RSS příjem projektu `pokus` od 14. 11. 2026 tiše stojí, i když
+se zobrazuje jako zapnutý (AUDIT-B8-T7).
+
 ## Jak se měřilo
 
 - Běžící desktop se pozoroval jen přes `/proc` a dvanácti požadavky GET na
@@ -102,7 +105,7 @@ Pořadí odpovídá doporučenému postupu.
 - **Závisí na:** AUDIT-B8-T1
 - **Problém:** Vlákna `workspace-monitoring` a `workspace-rss-intake` se probouzejí každých 10 s a `_tick` volá `blocks.read`, tedy úplné ověření historie, i když se nic nezměnilo.
 - **Důkaz:** Každé vlákno trvale bere asi 10 % jádra. U projektu `pokus` stojí jedno `validate_git` 1,36 s a 121 volání Gitu.
-- **Příčina:** Zpracovací vazby nemají `next_due`, takže podmínka v `_tick` je u zapnuté vazby splněná vždy.
+- **Příčina:** Zpracovací vazby nemají `consent`, takže podmínka v `_tick` jejich termín vůbec nekontroluje. Příjmové vlákno zatěžuje RSS vazba trvale po termínu, viz AUDIT-B8-T7.
 - **Náprava:** Nejdřív levně z uložených vazeb a HEAD zjistit, zda nastal termín nebo změna. Další termín zpracování si pamatovat a definice číst z cache podle commitu.
 - **Zachovat:** Před síťovým účinkem znovu ověřit aktuální definici, souhlas a oprávnění k zápisu. Leases, neznámý výsledek a místní aktivace se nemění.
 - **Zdroje:** `spikes/composable_monitoring.py` (`tick`, `_tick`), `spikes/monitoring.py` (`tick_blocks`, `start`), `spikes/reporting.py` (`read_snapshot`).
@@ -127,6 +130,31 @@ Pořadí odpovídá doporučenému postupu.
 - **Navržené cíle:** Klid pod 3 % jádra a opakované čtení pod 100 ms. Cíle potvrdit při review podle skutečného baseline.
 - **Meze:** V CI hlídat hlavně počty volání a validací, protože čas závisí na stroji. Časy evidovat jako měření.
 - **Akceptace:** Test selže při návratu opakované validace nebo volání Gitu na každý záznam. Součástí předání je srovnání před a po na stejných datech.
+
+#### AUDIT-B8-T6 — Publikační obrazovka nesmí násobit drahá čtení
+
+- **Závisí na:** AUDIT-B8-T2
+- **Problém:** Jedno otevření nebo kliknutí spustí několik samostatných drahých čtení téhož stavu.
+- **Důkaz:** `bulkLoad` volá `publish/pending` a hned potom `bulk/list`, které stejný údaj vrací také. Seznam domén staví přes `_scope` úplné vstupy pro vykreslení.
+- **Důkaz limitu:** `publicationRequest` má 120 s na jedno volání, ne na celou akci. Postup o několika voláních proto nemá společný termín.
+- **Náprava:** Levný společný přehled s jednou revizí, bez duplicitních čtení. Jeden časový rozpočet na celou akci a viditelná fáze.
+- **Zachovat:** Kontrolu projektu, celku a vybrané domény po každé odpovědi; úplné vstupy načítat před vykreslením a účinkem.
+- **Zdroje:** `spikes/publication_bulk_ui.py`, `spikes/publication_workspace_ui.py`, `spikes/project_publication_ui.py`, `spikes/publication_bulk.py` (`_scope`, `list`).
+- **Akceptace:** Seznam domén nepřipravuje vstupy pro vykreslení; jeden údaj se při otevření čte jednou; vyčerpaný rozpočet akce ukáže, co proběhlo a co ne.
+
+#### AUDIT-B8-T7 — Zastavený RSS příjem nesmí vypadat jako zapnutý
+
+- **Závisí na:** AUDIT-B8-T3
+- **Priorita:** P1; sběr dat tiše stojí. Řeší se spolu s AUDIT-B8-T3, protože jde o stejný kód.
+- **Problém:** Po jednom příjmu s neznámým výsledkem se zdroj už nikdy sám nezkontroluje. Vazba přitom zůstává zapnutá a bez chyby.
+- **Důkaz:** V projektu `pokus` je poslední úspěšný příjem ze 14. 11. 2026. Běh spuštěný týž den ve 20:55 zůstal `unknown` a do 27. 12. 2026 žádný další příjem neproběhl.
+- **Příčina:** `_tick` při nalezeném `unknown` běhu pokračuje dalším zdrojem, ale neposune `next_due` ani nezapíše chybu. Vazba je trvale po termínu, a tak se každých 10 s znovu ověřuje celá historie.
+- **Uživatel:** Uvolnění existuje jen jako tlačítko „Uzavřít neznámý příjem a povolit další kontrolu“ u konkrétního běhu. Zdroj dál ukazuje zapnutý sběr.
+- **Náprava:** U zdroje zobrazit pozastavení, důvod, čas a přímou akci. Pozastavenou vazbu nevyhodnocovat jako běh po termínu.
+- **K rozhodnutí:** Zda čtení RSS po určité době samo povolit znovu. GET nemá placený účinek, ale dnešní pravidlo ADR 0076 vyžaduje výslovné uvolnění.
+- **Zachovat:** Původní běh zůstává neznámý; placené zdroje a modelové běhy se nikdy samy neopakují.
+- **Zdroje:** `spikes/composable_monitoring.py` (`_tick`, `release_unknown`), `spikes/monitoring_blocks_ui.py`.
+- **Akceptace:** Pád během příjmu vede k viditelnému pozastavení u zdroje; pozastavená vazba nespouští ověřování historie; po uvolnění proběhne právě jeden další příjem.
 
 ### AUDIT-B11 — Federace bez nekonečného opakování trvalých chyb
 
@@ -198,6 +226,17 @@ Pořadí odpovídá doporučenému postupu.
 - **Zdroje:** `spikes/local_api.py` (`_in_request_lane`), `spikes/request_ownership.py`, `spikes/http_ui_admission.py`, `extensions/workspace-bridge/bridge.js`.
 - **Akceptace:** Dvě běžné souběžné operace skončí obě úspěšně; přeplnění vrátí jasné odmítnutí před spuštěním; čekající požadavky nevyčerpají pracovní vlákna.
 
+#### AUDIT-B9-T4 — Diagnostika musí ukazovat skutečnou fázi požadavku
+
+- **Závisí na:** AUDIT-B9-T1
+- **Problém:** Dlouho běžící práce se v diagnostice hlásí jako čtení těla požadavku, takže nelze poznat, kdo koho blokuje.
+- **Příčina:** `_in_request_lane` nastaví `processing`, ale `_do_POST` potom zapíše `request-body` a `reading`. U cest linky `application` se stav před spuštěním operace nevrátí.
+- **Důkaz:** Chování je vidět v kódu a potvrdily ho testy kolizí v obou auditech.
+- **Náprava:** Po načtení těla nastavit skutečnou fázi. Uvádět vlastníka, dobu čekání, dobu držení a operation ID, pokud existuje.
+- **Zachovat:** Do diagnostiky nepatří těla požadavků, přihlašovací údaje, neznámé adresy ani neveřejné texty.
+- **Zdroje:** `spikes/local_api.py` (`_in_request_lane`, `_do_POST`, `_dispatch_request`).
+- **Akceptace:** Test drží operaci každé linky a ověří správnou fázi i vlastníka; čekající požadavek ukáže, na co čeká.
+
 ### AUDIT-B10 — Dlouhé operace mimo HTTP vlákna
 
 - **Závisí na:** AUDIT-B9
@@ -230,6 +269,18 @@ Pořadí odpovídá doporučenému postupu.
 - **Náprava:** Malá samostatná a omezená kapacita pro ověřené uzly, aby se místní UI a federace navzájem nevytlačily.
 - **Zachovat:** Podpisy, ochranu proti opakování, limity velikosti a serializovaný příjem.
 - **Akceptace:** Při čtyřech dlouhých místních operacích uzel odpoví na dotaz na stav; záplava ze sítě nezablokuje místní UI.
+
+#### AUDIT-B10-T4 — Dohledat přípravu publikace po ztracené odpovědi
+
+- **Závisí na:** AUDIT-B10-T1
+- **Problém:** Když se ztratí odpověď na `publish/prepare`, uživatel připravenou operaci nenajde a další kliknutí může spustit nové sestavení.
+- **Příčina:** `pending` vrací jen potvrzené operace. Prohlížeč si vytvoří operation ID, ale `publishAttempt` uloží až po návratu přípravy.
+- **Omezení důkazu:** Doloženo z kódu a sondou druhého auditu; skutečná ztráta odpovědi u uživatele zaznamenaná není.
+- **Náprava:** Uložit identitu před odesláním. Server nabídne i nepotvrzenou přípravu a odliší přípravu, čekání na potvrzení, odesílání, neznámý a konečný výsledek.
+- **Reuse:** `prepare` se stejným operation ID a požadavkem už dnes vrátí uložený náhled nebo naváže na uložený záměr.
+- **Zachovat:** Nalezení přípravy není souhlas se zveřejněním. Změněný HEAD, binding nebo oprávnění vyžaduje novou přípravu.
+- **Zdroje:** `spikes/publication_workflow.py` (`pending`, `prepare`), `spikes/publication_workspace_ui.py`, `spikes/publication_bulk_ui.py`.
+- **Akceptace:** Po zahozené odpovědi a novém načtení UI najde původní přípravu; opakování nezaloží druhé sestavení; přípravu lze bezpečně opustit.
 
 ### AUDIT-B12 — Synchronizace projektů větších než 64 MiB
 
@@ -308,5 +359,7 @@ Cílené testy: 81 testů, OK, 2 přeskočené (`test_local_api`, `test_concurre
 - Nejde o formální důkaz nepřítomnosti deadlocků.
 - Údaje „druhého auditu“ pocházejí ze samostatného auditu téhož HEAD ze stejného
   dne (`/tmp/workspace-systematic-audit-2026-12-27/AUDIT.md`, dočasné umístění).
-  Jeho další nálezy zde nejsou zahrnuté: S05 (ztracená odpověď přípravy),
-  S07 (násobená čtení v UI) a S08 (nepřesná fáze v diagnostice).
+  Jeho nálezy S05, S07 a S08 jsou po ověření v kódu zahrnuté jako
+  AUDIT-B10-T4, AUDIT-B8-T6 a AUDIT-B9-T4.
+- Druhá kontrola téhož dne opravila příčinu v AUDIT-B8-T3 a doplnila AUDIT-B8-T7.
+  Stav RSS vazeb se četl z místní databáze bez zápisu; příjem se neuvolňoval.
