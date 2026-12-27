@@ -45,9 +45,15 @@ nedostupné/neověřené. Kontrola nepřepíná publikační autoritu, neopakuje
 rozpracované deploymenty a nepřepisuje lokální text editoru.
 
 Hromadný přehled si drží samostatnou revizi přečtené inventury. Čtení nového
-návrhu nesmí posunout write revizi starého editoru. Při změně projektu v jiném
-okně musí být před aktualizací znovu načtený celek; místní rozpracovaný text
-zůstane zachovaný. Po úspěšném vydání se čistý editor znovu načte. Pokud během
+návrhu nesmí posunout write revizi starého editoru. Před novou jednotlivou i
+hromadnou publikací se porovná revize projektu. Novější revize může vzniknout
+i vytvořením vydání nebo jinou projektovou operací, bez editace v jiném okně.
+Čistý editor se před přípravou automaticky znovu načte, včetně konfigurace,
+stránek a zachování vybraného webu i hromadného výběru. Během této obnovy je
+panel dočasně inertní. Při neuložené konfiguraci, stránce nebo knihovně se
+obnova odmítne a text zůstane zachovaný. Backendové CAS kontroly se nemění.
+Rozpracované publikování se tímto postupem neobnovuje ani nerebasuje; vždy
+se používá jeho původní identita a stavový postup. Po úspěšném vydání se čistý editor znovu načte. Pokud během
 publikování vzniknou další neuložené změny, automatické znovunačtení je nesmaže.
 
 ## Přerušení a obnova

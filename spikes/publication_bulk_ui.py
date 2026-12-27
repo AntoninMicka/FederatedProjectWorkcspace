@@ -62,7 +62,7 @@ async function bulkObserve(){
 }
 bulkEl('resume').addEventListener('click',()=>bulkObserve().catch(bulkError));
 bulkEl('update').addEventListener('click',async()=>{
- const ctx=publicationScope(),sid=ctx.site?.id,button=bulkEl('update');if(!sid||ctx.publishBusy)return;ctx.publishBusy=true;button.disabled=true;document.querySelector('#publication-publish').disabled=true;
+ let ctx=publicationScope();const sid=ctx.site?.id,button=bulkEl('update');if(!sid||ctx.publishBusy)return;ctx.publishBusy=true;button.disabled=true;document.querySelector('#publication-publish').disabled=true;
  try{
   const inventory=await publicationRequest('bulk/list',{site_set_id:sid});if(!bulkScope(ctx,sid))return;
   if(ctx.publishAttempt||inventory.pending){ctx.publishAttempt=ctx.publishAttempt||inventory.pending;const result=await publicationRequest('publish/status',ctx.publishAttempt);if(!bulkScope(ctx,sid))return;
@@ -70,8 +70,9 @@ bulkEl('update').addEventListener('click',async()=>{
    if(result.state!=='prepared'){bulkPendingControls(ctx,result.state);throw Error('Předchozí akce je neověřená. Nové nasazení nebylo spuštěno.');}
    if(!window.confirm('Dokončit dříve potvrzenou akci pro '+(inventory.pending_selection||[]).join(', ')+'? Původní výběr zůstane zachovaný.'))return;
   }else{
+   const fresh=await publicationCurrentForPublish(ctx);if(!fresh)return;
+   if(fresh!==ctx){ctx=fresh;await bulkLoad();if(!bulkScope(ctx,sid))return;}
    const selected=bulkSelected();if(!selected.length)throw Error('Vyberte alespoň jeden web.');
-   if(ctx.head!==inventory.expected_head)throw Error('Projekt se změnil v jiném okně. Použijte Znovu načíst před aktualizací; rozpracovaný text zůstává zachovaný.');
    bulkEl('message').textContent='Ukládám a připravuji společné vydání…';await publicationSave();if(!bulkScope(ctx,sid))return;
    const operation_id=crypto.randomUUID(),preview=await publicationRequest('publish/prepare',{site_set_id:sid,operation_id,expected_head:ctx.head,hostnames:selected});if(!bulkScope(ctx,sid))return;
    ctx.head=preview.expected_head;activeProject.head=ctx.head;const plan=preview.plan,attempt={site_set_id:sid,operation_id,preview_sha256:preview.preview_sha256,approved:true};
