@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """Editorial provenance and accessible discovery over native publication pages."""
 from datetime import date
-from html import escape
+from html import escape,unescape
 from pathlib import Path
 import re,struct
 from spikes.metadata import require
@@ -17,8 +17,21 @@ KEYS={'stage','idea_state','origin','updated','verified','parent','cards','direc
 def revision():return digest(Path(__file__).read_bytes())
 
 
+def image_links(html,count):
+    """Resolve only bounded image references in rendered main text, never attributes."""
+    def main(match):
+        parts=re.split(r'(<[^>]*>)',match[2])
+        def link(m):
+            return '<a href="#editorial-image-'+m[2]+'">'+escape(unescape(m[1]))+'</a>' if int(m[2])<=count else m[0]
+        for i in range(0,len(parts),2):
+            parts[i]=re.sub(r'\[([^\[\]<>]{1,500})\]\(#editorial-image-([1-9][0-9]{0,2})\)',link,parts[i])
+        return match[1]+''.join(parts)+match[3]
+    return re.sub(r'(<main\b[^>]*>)(.*?)(</main>)',main,html,count=1,flags=re.S)
+
+
 def validate(value):
-    require(isinstance(value,dict) and KEYS<=set(value)<=KEYS|{'comparison'},'Invalid editorial metadata')
+    require(isinstance(value,dict) and KEYS<=set(value)<=KEYS|{'comparison','expand_images'},'Invalid editorial metadata')
+    if 'expand_images' in value:require(type(value['expand_images']) is bool,'Invalid image expansion setting')
     require(isinstance(value['stage'],str) and value['stage'] in STAGES and isinstance(value['idea_state'],str) and value['idea_state'] in STATES,'Invalid editorial state')
     require(value['origin'] is None or isinstance(value['origin'],str) and re.fullmatch(r'\d{4}-(?:0[1-9]|1[0-2])',value['origin']),'Idea origin must have month precision')
     if value['origin'] is not None:require(int(value['origin'][:4])>0,'Invalid idea origin year')
@@ -81,7 +94,7 @@ def cards(items,title,directory=False):
     return ''.join(out)+'</ul></section>'
 
 
-CSS='''.shared-layout>header,.shared-layout>footer,.shared-layout>.shared-directory{background:rgba(11,13,16,.96);padding-inline:1rem;border-radius:.75rem}.shared-layout main{background:rgba(11,13,16,.96);border:1px solid #252b33;border-radius:1rem;padding:clamp(1.1rem,3vw,2.5rem);margin-block:1.5rem;overflow-wrap:anywhere}.editorial-review{border:1px dashed #8bd3ff;padding:.5rem}.editorial-cards{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:1rem}.editorial-cards li{background:#12161b;border:1px solid #52616e;border-radius:.75rem;padding:1rem}.editorial-cards img{width:100%;height:auto}.editorial-cards h3,.editorial-directory h3{margin:.5rem 0}.editorial-directory{list-style:none;padding:0}.editorial-directory li{border-bottom:1px solid #52616e;padding:.75rem 0}.editorial-directory p{margin:.25rem 0}.editorial-filters{display:flex;flex-wrap:wrap;gap:1rem}.editorial-filters[hidden],.editorial-browser [hidden]{display:none!important}.editorial-filters label{display:grid;gap:.3rem;min-width:0;max-width:100%;flex:1 1 12rem}.editorial-filters input,.editorial-filters select{font:inherit;color:#f2f4f7;background:#12161b;border:1px solid #71808e;border-radius:.4rem;padding:.5rem;min-height:44px;min-width:0;width:100%;max-width:100%}.shared-layout :focus-visible{outline:3px solid #d5ff8b;outline-offset:3px}.editorial-table-wrap{overflow:auto}.editorial-table-wrap table{border-collapse:collapse;min-width:40rem}.editorial-table-wrap th,.editorial-table-wrap td{text-align:left;padding:.6rem;border-bottom:1px solid #71808e}.editorial-dates,.editorial-parent{font-size:.92em}'''
+CSS='''.editorial-image-zoom{margin-block:1rem}.editorial-image-zoom summary{cursor:pointer}.editorial-zoom-viewport{max-width:100%;overflow:auto;border:1px solid #71808e}.shared-layout .editorial-zoom-viewport img{max-width:none;width:auto;height:auto}.shared-layout>header,.shared-layout>footer,.shared-layout>.shared-directory{background:rgba(11,13,16,.96);padding-inline:1rem;border-radius:.75rem}.shared-layout main{background:rgba(11,13,16,.96);border:1px solid #252b33;border-radius:1rem;padding:clamp(1.1rem,3vw,2.5rem);margin-block:1.5rem;overflow-wrap:anywhere}.editorial-review{border:1px dashed #8bd3ff;padding:.5rem}.editorial-cards{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:1rem}.editorial-cards li{background:#12161b;border:1px solid #52616e;border-radius:.75rem;padding:1rem}.editorial-cards img{width:100%;height:auto}.editorial-cards h3,.editorial-directory h3{margin:.5rem 0}.editorial-directory{list-style:none;padding:0}.editorial-directory li{border-bottom:1px solid #52616e;padding:.75rem 0}.editorial-directory p{margin:.25rem 0}.editorial-filters{display:flex;flex-wrap:wrap;gap:1rem}.editorial-filters[hidden],.editorial-browser [hidden]{display:none!important}.editorial-filters label{display:grid;gap:.3rem;min-width:0;max-width:100%;flex:1 1 12rem}.editorial-filters input,.editorial-filters select{font:inherit;color:#f2f4f7;background:#12161b;border:1px solid #71808e;border-radius:.4rem;padding:.5rem;min-height:44px;min-width:0;width:100%;max-width:100%}.shared-layout :focus-visible{outline:3px solid #d5ff8b;outline-offset:3px}.editorial-table-wrap{overflow:auto}.editorial-table-wrap table{border-collapse:collapse;min-width:40rem}.editorial-table-wrap th,.editorial-table-wrap td{text-align:left;padding:.6rem;border-bottom:1px solid #71808e}.editorial-dates,.editorial-parent{font-size:.92em}'''
 JS=r'''(()=>{for(const root of document.querySelectorAll('[data-editorial-browser]')){root.querySelector('.editorial-filters').hidden=false;const q=root.querySelector('[data-search]'),state=root.querySelector('[data-state]'),year=root.querySelector('[data-year]'),items=[...root.querySelectorAll('[data-editorial-item]')];function filter(){let count=0;for(const item of items){const show=(!q.value||item.textContent.toLocaleLowerCase('cs').includes(q.value.toLocaleLowerCase('cs')))&&(!state.value||item.dataset.state===state.value)&&(!year.value||item.dataset.origin.startsWith(year.value));item.hidden=!show;if(show)count++}root.querySelector('[data-result-count]').textContent=`Zobrazeno ${count} položek.`}for(const control of [q,state,year]){control.addEventListener('input',filter);control.addEventListener('change',filter)}filter()}})();'''
 
 
@@ -112,14 +125,19 @@ def render(output,snapshot,*,preview=False):
         if dates_block:html=re.sub(r'(<p class="status">.*?</p>)',lambda m:m[0]+dates_block,html,count=1,flags=re.S)
         if e and e['origin'] and p['description']:html=re.sub(r'(<h1>.*?</h1>)',lambda m:m[0]+'<p class="editorial-perex">'+escape(p['description'])+'</p>',html,count=1,flags=re.S)
 
-        for image in p['images']:
+        for index,image in enumerate(p['images'],1):
             relative='assets/'+image['src'].rsplit('/',1)[1]
             pattern=r'<img\b[^>]*src="'+re.escape(relative)+r'"[^>]*>'
             def dimensions(match):
                 tag=match[0]
                 if not re.search(r'\bwidth=',tag):tag=tag[:-1]+' width="'+str(image['width'])+'" height="'+str(image['height'])+'">'
+                if e and e.get('expand_images'):
+                    if not re.search(r'\bid=',tag):tag=tag[:-1]+' id="editorial-image-'+str(index)+'">'
+                    label=escape('Zvětšit obrázek: '+image['alt'],quote=True)
+                    tag+='<details class="editorial-image-zoom"><summary>'+label+'</summary><div class="editorial-zoom-viewport" tabindex="0" role="region" aria-label="'+label+'"><img src="'+escape(relative,quote=True)+'" alt="'+escape(image['alt'],quote=True)+'" width="'+str(image['width'])+'" height="'+str(image['height'])+'" loading="lazy"></div></details>'
                 return tag
             html=re.sub(pattern,dimensions,html)
+        if e and e.get('expand_images'):html=image_links(html,len(p['images']))
         description=p['description'] or p['status'];meta='<meta name="description" content="'+escape(description,quote=True)+'">';html=re.sub(r'<meta\b[^>]*name="description"[^>]*>',lambda m:meta,html,count=1)
         tags={'og:title':p['title'],'og:description':description,'og:url':url(p),'og:type':'article'}
         if p['hero']:tags['og:image']=p['hero']['src']

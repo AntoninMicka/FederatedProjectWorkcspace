@@ -2224,3 +2224,10 @@ a boční viditelnost hal při zachování čitelnosti. Statické návrhy místn
 adaptují reviewovaný halový skript bez GIF vrstev. **Reject:** přepis cizího
 kampaňového webu, veřejná interní rozhodovací data a nový publikační writer.
 [Kontrakt](docs/publication-validation-projects.md).
+
+Konsolidované tematické skupiny a architektonické články **reuse** nativní
+kolekce, rodiče, piny a atomický redakční writer. **Adapt:** HTML details pro
+zvětšení připnutých PNG a společné ovládání popředí u všech typů pozadí.
+**Reject:** nový CMS, obecný SVG/script upload, zveřejnění interních podkladů,
+uložená preference šoupátka a změny původních adres.
+[Kontrakt a obnova](docs/publication-architecture-pages.md).

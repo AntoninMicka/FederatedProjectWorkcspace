@@ -8,6 +8,7 @@ from tests.browser_harness import BrowserPage,require_browser
 from tests import test_publication_halls as fixtures
 from spikes.publication_hall_profiles import HALLS
 from spikes.publication_pages import PublicationPages
+from tests.test_ui_publication_background_browser import assert_foreground
 
 
 @require_browser
@@ -48,6 +49,7 @@ class HallBrowserTests(unittest.TestCase):
                             self.assertEqual(page.evaluate("document.querySelector('main').getBoundingClientRect().width"),900)
                             self.assertGreaterEqual(page.evaluate("document.querySelector('main').getBoundingClientRect().left"),250)
                         self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('.content-sample')).imageRendering"),'auto')
+                        assert_foreground(self,page)
                         page.click('.lab-background-toggle');self.assertTrue(page.evaluate('LabBg.paused'));self.assertEqual(page.evaluate("document.querySelectorAll('.lab-bg img').length"),1)
                         motion('reduce');motion('no-preference');self.assertTrue(page.evaluate('LabBg.paused'))
                         page.evaluate("LabBg.set({scale:'auto',dim:.6,x:.8})");self.assertTrue(page.evaluate('LabBg.paused'))
