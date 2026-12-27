@@ -357,6 +357,21 @@ Publikační záznamy (365) i důvěryhodné doklady (149) vyšly shodně. Prvn�
 nového commitu velkého projektu dál trvá asi 2,7 s. Živý desktop s novou verzí
 se zatím neměřil. Návrh popisuje [ADR 0092](adr/0092-derived-results-of-immutable-commits.md).
 
+## Výsledek dávky AUDIT-B11
+
+- **T1:** Přechodné chyby se odkládají o 60 až 900 s, trvalé stojí do změny
+  obsahu, sdílení, protistrany nebo limitu. Ruční pokus jde vždy. Administrace
+  ukazuje důvod i čas dalšího pokusu. Pravidla popisuje
+  [ADR 0081](adr/0081-complete-project-data-sync.md).
+- **T2, zjištění:** Čekající operace `db791604` má platnou historii i podpisové
+  součty. Nese prázdné vlákno chatu. Klient si vazbu účtu odvodí pro každý
+  projekt, server ale jen pro projekty, kde je účet členem. Nový projekt
+  s chatem proto server odmítne celý. Test tento rozdíl i odmítnutí dokládá.
+- **T2, zbývá:** Že jde právě o tuto příčinu, je pravděpodobné, ale na Omnii
+  neověřené. Po aktualizaci obou uzlů se důvod ukáže přímo v administraci.
+- **Oprava původního nálezu:** `proof-of-idea` už dříve synchronizovaný byl.
+  Selhává proto, že se vždy balí celá historie, ne jen rozdíl.
+
 ## Co je v pořádku a zůstane
 
 - Journal, zápis přes Git a obnova po pádu.
@@ -380,3 +395,84 @@ Cílené testy: 81 testů, OK, 2 přeskočené (`test_local_api`, `test_concurre
   AUDIT-B10-T4, AUDIT-B8-T6 a AUDIT-B9-T4.
 - Druhá kontrola téhož dne opravila příčinu v AUDIT-B8-T3 a doplnila AUDIT-B8-T7.
   Stav RSS vazeb se četl z místní databáze bez zápisu; příjem se neuvolňoval.
+
+## Výsledek dávky AUDIT-B9
+
+- **T1:** Linka `application` už nemá žádnou zařazenou cestu a `provider` je
+  rozdělený podle služeb. Editace publikace patří projektu. Neúplné tělo
+  požadavku nedrží žádnou linku. Pravidla popisuje
+  [ADR 0050](adr/0050-bounded-http-monitor-concurrency.md).
+- **T2:** Zrušení a stav nečekají na zámek ani na poskytovatele. Souběh zrušení
+  s odesláním rozhoduje jedna transakce SQLite. Testy pokrývají pád i zrušení
+  na hranicích před odesláním a ztracenou odpověď po něm.
+- **T2, odchylky:** Příprava a potvrzení dál drží zámek migrace i během sítě,
+  protože chrání jediný sdílený Worker. Stav vrací fázi bez času; čas přechodu
+  se zatím neukládá.
+- **T3:** Kolidující požadavek čeká nejvýš 20 s a nezabírá místo ve worker
+  poolu. Přeplněná fronta odmítne požadavek před spuštěním. Pozici ve frontě
+  klient nedostává, jen konečný důvod odmítnutí.
+- **T4:** Test drží operaci každé služební linky a ověřuje fázi a vlastníka.
+- **Neověřeno:** Živý desktop s novou verzí, skutečné nasazení na Cloudflare
+  a Omnia.
+
+## Výsledek dávky AUDIT-B10
+
+- **T1:** Příprava, potvrzení a hromadná kontrola běží na pozadí nad
+  existujícím záměrem. Zavření okna ani ztracená odpověď nezaloží druhé
+  sestavení. Hranice pádu popisuje
+  [ADR 0050](adr/0050-bounded-http-monitor-concurrency.md).
+- **T2:** Dlouhé běhy se počítají do oddělené kapacity (6). Test drží zároveň
+  publikaci, chat, monitoring a publikaci Julia; projekty, telemetrie
+  i zrušení odpovídají. Odpojení klienta běh neukončí.
+- **T3:** Příchozí požadavky uzlů mají vlastní kapacitu (3). Jejich záplava
+  nezablokuje místní UI a místní běhy nezablokují je.
+- **T4:** Nepotvrzená příprava se po ztracené odpovědi najde a nabídne ke
+  stejnému potvrzení. Po změně projektu nebo připojení se nenabízí.
+- **T2, omezení:** Běh modelu dál zabírá jedno vlákno procesu, jen ne místo
+  v HTTP poolu. Počet vláken omezují uvedené stropy.
+- **Neověřeno:** Živý desktop, skutečné nasazení na Cloudflare a Omnia.
+
+## Výsledek dávky AUDIT-B12
+
+- **T1:** Zvolená je kombinace: části po celých commitech a rozdílová závěrečná
+  výměna. Rozhodnutí, hranice pádu a meze popisuje
+  [ADR 0093](adr/0093-resumable-transfer-of-large-projects.md).
+- **T2:** Projekt o 130 MiB se mezi dvěma izolovanými uzly přenesl v 8 částech
+  za 49 až 51 s. Pozdější změna jednoho souboru trvala 25,6 s. Testy pokrývají
+  výpadek, zrušení, ztracenou odpověď i poškozenou část.
+- **Podmínka:** Obě strany musí mít novou verzi. Starší uzel velký projekt
+  odmítne s viditelným důvodem.
+- **Neověřeno:** Skutečný přenos `proof-of-idea` na Omnii, její paměť a doba
+  přes síť. Přenos vyžaduje samostatný souhlas.
+
+## Výsledek dávky AUDIT-B13
+
+- **T1:** Režim SQLite zůstává beze změny. U běžných krátkých transakcí WAL
+  čtení nezrychlil; zápis zkrátil jen o jednotky milisekund. Přidal by soubory
+  `-wal` a `-shm`, se kterými čtení `mode=ro`, zálohy a kontroly adresáře
+  nepočítají.
+
+  | Zápis | Režim | Čtení p50 / p99 / max | Zápis p50 / p99 / max |
+  |---|---|---|---|
+  | 1 řádek | výchozí | 1,8 / 2,9 / 5,4 ms | 1,2 / 3,5 / 3,5 ms |
+  | 1 řádek | WAL | 1,8 / 2,8 / 3,8 ms | 0,2 / 1,4 / 2,0 ms |
+  | 200 řádků | výchozí | 1,4 / 2,8 / 4,3 ms | 0,8 / 4,1 / 5,6 ms |
+  | 200 řádků | WAL | 1,9 / 2,9 / 10,7 ms | 1,0 / 1,7 / 9,5 ms |
+  | 5000 řádků (5 MB) | výchozí | 1,5 / 4,2 / 130,8 ms | 8,8 / 16,3 / 131,2 ms |
+  | 5000 řádků (5 MB) | WAL | 1,3 / 2,4 / 5,2 ms | 8,5 / 14,2 / 63,7 ms |
+
+  WAL pomáhá až u zápisů v jednotkách MB. Měřilo se na místním disku se třemi
+  čtenáři a jedním zápisem; flash paměť Omnie změřená není.
+- **T2:** Publikace má v technických podrobnostech tlačítko „Uvolnit místo po
+  nepoužitých vydáních“. Ukáže počet a velikost, maže až po potvrzení a nic
+  nemaže samo.
+- **T2, co zůstává:** Vydání na webu, vydání zmíněná v operacích, záměrech
+  a migracích, tři nejnovější a vše mladší než 7 dní; náhledy grafu 1 den.
+  Když nejde zjistit, co je na webu, nesmaže se nic.
+- **T2, hranice pádu:** Vydání opustí úložiště jedním přejmenováním. Zbytky
+  v `publication-removing` nikdo nečte a dokončí je příští úklid.
+- **T2, odchylka:** Společné ukládání stejných souborů mezi vydáními není
+  zavedené. Úklid se na skutečných datech nespouštěl.
+- **T3:** Umístění úložiště se ověří jednou pro daný adresář a jeho identitu.
+  Vyměněný adresář nebo nově vzniklý repozitář nad ním se ověří znovu. Kontroly
+  vlastníka, práv a symbolických odkazů běží dál při každém přístupu.

@@ -185,7 +185,9 @@ class PublicationDomains:
                 if not row:db.execute('INSERT INTO domain_operations VALUES(?,?,?,NULL)',(request['operation_id'],json.dumps(stored,ensure_ascii=False),'prepared'));db.commit()
             self.deployment.checkpoint('domain-prepared')
             require(self.preview(dict(project_id=pid,site_set_id=sid,hostname=host,**request['change']))['preview_sha256']==request['preview_sha256'],'Domain plan changed before dispatch')
-            with self.deployment._database() as db:db.execute("UPDATE domain_operations SET state='dispatching' WHERE operation_id=? AND state='prepared'",(request['operation_id'],));db.commit()
+            with self.deployment._database() as db:
+                claimed=db.execute("UPDATE domain_operations SET state='dispatching' WHERE operation_id=? AND state='prepared'",(request['operation_id'],));db.commit()
+                require(claimed.rowcount==1,'Domain operation was cancelled or rejected; prepare a new explicit request')
             self.deployment.checkpoint('domain-dispatching')
             try:
                 zone='/zones/'+plan['zone']['id']+'/dns_records';domains='/accounts/'+binding['account_id']+'/workers/domains';action=plan['action']
@@ -210,12 +212,14 @@ class PublicationDomains:
     def cancel(self,request):
         require(isinstance(request,dict) and set(request)=={'project_id','site_set_id','hostname','operation_id','confirmed'} and request['confirmed'] is True,'Confirm cancellation of the prepared domain operation')
         uuid(request['operation_id'])
-        with self.deployment._writer():
-            self._access(request['project_id'],request['site_set_id'],request['hostname'])
-            with self.deployment._database() as db:
-                row=db.execute('SELECT request_json,state FROM domain_operations WHERE operation_id=?',(request['operation_id'],)).fetchone();require(row is not None,'Prepared domain operation not found')
-                value=json.loads(row[0]);scope=value['plan']['scope']
-                require(scope==dict(project_id=request['project_id'],site_set_id=request['site_set_id'],hostname=request['hostname'],actor=self.service.user_id),'Operation belongs to another scope or actor')
-                require(row[1] in {'prepared','abandoned'},'Dispatched domain changes cannot be cancelled')
-                db.execute("UPDATE domain_operations SET state='abandoned' WHERE operation_id=? AND state='prepared'",(request['operation_id'],));db.commit()
+        self._access(request['project_id'],request['site_set_id'],request['hostname'])
+        with self.deployment._database() as db:
+            # The dispatch claim is the only competitor; a confirmation that
+            # waits for the provider must not hold up its own cancellation.
+            db.execute('BEGIN IMMEDIATE')
+            row=db.execute('SELECT request_json,state FROM domain_operations WHERE operation_id=?',(request['operation_id'],)).fetchone();require(row is not None,'Prepared domain operation not found')
+            value=json.loads(row[0]);scope=value['plan']['scope']
+            require(scope==dict(project_id=request['project_id'],site_set_id=request['site_set_id'],hostname=request['hostname'],actor=self.service.user_id),'Operation belongs to another scope or actor')
+            require(row[1] in {'prepared','abandoned'},'Dispatched domain changes cannot be cancelled')
+            db.execute("UPDATE domain_operations SET state='abandoned' WHERE operation_id=? AND state='prepared'",(request['operation_id'],));db.commit()
             return dict(operation_id=request['operation_id'],state='abandoned',external_effect=False)

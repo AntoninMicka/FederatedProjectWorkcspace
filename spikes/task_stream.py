@@ -11,6 +11,21 @@ from spikes.metadata import require, uuid
 SOFT_SECONDS = 180
 
 
+def observer(emit):
+    """A stream only observes its run (AUDIT-B10-T2).
+
+    After the client leaves, frames are dropped and the run finishes, is
+    stored and stays stoppable through run-control. It is never repeated.
+    """
+    gone = threading.Event()
+    def observe(value):
+        try: emit(value)
+        except OSError: gone.set()
+    def guarded(value):
+        if not gone.is_set() or value.get('type') in {'result', 'error'}: observe(value)
+    return guarded
+
+
 class RunDeadline:
     def __init__(self, emit, *, soft=SOFT_SECONDS, clock=time.monotonic):
         require(isinstance(soft, (int, float)) and soft > 0, 'Invalid soft deadline')
@@ -165,6 +180,7 @@ def serve(handler, request):
         with output_lock:
             handler.wfile.write(json.dumps(value, ensure_ascii=False).encode()+b'\n')
             handler.wfile.flush()
+    emit = observer(emit)
     with registered(handler.server.chat_service, request, emit) as control:
         try:
             result = handler.server.chat_service.task_route(request,

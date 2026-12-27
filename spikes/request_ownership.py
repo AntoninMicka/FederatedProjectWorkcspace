@@ -66,6 +66,65 @@ def bounded_process_lock(lock, *, resource):
         lock.release()
 
 
+class OwnerLane:
+    """FIFO admission for one owner (or ``capacity`` readers); newcomers never
+    pass a waiter. Holding is process-local; native locks stay the authority."""
+    def __init__(self, capacity=1, *, max_waiting=8):
+        self.capacity, self.max_waiting = capacity, max_waiting
+        self.condition = threading.Condition()
+        self.active = 0
+        self.queue = []
+        self.closed = False
+        self.since = None
+
+    def _take(self):
+        self.active += 1
+        if self.active == 1: self.since = time.monotonic()
+        return True
+
+    def acquire(self, blocking=True, timeout=-1, *, abandoned=None):
+        """``abandoned`` is polled so a client that left frees its place."""
+        with self.condition:
+            if self.closed: return False
+            if self.active < self.capacity and not self.queue: return self._take()
+            if not blocking or len(self.queue) >= self.max_waiting: return False
+            deadline = None if timeout < 0 else time.monotonic() + timeout
+            ticket = object(); self.queue.append(ticket)
+            try:
+                while not self.closed:
+                    if self.queue[0] is ticket and self.active < self.capacity:
+                        return self._take()
+                    remaining = None if deadline is None else deadline - time.monotonic()
+                    if remaining is not None and remaining <= 0: return False
+                    if abandoned is not None:
+                        if abandoned(): return False
+                        remaining = .5 if remaining is None else min(.5, remaining)
+                    self.condition.wait(remaining)
+                return False
+            finally:
+                self.queue.remove(ticket); self.condition.notify_all()
+
+    def release(self):
+        with self.condition:
+            if not self.active: raise RuntimeError('release unlocked lane')
+            self.active -= 1
+            if not self.active: self.since = None
+            self.condition.notify_all()
+
+    def locked(self):
+        with self.condition: return self.active >= self.capacity
+
+    def waiting_count(self):
+        with self.condition: return len(self.queue)
+
+    def held_seconds(self):
+        with self.condition: return None if self.since is None else time.monotonic() - self.since
+
+    def close(self):
+        with self.condition:
+            self.closed = True; self.condition.notify_all()
+
+
 class ProjectLanes:
     """One bounded owner per active project, with no retained idle keys."""
     def __init__(self):
@@ -73,48 +132,31 @@ class ProjectLanes:
         self.entries = {}
 
     @contextmanager
-    def acquire(self, project_id, timeout):
+    def lane(self, project_id):
+        """The project's lane, kept alive while a request owns or awaits it."""
         with self.guard:
-            entry = self.entries.setdefault(project_id, [threading.Lock(), 0])
+            entry = self.entries.setdefault(project_id, [OwnerLane(), 0])
             entry[1] += 1
-        acquired = False
         try:
-            acquired = entry[0].acquire(timeout=timeout)
-            if not acquired:
-                raise ProjectBusy('Project HTTP owner is busy', outcome='not-started', resource='project-admission')
-            yield
+            yield entry[0]
         finally:
-            if acquired:
-                entry[0].release()
             with self.guard:
                 entry[1] -= 1
-                if not entry[1]:
-                    del self.entries[project_id]
+                if not entry[1]: del self.entries[project_id]
 
+    def close(self):
+        with self.guard: lanes = [entry[0] for entry in self.entries.values()]
+        for lane in lanes: lane.close()
 
-class ConcurrentReadLane:
-    """Bounded reader capacity, without a queue of waiting HTTP workers."""
-    def __init__(self, capacity):
-        self.capacity = capacity
-        self.guard = threading.Lock()
-        self.active = 0
-
-    def acquire(self, blocking=True, timeout=-1):
-        with self.guard:
-            if self.active >= self.capacity:
-                return False
-            self.active += 1
-            return True
-
-    def release(self):
-        with self.guard:
-            if not self.active:
-                raise RuntimeError('release idle read lane')
-            self.active -= 1
-
-    def locked(self):
-        with self.guard:
-            return self.active >= self.capacity
+    @contextmanager
+    def acquire(self, project_id, timeout):
+        with self.lane(project_id) as lane:
+            if not lane.acquire(timeout=timeout):
+                raise ProjectBusy('Project HTTP owner is busy', outcome='not-started', resource='project-admission')
+            try:
+                yield
+            finally:
+                lane.release()
 
 
 class BoundedWaitingLane:

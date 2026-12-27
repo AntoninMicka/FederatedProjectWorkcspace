@@ -151,15 +151,17 @@ controls.get('/v1/retry').close();await sent.text();await tick();assert.equal(ti
 const controls=new Map();
 global.fetch=async(path,options)=>{calls.push([path,options.body]);return new Response(new ReadableStream({start(c){controls.set(path,c);}}));};
 ''', r'''
-const held=await post('/v1/held');
+const owner='/v1/project-publication/generate';
+const held=await post(owner);
 const body='{"operation_id":"original-publication"}';
 const publication=post('/v1/project-publication/publish/prepare',{body});
-const ordinary=post('/v1/ordinary').catch(e=>e);
+const other=await post('/v1/held');const ordinary=post('/v1/ordinary').catch(e=>e);
 await advance(6000);
-assert.equal((await ordinary).outcome,'not-started');assert.equal(calls.length,1);
-controls.get('/v1/held').close();await held.text();
+assert.equal((await ordinary).outcome,'not-started');assert.equal(calls.length,2);
+controls.get('/v1/held').close();await other.text();
+controls.get(owner).close();await held.text();
 const response=await publication;
-assert.deepEqual(calls,[['/v1/held',undefined],['/v1/project-publication/publish/prepare',body]]);
+assert.deepEqual(calls,[[owner,undefined],['/v1/held',undefined],['/v1/project-publication/publish/prepare',body]]);
 controls.get('/v1/project-publication/publish/prepare').close();await response.text();await tick();
 assert.equal(timers.size,0);
 ''')

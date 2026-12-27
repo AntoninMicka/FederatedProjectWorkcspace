@@ -74,7 +74,8 @@ Platí crash hranice ADR 0042; nový persistentní formát ani journal nevzniká
 ## Hranice a integrace
 
 Zůstávají limity 500 dosažitelných commitů na head, 64 MiB bundle a původní
-limity snapshotů. Úplnost se týká povoleného scope v těchto mezích.
+limity snapshotů. Větší historii přenáší po ověřených částech
+[ADR 0093](0093-resumable-transfer-of-large-projects.md). Úplnost se týká povoleného scope v těchto mezích.
 Nepodporované schéma se odmítne; transport nevymýšlí jeho interpretaci.
 
 MON-08 vyvíjí WatchDefinition/SourceFinding samostatně; develop je dosud
@@ -210,6 +211,31 @@ Kontroly aktuálního stromu, obálky, obsahu, vztahů, privacy a živých oprá
 zůstávají povinné. Projektová identita se váže na každý odlišný projektový blob,
 nikoli pouze na HEAD. Nejde o nové oprávnění ani persistentní doklad validace.
 Měření kandidáta na Omnii a přesné meze: [ověřování historie](../history-validation-worker.md).
+
+## Doplnění 27. 12. 2026 — trvalé chyby se neopakují (AUDIT-B11)
+
+Automatika rozlišuje dva stavy cíle, oba jen v paměti procesu:
+
+- **Čeká:** timeout, zaneprázdnění, nedostupný uzel, TLS, úložiště nebo neznámá
+  chyba. Další pokus přijde za 60 s, odstup roste nejvýš na 900 s.
+- **Stojí:** odmítnutí protistranou, překročený limit, neplatný obsah nebo
+  odebrané oprávnění. Cíl uvolní změna místního otisku, sdílení, podepsaného
+  stavu protistrany nebo limitu přenosu. Ruční pokus odstup nikdy neomezuje.
+
+Zastavený cíl čte jen otisky, nic nesestavuje ani neodesílá. Kromě chyby
+velikosti se navíc zkusí jednou za 6 hodin, protože protistrana může příčinu
+odstranit i bez změny podepsaného stavu, třeba aktualizací. Bez čitelného
+místního otisku se použije jen odstup.
+
+Odpověď 422 může nést pole `reason` z uzavřeného seznamu v
+`spikes/sync_refusal.py`. Přidává se až po ověření podpisu odesílatele a nikdy
+neobsahuje text výjimky, cestu ani identitu. Starší odesílatel pole ignoruje,
+od staršího příjemce zůstane odmítnutí bez důvodu. Schéma výměny se nemění.
+
+**Crash boundaries se nemění.** Uložená odchozí operace a její ID zůstávají,
+dokud ji protistrana nepřijme nebo ji nezneplatní změna oprávnění. Po restartu
+proběhne jeden nový pokus. Důvod se odvozuje z uloženého stavu, takže restart
+přežije.
 
 ## Doplnění 11. 11. 2026 — změnové otisky před automatickým přenosem
 

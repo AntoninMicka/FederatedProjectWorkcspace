@@ -73,7 +73,7 @@ bulkEl('update').addEventListener('click',async()=>{
    if(fresh!==ctx){ctx=fresh;await bulkLoad();if(!bulkScope(ctx,sid))return;}
    const selected=bulkSelected();if(!selected.length)throw Error('Vyberte alespoň jeden web.');
    bulkEl('message').textContent='Ukládám a připravuji společné vydání…';await budget.run('uložení',publicationSave);if(!bulkScope(ctx,sid))return;
-   const operation_id=crypto.randomUUID(),preview=await budget.step('příprava vydání','publish/prepare',{site_set_id:sid,operation_id,expected_head:ctx.head,hostnames:selected});if(!bulkScope(ctx,sid))return;
+   const {operation_id,preview}=await publicationPrepare(budget,sid,ctx.head,{hostnames:selected});if(!bulkScope(ctx,sid))return;
    ctx.head=preview.expected_head;activeProject.head=ctx.head;const plan=preview.plan,attempt={site_set_id:sid,operation_id,preview_sha256:preview.preview_sha256,approved:true};
    if(!window.confirm('Aktualizovat společně tyto weby?\n\n'+plan.selected_hostnames.join('\n')+'\n\n'+plan.files+' souborů. Ostatní weby zůstanou v poslední publikované podobě. DNS se nemění.'+(plan.activate_project?'\nSpráva portálu se převede do projektu se zálohou původního nastavení.':''))){await publicationRequest('publish/cancel',attempt);await bulkLoad();bulkEl('message').textContent='Aktualizace zrušena před nasazením.';return;}
    ctx.publishAttempt=attempt;

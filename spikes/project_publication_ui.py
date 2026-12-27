@@ -48,6 +48,7 @@ HTML='''<section id="project-publication-panel" hidden>
 <button id="project-publication-target" type="button">Přiřadit celek stávajícímu portálu (správce)</button>
 <button id="project-publication-cancel-prepared" type="button" hidden>Zrušit neodeslanou připravenou operaci</button>
 <button id="project-publication-operational" type="button">Načíst stav Cloudflare</button></div>
+<div class="form-actions" id="project-publication-cleanup-row"><button id="project-publication-cleanup" type="button">Uvolnit místo po nepoužitých vydáních</button></div>
 </section>'''
 
 CSS='''#project-publication-panel{max-width:100%;padding:12px 0}
@@ -86,17 +87,46 @@ async function publicationRequest(action,body={}){
   checkScope();
   try{result=await projectRequest('/v1/project-publication/'+action,request,Math.max(1,deadline-Date.now()));break;}
   catch(error){
-   const notStarted=error?.status===503&&error.code==='server_busy'&&error.message==='server busy'&&(!error.outcome||error.outcome==='not-started');
+   const notStarted=error?.status===503&&(error.outcome==='not-started'||error.code==='server_busy'&&error.message==='server busy'&&!error.outcome);
    if(!notStarted)throw error;
    if(attempt>=3||Date.now()+[250,500,1000][attempt]>=deadline){error.message='Server je stále obsazený. Tento požadavek nebyl spuštěn; zkuste jej po dokončení běžící operace.';throw error;}
    await new Promise(resolve=>setTimeout(resolve,[250,500,1000][attempt]));
   }
  }
+ // The work continues on the server after its first answer; this only observes it.
+ const observeUntil=Date.now()+900000;let failures=0;
+ while(result?.state==='running'&&typeof result.job==='string'){
+  checkScope();const job=result.job;
+  if(Date.now()>=observeUntil)throw Object.assign(Error('Operace na serveru stále běží. Její stav ověřte později.'),{outcome:'unknown'});
+  await new Promise(resolve=>setTimeout(resolve,1000));
+  try{result=await projectRequest('/v1/project-publication/publish/progress',{project_id:ctx.pid,job},30000);failures=0;}
+  catch(error){const lost=error?.status===408||error instanceof TypeError||error?.status===503&&error.outcome!=='unknown';if(!lost||++failures>10)throw error;result={state:'running',job};}
+  if(result?.state==='absent')throw Object.assign(Error('Běh operace na serveru skončil bez doloženého výsledku. Obnovte stav publikování.'),{outcome:'unknown'});
+ }
  checkScope();return result;
 }
+// Reuse a preparation whose answer was lost; the user still confirms its plan.
+async function publicationPrepare(budget,sid,head,selection){
+ const found=(await budget.step('dohledání přípravy','publish/pending',{site_set_id:sid})).preparation;
+ const stored=found?.request,same=stored&&JSON.stringify([stored.hostname,stored.hostnames])===JSON.stringify([selection.hostname,selection.hostnames]);
+ const operation_id=same?stored.operation_id:crypto.randomUUID();
+ const preview=await budget.step('příprava vydání','publish/prepare',{site_set_id:sid,operation_id,expected_head:same?stored.expected_head:head,...selection});
+ return {operation_id,preview};
+}
+document.querySelector('#project-publication-cleanup').addEventListener('click',async()=>{
+ const button=document.querySelector('#project-publication-cleanup');button.disabled=true;
+ try{
+  const preview=await publicationRequest('cleanup/preview'),plan=preview.plan,size=bytes=>(bytes/1048576).toLocaleString('cs-CZ',{maximumFractionDigits:1})+' MiB';
+  if(!plan.items.length){publicationMessage(Error('Není co uklidit. Všechna uložená vydání jsou používaná nebo nová.'));return;}
+  const previews=plan.items.filter(i=>i.store==='publication-graph-previews').length;
+  if(!window.confirm('Odstranit z tohoto počítače '+(plan.items.length-previews)+' nepoužitých vydání a '+previews+' starých náhledů? Uvolní se '+size(plan.total_bytes)+'.\n\nPublikovaný web, nasazená vydání, rozpracované publikování a historie projektu zůstanou beze změny.'))return;
+  const result=await publicationRequest('cleanup/confirm',{preview_sha256:preview.preview_sha256,approved:true});
+  publicationMessage(Error('Uvolněno '+size(result.freed_bytes)+'.'));
+ }catch(error){publicationMessage(error);}finally{button.disabled=false;}
+});
 // One user action has one working-time budget. A step is never cut short after it
 // started; an exhausted budget only refuses the next one and names what finished.
-function publicationBudget(total=180000){
+function publicationBudget(total=900000){
  let used=0;const done=[];
  const run=async(label,work)=>{
   if(used>=total)throw Error('Časový limit akce vypršel. Dokončeno: '+(done.join(', ')||'nic')+'. Nespuštěno: '+label+'.');

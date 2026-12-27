@@ -17,6 +17,10 @@ import unittest
 from spikes.local_api import Handler, MAX_BODY, private_directory, running_api
 
 
+from tests.fixtures import short_owner_wait
+setUpModule, tearDownModule = short_owner_wait()
+
+
 class LocalAPITests(unittest.TestCase):
     def test_request_action_diagnostics_keep_only_known_literals_on_exact_routes(self):
         from types import SimpleNamespace
@@ -38,7 +42,7 @@ class LocalAPITests(unittest.TestCase):
         from spikes.web_server import WebHandler
         validate_route_ownership(DesktopManagementHandler.post_paths)
         validate_route_ownership(WebHandler.post_paths)
-        self.assertEqual(request_lane('/v1/project-publication/pages/save-many'), 'application_lane')
+        self.assertEqual(request_lane('/v1/project-publication/pages/save-many'), 'project_lane')
         with self.assertRaisesRegex(ValueError, 'ownership audit'):
             validate_route_ownership(WebHandler.post_paths | {'/v1/new-mutation'})
         self.assertEqual(request_lane('/v1/administration', {'action':'list'}), 'node_status_lane')
@@ -46,7 +50,7 @@ class LocalAPITests(unittest.TestCase):
         for action in ('add', 'revalidate', 'repair', 'set-flag', 'unknown', []):
             self.assertEqual(request_lane('/v1/task-queue', {'action':action}), 'ide_queue_lane')
         for request in ({'action':'create-user'}, {'action':[]}, {}, None):
-            self.assertEqual(request_lane('/v1/administration', request), 'provider_lane')
+            self.assertEqual(request_lane('/v1/administration', request), 'administration_lane')
 
     def test_timeout_logging_excludes_raw_request_and_error_arguments(self):
         handler = object.__new__(Handler)
@@ -139,7 +143,7 @@ class LocalAPITests(unittest.TestCase):
             '/v1/tasks/route-stream': 'provider_execution_lane',
             '/v1/external/send-stream': 'provider_execution_lane',
             '/v1/chat/status': 'provider_status_lane',
-            '/v1/administration': 'provider_lane',
+            '/v1/administration': 'administration_lane',
             '/v1/node-telemetry/status': 'telemetry_lane',
             '/v1/chat/availability': 'availability_lane',
             '/v1/roadmap-refinement/list': 'review_lane',
@@ -182,7 +186,7 @@ class LocalAPITests(unittest.TestCase):
         routes.update({path: lane+'_lane' for path, lane in FEDERATION_TRANSFER_LANES.items()})
 
         class LaneHandler(Handler):
-            post_paths = set(routes)
+            post_paths = set(routes) | {'/v1/unaudited'}
 
             def dispatch(self, request):
                 return self.reply(200, {'path': self.path})
@@ -202,11 +206,14 @@ class LocalAPITests(unittest.TestCase):
                     head, body = response.split(b'\r\n\r\n', 1)
                     self.assertIn(b' 200 ', head)
                     self.assertEqual({'path': path}, json.loads(body))
-            # Similar-looking paths must retain normal application admission.
+            # An undeclared path never inherits a lane or reaches dispatch; a
+            # declared but unclassified one keeps the conservative owner.
             server.application_lane.acquire()
             try:
                 response = self.request(server, path='/v1/chat/availability?probe=1',
                                         body=b'{}')
+                self.assertIn(b' 404 ', response.split(b'\r\n', 1)[0])
+                response = self.request(server, path='/v1/unaudited', body=b'{}')
                 self.assertIn(b' 503 ', response.split(b'\r\n', 1)[0])
             finally:
                 server.application_lane.release()

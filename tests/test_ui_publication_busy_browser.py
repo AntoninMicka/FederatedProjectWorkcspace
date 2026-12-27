@@ -45,6 +45,48 @@ class PublicationBusyBrowserTests(unittest.TestCase):
             self.assertEqual(attempts,[attempts[0]]*3)
             self.assertEqual(attempts[0]['operation_id'],request['operation_id'])
 
+    def test_running_work_is_observed_and_never_sent_again(self):
+        with BrowserPage() as page:
+            page.wait_idle();request=self.scope(page);job='confirm:'+request['operation_id'];polls=[]
+            page.api.route('/v1/project-publication/publish/confirm',dict(state='running',job=job))
+            def progress(body):
+                polls.append(body)
+                return [Reply(dict(error='server busy',code='server_busy'),status=503),dict(state='running',job=job),dict(state='completed')][len(polls)-1]
+            page.api.route('/v1/project-publication/publish/progress',progress)
+            self.assertEqual(page.evaluate('publicationRequest("publish/confirm",'+json.dumps(request)+')')['state'],'completed')
+            self.assertEqual(len(page.api.sent('/v1/project-publication/publish/confirm')),1)
+            self.assertEqual([p['job'] for p in polls],[job]*3)
+            page.api.route('/v1/project-publication/publish/progress',dict(state='absent',job=job))
+            self.assertEqual(page.evaluate('(async()=>{try{await publicationRequest("publish/confirm",'+json.dumps(request)+');}catch(e){return e.outcome;}})()'),'unknown')
+
+    def test_preparation_with_a_lost_answer_is_reused_only_for_the_same_selection(self):
+        with BrowserPage() as page:
+            page.wait_idle();request=self.scope(page)
+            stored=dict(project_id='p',site_set_id=request['site_set_id'],operation_id=request['operation_id'],expected_head='old',hostname='page.example.test')
+            page.api.route('/v1/project-publication/publish/pending',dict(attempt=None,preparation=dict(request=stored,state='preparing',preview_sha256=None)))
+            page.api.route('/v1/project-publication/publish/prepare',dict(preview_sha256='a'*64,plan={}))
+            call='publicationPrepare(publicationBudget(),'+json.dumps(request['site_set_id'])+',"new",'
+            self.assertEqual(page.evaluate(call+'{hostname:"page.example.test"})')['operation_id'],request['operation_id'])
+            other=page.evaluate(call+'{hostnames:["page.example.test"]})')
+            self.assertNotEqual(other['operation_id'],request['operation_id'])
+            sent=[item['body'] for item in page.api.sent('/v1/project-publication/publish/prepare')]
+            self.assertEqual([item['expected_head'] for item in sent],['old','new'])
+            self.assertEqual(page.api.sent('/v1/project-publication/publish/confirm'),[])
+
+    def test_cleanup_shows_its_extent_and_removes_only_after_consent(self):
+        with BrowserPage() as page:
+            page.wait_idle();self.scope(page)
+            plan=dict(items=[dict(store='publication-releases'),dict(store='publication-graph-previews')],total_bytes=3*1048576)
+            page.api.route('/v1/project-publication/cleanup/preview',dict(plan=plan,preview_sha256='c'*64))
+            page.api.route('/v1/project-publication/cleanup/confirm',dict(removed=2,freed_bytes=3*1048576))
+            click='document.querySelector("#project-publication-cleanup").click()'
+            self.assertTrue(page.evaluate('Boolean(document.querySelector("#publication-advanced #project-publication-cleanup"))'))
+            page.evaluate('window.confirm=text=>{window.asked=text;return false};'+click);page.wait_idle()
+            self.assertIn('3 MiB',page.evaluate('window.asked'));self.assertEqual(page.api.sent('/v1/project-publication/cleanup/confirm'),[])
+            page.evaluate('window.confirm=()=>true;'+click);page.wait_idle()
+            sent=page.api.sent('/v1/project-publication/cleanup/confirm')
+            self.assertEqual([(item['body']['preview_sha256'],item['body']['approved']) for item in sent],[('c'*64,True)])
+
     def test_unknown_busy_and_other_errors_are_not_repeated(self):
         with BrowserPage() as page:
             page.wait_idle();request=self.scope(page)

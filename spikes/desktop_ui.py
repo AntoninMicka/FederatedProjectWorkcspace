@@ -23,6 +23,7 @@ from spikes.task_file_edit_ui import FILE_EDIT_HTML, FILE_EDIT_CSS, FILE_EDIT_JS
 from spikes.artifact_sharing_ui import SHARING_ATTACH_BUTTON, SHARING_CSS, SHARING_HTML, SHARING_JS
 from spikes.project_relations_panel import ROUTES as RELATION_ROUTES
 from spikes.project_publication_api import ROUTES as PUBLICATION_ROUTES
+from spikes.task_stream import observer
 from spikes.project_publication_ui import HTML as PUBLICATION_HTML, JS as PUBLICATION_JS, CSS as PUBLICATION_CSS
 from spikes.project_relations_graph_ui import HTML as RELATION_GRAPH_HTML, CSS as RELATION_GRAPH_CSS, JS as RELATION_GRAPH_JS
 from spikes.project_relations_ui import HTML as RELATIONS_HTML, CSS as RELATIONS_CSS, JS as RELATIONS_JS
@@ -9716,9 +9717,12 @@ class DesktopHandler(Handler):
                     request, owner_id=self.request_owner_id()))
             if self.path in PUBLICATION_ROUTES:
                 from spikes.project_publication_api import dispatch as publication_dispatch
+                from spikes.publication_jobs import PublicationJobFailed
                 from spikes.administration import AccessDenied
                 try:
                     return self.reply(200, publication_dispatch(self, request))
+                except PublicationJobFailed as exc:
+                    return self.reply(*exc.answer)
                 except AccessDenied:
                     return self.reply(403, {'error': 'Publikační operace není pro tento projekt povolena.'})
                 except CloudflareUnknown as exc:
@@ -9845,9 +9849,9 @@ class DesktopHandler(Handler):
                         self.finish_task_activity(value.get('status', 500), dict(value, outcome='unknown') if value.get('status') == 409 else value)
                     self.wfile.write(json.dumps(value, ensure_ascii=False,
                         separators=(',', ':')).encode() + b'\n'); self.wfile.flush()
+                emit = observer(emit)
                 def emit_error(status, message):
-                    try: emit({'type': 'error', 'status': status, 'error': message})
-                    except OSError: pass
+                    emit({'type': 'error', 'status': status, 'error': message})
                 try:
                     result = self.server.chat_service.external_send_stream(
                         request, lambda delta: emit({'type': 'delta', 'delta': delta}))
@@ -9967,9 +9971,9 @@ class DesktopHandler(Handler):
                         self.finish_task_activity(value.get('status', 500), dict(value, outcome='unknown') if value.get('status') == 409 else value)
                     self.wfile.write(json.dumps(value, ensure_ascii=False,
                         separators=(',', ':')).encode() + b'\n'); self.wfile.flush()
+                emit = observer(emit)
                 def emit_error(status, message):
-                    try: emit({'type': 'error', 'status': status, 'error': message})
-                    except OSError: pass
+                    emit({'type': 'error', 'status': status, 'error': message})
                 try:
                     result = self.server.chat_service.send_stream(
                         request, lambda delta: emit({'type': 'delta', 'delta': delta}),

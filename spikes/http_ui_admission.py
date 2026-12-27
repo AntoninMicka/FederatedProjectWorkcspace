@@ -27,10 +27,6 @@ HTTP_UI_ADMISSION_JS = r'''
   const method=(options.method||input?.method||'GET').toUpperCase();
   if(url.origin!==location.origin||method!=='POST'||!url.pathname.startsWith('/v1/'))return send(input,options);
   const queuedAt=now();
-  // Publication already has a 120 s total request deadline (including this
-  // queue). Its validated project reads can themselves exceed 5 s. Preserve
-  // FIFO ownership while waiting; the caller signal can still end it earlier.
-  const queueWaitMs=url.pathname.startsWith('/v1/project-publication/')?120000:5000;
   const timing=url.pathname==='/v1/projects/open'?{queued_at:queuedAt,queue_ms:null,headers_ms:null,drain_ms:null}:null;
   const signal=options.signal||input?.signal;
   const aborted=()=>signal?.reason||new DOMException('Požadavek byl zrušen.','AbortError');
@@ -46,6 +42,11 @@ HTTP_UI_ADMISSION_JS = r'''
    }catch(error){}
   }
 
+  // Publication already has a 120 s total request deadline (including this
+  // queue). Its validated project reads can themselves exceed 5 s. Project
+  // writes, sharing and relations wait as long as the server's owner queue.
+  // Preserve FIFO ownership; the caller signal can still end it earlier.
+  const queueWaitMs=url.pathname.startsWith('/v1/project-publication/')?120000:key==='relations'||key.startsWith('project:')?20000:5000;
   const state=lanes.get(key)||{active:null,queue:[]};
   const entry={start:null};let released=false,dispatched=false,waitingError=null,timer;
   const acquiring=new AbortController();let resolve,reject,finish;

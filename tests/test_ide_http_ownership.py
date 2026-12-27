@@ -21,6 +21,10 @@ from tests import test_ide_bridge_panel as fixtures
 from tests import test_project_http_ownership as ownership
 
 
+from tests.fixtures import short_owner_wait
+setUpModule, tearDownModule = short_owner_wait()
+
+
 class IDEWaitingDeadlineTests(unittest.TestCase):
     def test_owner_release_after_deadline_cannot_dispatch_expired_waiter(self):
         lane = BoundedWaitingLane()

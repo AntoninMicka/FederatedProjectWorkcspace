@@ -34,3 +34,14 @@ def registry(title='Test', entity_id=ENTITY):
     meta = metadata(title, entity_id)
     meta.update(kind='decisions', status='proposed', body='Decision body')
     return encoded(meta)
+
+
+def short_owner_wait(seconds=.2):
+    """Module fixtures for tests that hold an HTTP owner and expect a refusal.
+
+    Production queues a colliding request for ``OWNER_WAIT_TIMEOUT`` seconds
+    (AUDIT-B9-T3); the refusal after that limit is the same, only sooner.
+    """
+    from unittest.mock import patch
+    limit = patch('spikes.local_api.OWNER_WAIT_TIMEOUT', seconds)
+    return limit.start, limit.stop
