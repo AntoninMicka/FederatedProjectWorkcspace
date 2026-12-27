@@ -34,9 +34,9 @@ Vedle pauzy všech reviewovaných typů pozadí je nativní šoupátko 0–100 %
 Plynule mění viditelnost popředí, včetně textu a jeho podkladu. Ovládací panel
 a pozadí zůstávají viditelné. Při nule mají skryté bloky `inert`; návrat
 obnoví jejich původní stav. Sledování změn kořenových bloků zahrnuje i
-dodatečně načtené sdílené hlavičky a seznamy. Výchozí čitelnost se nemění. Pauza a systémové
+dodatečně načtené sdílené hlavičky a seznamy. Výchozí krytí popředí je 75 %. Pauza a systémové
 omezení pohybu fungují nezávisle. Hodnota se neposílá na server ani neukládá;
-nové načtení obnoví 100 %. Inertní náhled bez skriptů šoupátko nemá.
+nové načtení obnoví výchozích 75 %. Inertní náhled bez skriptů šoupátko nemá.
 
 ## Obnova
 

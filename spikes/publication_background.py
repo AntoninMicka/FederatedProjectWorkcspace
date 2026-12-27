@@ -272,14 +272,14 @@ def hall_css(value,spec=None):
 
 FOREGROUND_CONTROLS=r'''function mountControls(button){
 const controls=document.createElement('div');controls.className='lab-background-controls';controls.setAttribute('role','group');controls.setAttribute('aria-label','Zobrazení pozadí');
-const label=document.createElement('label'),name=document.createElement('span'),range=document.createElement('input'),value=document.createElement('output');label.className='lab-foreground-control';name.textContent='Popředí';range.type='range';range.min='0';range.max='100';range.step='1';range.value='100';range.setAttribute('aria-label','Viditelnost popředí');value.textContent='100 %';
-const original=new WeakMap();let level=1;
+const label=document.createElement('label'),name=document.createElement('span'),range=document.createElement('input'),value=document.createElement('output');label.className='lab-foreground-control';name.textContent='Popředí';range.type='range';range.min='0';range.max='100';range.step='1';range.value='75';range.setAttribute('aria-label','Viditelnost popředí');value.textContent='75 %';
+const original=new WeakMap();let level=0.75;
 function foreground(){for(const e of document.body.children){if(['SCRIPT','STYLE'].includes(e.tagName)||['lab-bg','archiv-bg','lab-background-controls'].some(c=>e.classList.contains(c)))continue;
 let item=original.get(e);if(level===1){if(item){e.style.opacity=item.opacity;e.inert=item.inert;original.delete(e)}continue}
 if(!item){item={opacity:e.style.opacity,inert:e.inert,computed:Number(getComputedStyle(e).opacity)};original.set(e,item)}e.style.opacity=String(level*item.computed);e.inert=level===0||item.inert}}
 range.addEventListener('input',()=>{level=Number(range.value)/100;foreground();value.textContent=range.value+' %'});
 label.append(name,range,value);controls.append(button,label);document.body.append(controls);
-new MutationObserver(foreground).observe(document.body,{childList:true});
+foreground();new MutationObserver(foreground).observe(document.body,{childList:true});
 }'''
 
 

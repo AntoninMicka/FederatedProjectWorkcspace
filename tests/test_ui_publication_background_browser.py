@@ -12,7 +12,11 @@ from spikes.publication_pages import PublicationPages
 
 def assert_foreground(test,page):
     selector='.lab-foreground-control input'
-    test.assertEqual(page.evaluate("document.querySelector('"+selector+"').value"),'100')
+    test.assertEqual(page.evaluate("document.querySelector('"+selector+"').value"),'75')
+    test.assertEqual(page.evaluate("getComputedStyle(document.querySelector('main')).opacity"),'0.75')
+    test.assertFalse(page.evaluate("document.querySelector('main').inert"))
+    test.assertEqual(page.evaluate("document.querySelector('.lab-foreground-control output').textContent"),'75 %')
+    test.assertEqual(page.evaluate("getComputedStyle(document.querySelector('.lab-background-controls')).opacity"),'1')
     page.evaluate("document.querySelector('"+selector+"').focus()")
     for kind in ('keyDown','keyUp'):
         page._call('Input.dispatchKeyEvent',dict(type=kind,key='Home',code='Home',windowsVirtualKeyCode=36),session=page._session)
