@@ -34,11 +34,49 @@ vložení do každé HTML stránky nevyčerpalo limit celého vydání. Skripty 
 nespouštějí a sandbox/CSP se neoslabují. Animaci
 lze ověřovat nad přesnými soubory místního vydání mimo tento inertní iframe.
 
+## Halová pozadí osmi poddomén
+
+Balík `laboratore-poddomeny.zip` přidává profily pro `appsteward`, `audio`,
+`expedition-network`, `lamp-clock`, `learning-simulators`, `smart-home`,
+`unikovky` a `workspace` pod `proofofidea.cz`. Každý hostname používá svou
+vlastní cestu `/hala-bg/`. Výběr se vztahuje i na jeho vnořené stránky;
+nevytváří doménu ani nový publikační cíl. Původní dva profily zůstávají stejné.
+
+Všech osm skriptů má stejnou zkontrolovanou implementaci; liší se souřadnicemi
+a rozměry vrstev. Přesné hashe a matice nese
+`spikes/publication_hall_profiles.py`, nezměněné skripty jsou v
+`tests/data/publication-halls/`. Základ má 544 × 368 pixelů. Únikovky a
+Expedition Network mají tři GIFy (`s2`–`s4`), ostatní čtyři. Chybějící
+`s1.gif` u těchto dvou profilů není chyba ani důvod doplňovat obrázek.
+
+Nastavení hal je uzavřený objekt `scale`, `dim`, `x`:
+`scale="auto"` nebo celé číslo 1–4, `dim=0.6`, `x=0.72` v rozsahu 0–1.
+Halový profil nepřijímá `parallax`. Poskytuje původní `LabBg` API s bezpečnou
+ovládací vrstvou pro pauzu, systémové omezení pohybu, měřítko, ztmavení a
+vodorovnou pozici. Při pauze zůstává jediný statický PNG a odstraní se GIFy.
+Systémové omezení pohybu nelze obejít voláním `play()`. Ruční pauza přetrvá
+přes změnu preference v téže stránce. Pozadí nepřebírá kliknutí; pixelové
+vykreslení haly nemění vykreslování obrázků článku.
+
+Bez JS a v inertním náhledu používá CSS statický základ; `auto` má responzivní
+celočíselné kroky 2–16 podle rozměrů viewportu. Na úzké obrazovce je hala
+centrovaná a oříznutá do viewportu. Cache opět drží jediný PNG pro hostname,
+až vybraná inertní stránka jej vkládá jako data URI. Nedochází ke změně CSP
+nebo sandboxu ani k zapnutí skriptování editoru.
+
+`Backgrounds.import_laboratories` přijímá pouze kompletní balík všech osmi
+známých složek a kontroluje jejich skripty, soubory a přesné rozměry vrstev.
+`Backgrounds.select_many` atomicky přiřadí více již uložených sad k hostům.
+Obě operace mají vlastní operation ID a používají stávající CAS/journal.
+Selhání jedné položky brání uložení celé změny výběru. Individuální
+`import_package` / `select` zůstávají použitelné; jednotlivý halový ZIP má
+kořen `hala-bg/`. Nejde o obecný import JS ani editor libovolných scén.
+
 ## Projektová data a kontrola kódu
 
 Volitelné pole `backgrounds` záznamu sdílené knihovny mapuje hostname na:
 
-- `settings`: měřítko, ztmavení a parallax;
+- `settings`: nastavení příslušného profilu;
 - `assets`: přesně dané relativní cesty a nativní připnuté reference.
 
 `Backgrounds.import_package` přijímá omezený ZIP, kontroluje velikost,

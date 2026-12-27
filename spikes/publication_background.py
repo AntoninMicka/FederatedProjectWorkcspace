@@ -10,6 +10,7 @@ import re
 import struct
 import zipfile
 
+from spikes.publication_hall_profiles import HALLS
 from spikes.metadata import require, uuid
 from spikes.reference_schema import pin as validate_pin
 from spikes.publication_release import digest, encoded
@@ -23,21 +24,36 @@ PROFILES = {
 }
 
 
-def profile(paths):
+def profile(paths,script_hash=None):
     for prefix,spec in PROFILES.items():
         expected={spec['script'],spec['static']}|{p for p in PATHS if p.endswith('.gif')}
         if set(paths)==expected:return dict(spec,prefix=prefix,paths=expected)
-    raise ValueError('Incomplete or mixed background assets')
+    for name,value in HALLS.items():
+        expected={'hala-bg.js','hala.png'}|{row[0] for row in value['layers']}
+        if set(paths)==expected and script_hash==value['sha256']:
+            return dict(value,name=name,kind='hall',prefix='hala-bg',script='hala-bg.js',static='hala.png',api='LabBg',paths=expected)
+    raise ValueError('Incomplete, mixed or unreviewed background assets')
+
+
+def descriptor(assets):
+    require(isinstance(assets,dict),'Invalid background assets')
+    for pin in assets.values():validate_pin(pin)
+    script='hala-bg.js' if 'hala-bg.js' in assets else 'archiv-bg.js' if 'archiv-bg.js' in assets else 'lab-bg.js'
+    require(script in assets,'Background script is missing')
+    return profile(assets,assets[script]['sha256'])
 
 
 def revision():
-    return digest(Path(__file__).read_bytes())
+    from spikes import publication_hall_profiles
+    return digest(Path(__file__).read_bytes()+Path(publication_hall_profiles.__file__).read_bytes())
 
 
-def settings(value):
-    require(isinstance(value,dict) and set(value)=={'scale','dim','parallax'}, 'Invalid background settings')
-    require(type(value['scale']) is int and 1<=value['scale']<=4,'Background scale must be 1–4')
-    for key in ('dim','parallax'):
+def settings(value,spec=None):
+    hall=(spec or {}).get('kind')=='hall' or spec is None and isinstance(value,dict) and 'x' in value
+    keys={'scale','dim','x' if hall else 'parallax'}
+    require(isinstance(value,dict) and set(value)==keys,'Invalid background settings')
+    require(hall and value['scale']=='auto' or type(value['scale']) is int and 1<=value['scale']<=4,'Invalid background scale')
+    for key in keys-{'scale'}:
         require(type(value[key]) in {int,float} and 0<=value[key]<=1,'Invalid background '+key)
     return value
 
@@ -47,10 +63,9 @@ def validate(value):
     for host,item in value.items():
         require(isinstance(host,str) and re.fullmatch(r'[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]',host) and '..' not in host,'Invalid background hostname')
         require(isinstance(item,dict) and set(item)=={'settings','assets'},'Invalid background descriptor')
-        settings(item['settings'])
         require(isinstance(item['assets'],dict),'Incomplete background assets')
-        spec=profile(item['assets'])
-        for path,pin in item['assets'].items():validate_pin(pin)
+        spec=descriptor(item['assets'])
+        settings(item['settings'],spec)
         require(item['assets'][spec['script']]['sha256']==spec['sha256'],'Background script requires code review')
 
 
@@ -66,38 +81,55 @@ def links(library,records,entities,hosts):
             require(meta and pin['project_id']==library['project_id'] and pin['path']==f"artifacts/{pin['artifact_id']}/{meta.get('file')}",'Background source is unavailable')
 
 
-def package(raw):
+def read_package(raw,roots):
     require(isinstance(raw,bytes) and len(raw)<=MAX_PACKAGE,'Background ZIP exceeds limit')
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            require(len(archive.infolist())<=256,'Too many background ZIP entries')
+            require({i.filename.split('/')[0] for i in archive.infolist()}<=roots,'Unknown background ZIP root')
             entries={};names=set()
-            roots={i.filename.split('/')[0] for i in archive.infolist()}
-            require(len(roots)==1 and next(iter(roots)) in PROFILES,'Unknown or mixed background ZIP roots')
-            prefix=next(iter(roots));spec=PROFILES[prefix]
-            allowed={spec['script'],spec['static']}|{p for p in PATHS if p.endswith('.gif')}
             for info in archive.infolist():
                 require(info.filename not in names and '\\' not in info.filename and not info.filename.startswith('/') and '..' not in info.filename.split('/'),'Unsafe background ZIP path')
                 names.add(info.filename)
-                require(info.filename.startswith(prefix+'/') and (info.external_attr>>16)&0o170000 != 0o120000,'Unsafe background ZIP entry')
+                require((info.external_attr>>16)&0o170000 != 0o120000,'Unsafe background ZIP entry')
                 if info.is_dir():continue
-                path=info.filename.removeprefix(prefix+'/')
-                require(path in allowed|{'README.md'} and 0<=info.file_size<=1024*1024,'Unexpected background ZIP entry')
+                require(0<=info.file_size<=1024*1024,'Background file exceeds limit')
                 require(sum(len(v) for v in entries.values())+info.file_size<=MAX_PACKAGE,'Expanded background ZIP exceeds limit')
-                entries[path]=archive.read(info)
+                entries[info.filename]=archive.read(info)
+            return entries
     except (zipfile.BadZipFile,RuntimeError,NotImplementedError) as error:
         raise ValueError('Invalid background ZIP') from error
+
+
+def package(raw):
+    entries=read_package(raw,set(PROFILES)|{'hala-bg'})
+    roots={p.split('/')[0] for p in entries};require(len(roots)==1,'Unknown or mixed background ZIP roots')
+    prefix=next(iter(roots));entries={p.removeprefix(prefix+'/'):v for p,v in entries.items()}
     entries.pop('README.md',None)
-    check_assets(entries)
+    spec=check_assets(entries);require(prefix==spec['prefix'],'Background paths differ from reviewed profile')
     return entries
 
 
+def laboratories(raw):
+    entries=read_package(raw,{'laboratore'});entries.pop('laboratore/README.md',None);groups={}
+    for path,value in entries.items():
+        parts=path.split('/');require(len(parts)==4 and parts[1] in HALLS and parts[2]=='hala-bg','Unexpected laboratory ZIP entry')
+        groups.setdefault(parts[1],{})[parts[3]]=value
+    require(set(groups)==set(HALLS),'Incomplete laboratory bundle')
+    for name,assets in groups.items():require(check_assets(assets).get('name')==name,'Laboratory script differs from folder')
+    return groups
+
+
 def check_assets(entries):
-    spec=profile(entries)
+    script='hala-bg.js' if 'hala-bg.js' in entries else 'archiv-bg.js' if 'archiv-bg.js' in entries else 'lab-bg.js'
+    require(script in entries,'Background script is missing');spec=profile(entries,digest(entries[script]))
     require(digest(entries[spec['script']])==spec['sha256'],'Background script requires code review')
-    png=entries[spec['static']];require(len(png)>=24 and png.startswith(b'\x89PNG\r\n\x1a\n') and struct.unpack('>II',png[16:24])==(1024,640),'Invalid static background PNG')
-    for path,raw in entries.items():
-        if path.endswith('.gif'):
-            require(len(raw)>=10 and raw[:6] in {b'GIF87a',b'GIF89a'} and struct.unpack('<HH',raw[6:10])==(256,128),'Invalid background GIF')
+    hall=spec.get('kind')=='hall';png=entries[spec['static']]
+    require(len(png)>=24 and png.startswith(b'\x89PNG\r\n\x1a\n') and struct.unpack('>II',png[16:24])==((544,368) if hall else (1024,640)),'Invalid static background PNG')
+    dimensions={row[0]:(row[3],row[4]) for row in spec['layers']} if hall else {p:(256,128) for p in spec['paths'] if p.endswith('.gif')}
+    for path,dim in dimensions.items():
+        raw=entries[path];require(len(raw)>=10 and raw[:6] in {b'GIF87a',b'GIF89a'} and struct.unpack('<HH',raw[6:10])==dim,'Invalid background GIF')
+    return spec
 
 
 class Backgrounds:
@@ -108,8 +140,18 @@ class Backgrounds:
         require(isinstance(request['package_base64'],str) and len(request['package_base64'])<=4*((MAX_PACKAGE+2)//3),'Encoded background ZIP exceeds limit')
         raw=base64.b64decode(request['package_base64'],validate=True)
         require(digest(raw)==request['package_sha256'],'Background package digest differs')
-        assets=package(raw);service=self.service;service._authorize(request['project_id'],write=True)
-        replay=service._replay('background-import',request)
+        return self._import(request,package(raw))
+
+    def import_laboratories(self,request):
+        require(set(request)=={'project_id','site_set_id','expected_head','operation_id','package_base64','package_sha256'},'Invalid laboratory import request')
+        require(isinstance(request['package_base64'],str) and len(request['package_base64'])<=4*((MAX_PACKAGE+2)//3),'Encoded background ZIP exceeds limit')
+        raw=base64.b64decode(request['package_base64'],validate=True);require(digest(raw)==request['package_sha256'],'Background package digest differs')
+        groups=laboratories(raw)
+        return self._import(request,{name+'/'+p:v for name,assets in groups.items() for p,v in assets.items()},action='laboratory-import')
+
+    def _import(self,request,assets,action='background-import'):
+        service=self.service;service._authorize(request['project_id'],write=True)
+        replay=service._replay(action,request)
         if replay:return replay
         state,site=service._site(request['project_id'],request['site_set_id']);require(state[1]==request['expected_head'],'Background project changed')
         from spikes.project_publication import identifier
@@ -121,32 +163,40 @@ class Backgrounds:
             meta=service._metadata(aid,filename,'Pozadí domény — '+path,tags=['publication-background-source'])
             changes[f'artifacts/{aid}/metadata.json']=encoded(meta);changes[f'artifacts/{aid}/{filename}']=raw
         require(changes,'Background assets are already imported')
-        return service._write('background-import',request,changes)
+        return service._write(action,request,changes)
 
     def select(self,request):
         require(set(request)=={'project_id','site_set_id','expected_head','operation_id','hostname','settings','assets'},'Invalid background selection')
+        return self._select(request,{request['hostname']:{k:request[k] for k in ('settings','assets')}},'background-select')
+
+    def select_many(self,request):
+        require(set(request)=={'project_id','site_set_id','expected_head','operation_id','backgrounds'},'Invalid background batch selection')
+        require(isinstance(request['backgrounds'],dict) and 0<len(request['backgrounds'])<=16,'Invalid background batch size')
+        return self._select(request,request['backgrounds'],'background-select-many')
+
+    def _select(self,request,selections,action):
         service=self.service;service._authorize(request['project_id'],write=True)
-        replay=service._replay('background-select',request)
+        replay=service._replay(action,request)
         if replay:return replay
         state,site=service._site(request['project_id'],request['site_set_id']);require(state[1]==request['expected_head'],'Background project changed')
         from spikes.project_publication import identifier
         from spikes import publication_schema as schema
         library=state[4].get(identifier(site['id'],'shared-library'));require(library and library.get('layout')=='generic','Configure shared generic layout first')
-        assets=request['assets'];require(isinstance(assets,dict),'Invalid background asset selection')
-        if assets:profile(assets)
-        chosen={}
-        for path,aid in assets.items():
-            uuid(aid);meta=state[3].get(aid);require(meta and meta['privacy'] in {'project','public'} and service._readable(meta),'Protected background asset')
-            file=f"artifacts/{aid}/{meta['file']}";chosen[path]=service.references.pinned(request['project_id'],state[1],file,state[2][file],meta)
-        if assets:check_assets({path:state[2][pin['path']] for path,pin in chosen.items()})
         value=dict(library,backgrounds=dict(library.get('backgrounds',{})))
-        if assets:value['backgrounds'][request['hostname']]=dict(settings=settings(request['settings']),assets=chosen)
-        else:value['backgrounds'].pop(request['hostname'],None)
+        for host,item in selections.items():
+            require(isinstance(item,dict) and set(item)=={'settings','assets'} and isinstance(item['assets'],dict),'Invalid background selection')
+            chosen={}
+            for path,aid in item['assets'].items():
+                uuid(aid);meta=state[3].get(aid);require(meta and meta['privacy'] in {'project','public'} and service._readable(meta),'Protected background asset')
+                file=f"artifacts/{aid}/{meta['file']}";chosen[path]=service.references.pinned(request['project_id'],state[1],file,state[2][file],meta)
+            if chosen:
+                spec=check_assets({p:state[2][pin['path']] for p,pin in chosen.items()})
+                value['backgrounds'][host]=dict(settings=settings(item['settings'],spec),assets=chosen)
+            else:value['backgrounds'].pop(host,None)
         if not value['backgrounds']:value.pop('backgrounds')
-        schema.record(value)
-        links(value,state[4],state[3],set())
+        schema.record(value);links(value,state[4],state[3],set())
         changes=service._record_changes(value,title='Sdílená knihovna');changes[f"artifacts/{value['id']}/metadata.json"]=state[2][f"artifacts/{value['id']}/metadata.json"]
-        return service._write('background-select',request,changes)
+        return service._write(action,request,changes)
 
 
 def projection(service,state,library):
@@ -161,6 +211,7 @@ def projection(service,state,library):
 
 
 def css(value,spec=None):
+    if (spec or {}).get('kind')=='hall':return hall_css(value)
     scale=value['scale'];dim=value['dim']
     raw=('html{background:#0b0d11}body.shared-layout.lab-background-host{isolation:isolate;'
             f'background:linear-gradient(rgba(11,13,17,{dim}),rgba(11,13,17,{dim})),url("/lab-bg/lab-static.png") 0 0 / {1024*scale}px {640*scale}px repeat #0b0d11;'
@@ -171,6 +222,34 @@ def css(value,spec=None):
             '.lab-background-toggle:focus-visible{outline:3px solid #8bd3ff;outline-offset:3px}')
     if spec:return raw.replace('/lab-bg/lab-static.png','/'+spec['prefix']+'/'+spec['static']).replace('>.lab-bg','>.'+spec['prefix']).replace('.lab-bg img','.'+spec['prefix']+' img')
     return raw
+
+
+def hall_css(value):
+    scale=value['scale'];dim=value['dim'];x=value['x'];number=2 if scale=='auto' else scale
+    selector='body.shared-layout.lab-background-host'
+    result=('html{background:#0b0d11}'+selector+'{isolation:isolate;image-rendering:pixelated;'
+        f'--hall-scale:{number};background-color:#0b0d11;background-image:linear-gradient(rgba(11,13,17,{dim}),rgba(11,13,17,{dim})),url("/hala-bg/hala.png");'
+        'background-size:100% 100%,calc(544px * var(--hall-scale)) calc(368px * var(--hall-scale));'
+        f'background-position:center,calc(50% + {x-.5:.8f} * max(0px,100vw - 544px * var(--hall-scale))) center;'
+        'background-repeat:no-repeat;background-attachment:fixed;}'
+        +selector+'.lab-background-active{background:transparent}')
+    if scale=='auto':
+        for n in range(3,17):result+=f'@media(min-width:{530*n}px) and (min-height:{350*n}px)'+'{'+selector+'{'+f'--hall-scale:{n}'+'}}'
+    legacy=css(dict(scale=2,dim=dim,parallax=0))
+    return result+legacy[legacy.index('.shared-layout>.lab-bg'):]+'.shared-layout img{image-rendering:auto}.shared-layout .lab-bg img{image-rendering:pixelated}'
+
+
+HALL_CONTROLS=r'''(()=>{
+const api=window.LabBg;if(!api)return;
+const calm=matchMedia('(prefers-reduced-motion: reduce)');let manual=false;
+const set=api.set.bind(api),pause=api.pause.bind(api),play=api.play.bind(api);
+const button=document.createElement('button');button.type='button';button.className='lab-background-toggle';
+function apply(){const stopped=manual||calm.matches;stopped?pause():play();button.textContent=calm.matches?'Pohyb omezený v systému':stopped?'Spustit pozadí':'Pozastavit pozadí';button.disabled=calm.matches;button.setAttribute('aria-pressed',String(stopped));}
+api.pause=()=>{manual=true;apply()};api.play=()=>{manual=false;apply()};
+api.set=p=>{const safe={};if(p.scale==='auto')safe.scale='auto';else if(Number.isFinite(p.scale))safe.scale=Math.max(1,Math.min(4,Math.round(p.scale)));for(const k of ['dim','x'])if(Number.isFinite(p[k]))safe[k]=Math.max(0,Math.min(1,p[k]));set(safe);apply()};
+button.addEventListener('click',()=>{manual=!manual;apply()});calm.addEventListener('change',apply);
+document.body.classList.add('lab-background-active');document.body.append(button);apply();
+})();'''
 
 
 CONTROLS=r'''(()=>{
@@ -194,12 +273,13 @@ def render(service,output,snapshot,*,preview=False):
     from spikes.publication_pages import PublicationPages
     state=service._snapshot(snapshot['context']['project_id']);pages=PublicationPages(service)
     for host,item in backgrounds.items():
-        spec=profile(item['assets']);prefix=spec['prefix']
+        spec=descriptor(item['assets'])
+        settings(item['settings'],spec);prefix=spec['prefix']
         root=output/host
         require(root.is_dir(),'Background target was not rendered')
         for path,pin in item['assets'].items():
             raw=pages._raw(state,pin);target=root/prefix/path;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(raw)
-        (root/prefix/'controls.js').write_text(CONTROLS.replace('window.LabBg','window.'+spec['api']))
+        (root/prefix/'controls.js').write_text(HALL_CONTROLS if spec.get('kind')=='hall' else CONTROLS.replace('window.LabBg','window.'+spec['api']))
         attrs=' '.join(f'data-{key}="{value}"' for key,value in item['settings'].items())
         static='/'+prefix+'/'+spec['static']
         block='<style data-lab-background>'+css(item['settings'],spec)+'</style>'
@@ -220,7 +300,7 @@ def inert(text,files,host):
     marker=re.search(r'<style\b[^>]*\bdata-lab-background(?:\s|>).*?</style>',text,re.S)
     if not marker:return text
     style=marker[0]
-    for prefix,spec in PROFILES.items():
+    for prefix,spec in [*PROFILES.items(),('hala-bg',dict(static='hala.png'))]:
         path='/'+prefix+'/'+spec['static']
         pattern=r'(["\'])(?:/|(?:\.\./)*)'+re.escape(prefix+'/'+spec['static'])+r'\1'
         if re.search(pattern,style):
