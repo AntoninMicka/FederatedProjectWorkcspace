@@ -31,13 +31,34 @@ class PublicationPages:
         meta=entities[artifact_id];path=f"artifacts/{artifact_id}/{meta['file']}"
         return self.service.references.pinned(meta.get('project_id',self.pid),head,path,files[path],meta)
 
-    def save(self,request):
+    @staticmethod
+    def _fields(request):
         required={'project_id','site_set_id','expected_head','operation_id','page_id','slug','hostname','title','status','markdown','images','related','disclosure','placement','source_artifact_id'}
-        require(isinstance(request,dict) and required<=set(request)<=required|{'collections','description','path','aliases','idea_map'},'Invalid editorial page request')
-        service=self.service;self.pid=request['project_id'];service._authorize(self.pid,write=True)
+        require(isinstance(request,dict) and required<=set(request)<=required|{'collections','description','path','aliases','idea_map','editorial'},'Invalid editorial page request')
+
+    def save(self,request):
+        self._fields(request);service=self.service;self.pid=request['project_id'];service._authorize(self.pid,write=True)
         replay=service._replay('page-save',request)
         if replay:return replay
         state,site=service._site(self.pid,request['site_set_id']);require(state[1]==request['expected_head'],'Page project changed')
+        return service._write('page-save',request,self._changes(request,state,site))
+
+    def save_many(self,request):
+        require(isinstance(request,dict) and set(request)=={'project_id','site_set_id','expected_head','operation_id','pages'},'Invalid editorial batch')
+        require(isinstance(request['pages'],list) and 0<len(request['pages'])<=64 and len(releases.encoded(request))<=2*1024*1024,'Editorial batch exceeds limits')
+        require(all(isinstance(p,dict) and not set(p)&{'project_id','site_set_id','expected_head','operation_id'} and isinstance(p.get('page_id'),str) for p in request['pages']),'Invalid editorial batch item')
+        ids=[p['page_id'] for p in request['pages']];require(len(ids)==len(set(ids)),'Duplicate page identity in batch')
+        service=self.service;self.pid=request['project_id'];service._authorize(self.pid,write=True)
+        replay=service._replay('pages-save-many',request)
+        if replay:return replay
+        state,site=service._site(self.pid,request['site_set_id']);require(state[1]==request['expected_head'],'Page project changed')
+        context={k:request[k] for k in ('project_id','site_set_id','expected_head','operation_id')};changes={}
+        for item in request['pages']:
+            value=dict(item,**context);self._fields(value);changes.update(self._changes(value,state,site))
+        return service._write('pages-save-many',request,changes)
+
+    def _changes(self,request,state,site):
+        service=self.service
         uuid(request['page_id']);old=state[4].get(request['page_id'])
         require(not old or old['schema']==schema.schema('page') and old['site_set_id']==request['site_set_id'],'Page identity collision')
         require(not old or old['disclosure']!='hold' or request['disclosure']=='hold','Held material requires a separate explicit disclosure review')
@@ -57,10 +78,11 @@ class PublicationPages:
         elif old and 'description' in old:value['description']=old['description']
         if 'collections' in request:value['collections']=schema.collections(request['collections'])
         elif old and 'collections' in old:value['collections']=old['collections']
-        for key in ('path','aliases','idea_map'):
+        for key in ('path','aliases','idea_map','editorial'):
             if key in request:value[key]=request[key]
             elif old and key in old:value[key]=old[key]
-        if request.get('idea_map',False) is None:value.pop('idea_map',None)
+        for key in ('idea_map','editorial'):
+            if request.get(key,False) is None:value.pop(key,None)
         value.update(schema=schema.schema('page'),id=request['page_id'],images=images,source_pin=source)
         require(not old or all(value.get(k,default)==old.get(k,default) for k,default in [('hostname',None),('path','/'),('aliases',[])]),
                 'Use the confirmed page move to change an existing address')
@@ -75,7 +97,7 @@ class PublicationPages:
             require(all(state[3][i]['privacy'] in {'project','public'} for i in ids),'Protected sources require separate privacy review')
         changes=service._record_changes(value,privacy=privacy,title=value['title'])
         if old:changes[f"artifacts/{value['id']}/metadata.json"]=state[2][f"artifacts/{value['id']}/metadata.json"]
-        return service._write('page-save',request,changes)
+        return changes
 
     def _raw(self,state,pin):
         _,_,files,entities,_,_=state;aid=pin['artifact_id']
@@ -253,6 +275,13 @@ class PublicationPages:
             prefix=page_prefix
             if path.startswith(prefix) and path.endswith('.png'):
                 body=body.replace('src="'+path[len(prefix):]+'"','src="data:image/png;base64,'+base64.b64encode(raw).decode()+'"')
+        def frozen_image(match):
+            if match[2].startswith('data:'):return match[0]
+            source=urlsplit(match[2]);key=(source.hostname or '')+source.path
+            raw=files.get(key)
+            if raw is not None and raw.startswith(b'\x89PNG\r\n\x1a\n'):return match[1]+'data:image/png;base64,'+base64.b64encode(raw).decode()+match[3]
+            return match[0]
+        body=re.sub(r'(<img\b[^>]*\bsrc=")([^"]+)(")',frozen_image,body)
         csp="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
         background=bool(re.search(r'<style\b[^>]*\bdata-lab-background(?:\s|>)',text))
         classes=('shared-layout'+(' lab-background-host' if background else '')) if re.search(r'class="shared-layout(?: |")',text) else ''

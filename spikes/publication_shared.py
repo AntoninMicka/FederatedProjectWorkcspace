@@ -220,7 +220,8 @@ class SharedContent:
         bindings=self.bindings(state,site,lib)
         from spikes.publication_background import projection
         from spikes.publication_idea_map import projection as idea_projection
-        return dict(root_pages={h:dict(id=a,slug=state[4][a]['slug']) for h,a in lib.get('content_pages',{}).items()},layout=lib.get('layout','existing'),runtime_revision=digest(Path(__file__).read_bytes()),hostname=lib['hostname'],bindings=bindings,items=items,metadata_sha256=digest(encoded(state[3][lib['id']])),**projection(self.service,state,lib),**idea_projection(state,site))
+        from spikes.publication_editorial import projection as editorial_projection
+        return dict(root_pages={h:dict(id=a,slug=state[4][a]['slug']) for h,a in lib.get('content_pages',{}).items()},layout=lib.get('layout','existing'),runtime_revision=digest(Path(__file__).read_bytes()),hostname=lib['hostname'],bindings=bindings,items=items,metadata_sha256=digest(encoded(state[3][lib['id']])),**projection(self.service,state,lib),**idea_projection(state,site),**editorial_projection(self.service,state,site))
 
     def render(self,output,snapshot,*,preview=False):
         shared=snapshot.get('shared_content')
@@ -275,7 +276,8 @@ class SharedContent:
                     for aid in slots.get(slot,[]):
                         tag={'header':'header','footer':'footer','logo':'div','navigation':'nav','lists':'section'}[slot]
                         url='/_shared/'+host+'/artifacts/'+aid+'/latest.json'
-                        body=self.static(previews[aid],tree=slot=='navigation') if preview else 'Načítání sdíleného obsahu…'
+                        inline=preview and (slot!='navigation' or 'portfolio_projection' not in snapshot)
+                        body=self.static(previews[aid],tree=slot=='navigation') if inline else 'Načítání sdíleného obsahu…'
                         block='<'+tag+(' aria-label="Weby a poddomény"' if slot=='navigation' else '')+' data-shared-url="'+escape(url,quote=True)+'" data-shared-kind="'+items[aid]['kind']+'" aria-live="polite">'+body+'</'+tag+'>'
                         if slot=='navigation' and shared.get('layout')=='generic':
                             # The full directory stays available without pushing the
@@ -293,6 +295,8 @@ class SharedContent:
         render(self.service,output,snapshot,preview=preview)
         from spikes.publication_idea_map import render as render_ideas
         render_ideas(output,snapshot,preview=preview)
+        from spikes.publication_editorial import render as render_editorial
+        render_editorial(output,snapshot,preview=preview)
 
     @staticmethod
     def static(item, *, tree=False):
