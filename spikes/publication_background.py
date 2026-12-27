@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Antonín Mička
 # SPDX-License-Identifier: MPL-2.0
-"""Pinned, reviewed local lab background; no free-form script injection."""
+"""Pinned, reviewed local domain backgrounds; no free-form script injection."""
 import base64
 import io
 import json
@@ -16,6 +16,17 @@ from spikes.publication_release import digest, encoded
 SCRIPT_SHA256 = '1882f93098bd354b51ee73e1964a09a9760280b8361594815797031486e3e0c1'
 PATHS = {'lab-bg.js', 'lab-static.png'} | {f'tiles/r{r}c{c}.gif' for r in range(1,6) for c in range(1,5)}
 MAX_PACKAGE = 3 * 1024 * 1024
+PROFILES = {
+    'lab-bg': dict(script='lab-bg.js',static='lab-static.png',api='LabBg',sha256=SCRIPT_SHA256),
+    'archiv-bg': dict(script='archiv-bg.js',static='archiv-static.png',api='ArchivBg',sha256='8c95c62af2101ac37f4f7279000e3c345d7b87c5a74dd3220465c7f5a4f50abe'),
+}
+
+
+def profile(paths):
+    for prefix,spec in PROFILES.items():
+        expected={spec['script'],spec['static']}|{p for p in PATHS if p.endswith('.gif')}
+        if set(paths)==expected:return dict(spec,prefix=prefix,paths=expected)
+    raise ValueError('Incomplete or mixed background assets')
 
 
 def revision():
@@ -36,9 +47,10 @@ def validate(value):
         require(isinstance(host,str) and re.fullmatch(r'[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]',host) and '..' not in host,'Invalid background hostname')
         require(isinstance(item,dict) and set(item)=={'settings','assets'},'Invalid background descriptor')
         settings(item['settings'])
-        require(isinstance(item['assets'],dict) and set(item['assets'])==PATHS,'Incomplete background assets')
+        require(isinstance(item['assets'],dict),'Incomplete background assets')
+        spec=profile(item['assets'])
         for path,pin in item['assets'].items():validate_pin(pin)
-        require(item['assets']['lab-bg.js']['sha256']==SCRIPT_SHA256,'Background script requires code review')
+        require(item['assets'][spec['script']]['sha256']==spec['sha256'],'Background script requires code review')
 
 
 def links(library,records,entities,hosts):
@@ -58,13 +70,17 @@ def package(raw):
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             entries={};names=set()
+            roots={i.filename.split('/')[0] for i in archive.infolist()}
+            require(len(roots)==1 and next(iter(roots)) in PROFILES,'Unknown or mixed background ZIP roots')
+            prefix=next(iter(roots));spec=PROFILES[prefix]
+            allowed={spec['script'],spec['static']}|{p for p in PATHS if p.endswith('.gif')}
             for info in archive.infolist():
                 require(info.filename not in names and '\\' not in info.filename and not info.filename.startswith('/') and '..' not in info.filename.split('/'),'Unsafe background ZIP path')
                 names.add(info.filename)
-                require(info.filename.startswith('lab-bg/') and (info.external_attr>>16)&0o170000 != 0o120000,'Unsafe background ZIP entry')
+                require(info.filename.startswith(prefix+'/') and (info.external_attr>>16)&0o170000 != 0o120000,'Unsafe background ZIP entry')
                 if info.is_dir():continue
-                path=info.filename.removeprefix('lab-bg/')
-                require(path in PATHS|{'README.md'} and 0<=info.file_size<=1024*1024,'Unexpected background ZIP entry')
+                path=info.filename.removeprefix(prefix+'/')
+                require(path in allowed|{'README.md'} and 0<=info.file_size<=1024*1024,'Unexpected background ZIP entry')
                 require(sum(len(v) for v in entries.values())+info.file_size<=MAX_PACKAGE,'Expanded background ZIP exceeds limit')
                 entries[path]=archive.read(info)
     except (zipfile.BadZipFile,RuntimeError,NotImplementedError) as error:
@@ -75,9 +91,9 @@ def package(raw):
 
 
 def check_assets(entries):
-    require(set(entries)==PATHS,'Incomplete background package')
-    require(digest(entries['lab-bg.js'])==SCRIPT_SHA256,'Background script requires code review')
-    png=entries['lab-static.png'];require(len(png)>=24 and png.startswith(b'\x89PNG\r\n\x1a\n') and struct.unpack('>II',png[16:24])==(1024,640),'Invalid static background PNG')
+    spec=profile(entries)
+    require(digest(entries[spec['script']])==spec['sha256'],'Background script requires code review')
+    png=entries[spec['static']];require(len(png)>=24 and png.startswith(b'\x89PNG\r\n\x1a\n') and struct.unpack('>II',png[16:24])==(1024,640),'Invalid static background PNG')
     for path,raw in entries.items():
         if path.endswith('.gif'):
             require(len(raw)>=10 and raw[:6] in {b'GIF87a',b'GIF89a'} and struct.unpack('<HH',raw[6:10])==(256,128),'Invalid background GIF')
@@ -101,7 +117,7 @@ class Backgrounds:
             aid=identifier(site['id'],'lab-background:'+path+':'+digest(raw));filename=Path(path).name
             if aid in state[3]:
                 require(state[2][f"artifacts/{aid}/{state[3][aid]['file']}"]==raw,'Background asset identity collision');continue
-            meta=service._metadata(aid,filename,'Laboratorní pozadí — '+path,tags=['publication-background-source'])
+            meta=service._metadata(aid,filename,'Pozadí domény — '+path,tags=['publication-background-source'])
             changes[f'artifacts/{aid}/metadata.json']=encoded(meta);changes[f'artifacts/{aid}/{filename}']=raw
         require(changes,'Background assets are already imported')
         return service._write('background-import',request,changes)
@@ -115,7 +131,8 @@ class Backgrounds:
         from spikes.project_publication import identifier
         from spikes import publication_schema as schema
         library=state[4].get(identifier(site['id'],'shared-library'));require(library and library.get('layout')=='generic','Configure shared generic layout first')
-        assets=request['assets'];require(isinstance(assets,dict) and set(assets) in (PATHS,set()),'Invalid background asset selection')
+        assets=request['assets'];require(isinstance(assets,dict),'Invalid background asset selection')
+        if assets:profile(assets)
         chosen={}
         for path,aid in assets.items():
             uuid(aid);meta=state[3].get(aid);require(meta and meta['privacy'] in {'project','public'} and service._readable(meta),'Protected background asset')
@@ -142,15 +159,17 @@ def projection(service,state,library):
     return dict(backgrounds=library['backgrounds'],background_runtime_revision=revision()) if library.get('backgrounds') else {}
 
 
-def css(value):
+def css(value,spec=None):
     scale=value['scale'];dim=value['dim']
-    return ('html{background:#0b0d11}body.shared-layout.lab-background-host{isolation:isolate;'
+    raw=('html{background:#0b0d11}body.shared-layout.lab-background-host{isolation:isolate;'
             f'background:linear-gradient(rgba(11,13,17,{dim}),rgba(11,13,17,{dim})),url("/lab-bg/lab-static.png") 0 0 / {1024*scale}px {640*scale}px repeat #0b0d11;'
             '}body.shared-layout.lab-background-host.lab-background-active{background:transparent}'
             '.shared-layout>.lab-bg{width:auto;margin:0}'
             '.shared-layout .lab-bg img{max-width:none;border-radius:0}'
             '.lab-background-toggle{position:fixed;right:12px;bottom:12px;z-index:10;min-height:44px;padding:8px 12px;border:1px solid #71808e;border-radius:8px;background:#12161b;color:#f2f4f7;font:14px system-ui;cursor:pointer}'
             '.lab-background-toggle:focus-visible{outline:3px solid #8bd3ff;outline-offset:3px}')
+    if spec:return raw.replace('/lab-bg/lab-static.png','/'+spec['prefix']+'/'+spec['static']).replace('>.lab-bg','>.'+spec['prefix']).replace('.lab-bg img','.'+spec['prefix']+' img')
+    return raw
 
 
 CONTROLS=r'''(()=>{
@@ -174,16 +193,18 @@ def render(service,output,snapshot,*,preview=False):
     from spikes.publication_pages import PublicationPages
     state=service._snapshot(snapshot['context']['project_id']);pages=PublicationPages(service)
     for host,item in backgrounds.items():
+        spec=profile(item['assets']);prefix=spec['prefix']
         root=output/host
         require(root.is_dir(),'Background target was not rendered')
         for path,pin in item['assets'].items():
-            raw=pages._raw(state,pin);target=root/'lab-bg'/path;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(raw)
-        (root/'lab-bg/controls.js').write_text(CONTROLS)
+            raw=pages._raw(state,pin);target=root/prefix/path;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(raw)
+        (root/prefix/'controls.js').write_text(CONTROLS.replace('window.LabBg','window.'+spec['api']))
         attrs=' '.join(f'data-{key}="{value}"' for key,value in item['settings'].items())
-        block='<style data-lab-background>'+css(item['settings'])+'</style>'
-        scripts='<script src="/lab-bg/lab-bg.js" defer '+attrs+'></script><script src="/lab-bg/controls.js" defer '+attrs+'></script>'
+        static='/'+prefix+'/'+spec['static']
+        block='<style data-lab-background>'+css(item['settings'],spec)+'</style>'
+        scripts='<script src="/'+prefix+'/'+spec['script']+'" defer '+attrs+'></script><script src="/'+prefix+'/controls.js" defer '+attrs+'></script>'
         if preview:
-            block=block.replace('/lab-bg/lab-static.png','data:image/png;base64,'+base64.b64encode((root/'lab-bg/lab-static.png').read_bytes()).decode())
+            block=block.replace(static,'data:image/png;base64,'+base64.b64encode((root/prefix/spec['static']).read_bytes()).decode())
             scripts=''
         for path in root.rglob('index.html'):
             html=path.read_text()
@@ -193,6 +214,13 @@ def render(service,output,snapshot,*,preview=False):
 
 
 def inert(text,files,host):
-    if not re.search(r'<style\b[^>]*\bdata-lab-background(?:\s|>)',text):return text
-    raw=files.get(host+'/lab-bg/lab-static.png');require(raw is not None,'Frozen static background is missing')
-    return text.replace('/lab-bg/lab-static.png','data:image/png;base64,'+base64.b64encode(raw).decode())
+    marker=re.search(r'<style\b[^>]*\bdata-lab-background(?:\s|>).*?</style>',text,re.S)
+    if not marker:return text
+    style=marker[0]
+    for prefix,spec in PROFILES.items():
+        path='/'+prefix+'/'+spec['static']
+        if path in style:
+            raw=files.get(host+path);require(raw is not None,'Frozen static background is missing')
+            return text[:marker.start()]+style.replace(path,'data:image/png;base64,'+base64.b64encode(raw).decode())+text[marker.end():]
+    require('data:image/png;base64,' in style,'Frozen static background is missing')
+    return text
