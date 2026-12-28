@@ -13,6 +13,7 @@ from spikes import content_parts as parts
 from spikes import federation_sync as sync
 from spikes.network_backend import ProbeHandler
 from spikes.projects import Projects
+from spikes.sync_refusal import stored_reason
 from tests import test_federation_sync as fixtures
 from tests.fixtures import encoded, markdown, metadata
 
@@ -172,7 +173,8 @@ class ContentPartTests(unittest.TestCase):
         meta = dict(metadata(title='Private', entity_id=entity), privacy='local-only')
         workspace.apply({f'artifacts/{entity}/document.md': markdown(meta)}, author_name='Tester',
                         author_email='test@example.invalid', message='Private')
-        with self.assertRaises(ValueError): self.run_sync()
+        with self.assertRaises(ValueError) as caught: self.run_sync()
+        self.assertEqual(stored_reason('error', str(caught.exception)), 'privacy-local-only')
         self.assertEqual(self.pushed(), [])
 
     def test_storage_limit_and_foreign_or_changed_requests_are_refused(self):

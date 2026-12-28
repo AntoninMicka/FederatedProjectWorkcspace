@@ -144,6 +144,8 @@ class ReasonTests(unittest.TestCase):
             self.assertIsNone(peer_code(body))
         self.assertEqual(stored_reason('error', TOO_LARGE), 'bundle-too-large')
         self.assertIsNone(stored_reason('rejected', REJECTED + ': <img>'))
+        for privacy, reason in (('local-only', 'privacy-local-only'), ('confidential', 'privacy-not-shared')):
+            self.assertEqual(stored_reason('error', f'Transfer grant does not allow {privacy} entity x in commit y'), reason)
 
     def test_first_phase_wins(self):
         with self.assertRaises(ValueError) as caught:
@@ -177,10 +179,10 @@ console.log(JSON.stringify({codes:codes.map(reason=>contentSyncReasonText({state
  stopped:contentSyncRetryText({automatic_stopped:true}),waiting:contentSyncRetryText({automatic_retry_after:42}),
  idle:contentSyncRetryText({automatic_retry_after:0})}));'''
         result = json.loads(subprocess.run(
-            ['node', '-e', program, json.dumps(sorted(CODES) + ['bundle-too-large'])],
+            ['node', '-e', program, json.dumps(sorted(CODES) + ['bundle-too-large', 'privacy-local-only', 'privacy-not-shared'])],
             capture_output=True, text=True, check=True).stdout)
         self.assertNotIn(result['none'], result['codes'])
-        self.assertEqual(len(set(result['codes'])), len(CODES) + 1)
+        self.assertEqual(len(set(result['codes'])), len(CODES) + 3)
         self.assertEqual(result['proto'], result['none'])
         self.assertIn('zkusit znovu', result['stopped']); self.assertIn('42 s', result['waiting'])
         self.assertIsNone(result['idle'])

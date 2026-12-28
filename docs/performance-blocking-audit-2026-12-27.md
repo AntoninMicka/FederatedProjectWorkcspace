@@ -442,6 +442,10 @@ Cílené testy: 81 testů, OK, 2 přeskočené (`test_local_api`, `test_concurre
   výpadek, zrušení, ztracenou odpověď i poškozenou část.
 - **Podmínka:** Obě strany musí mít novou verzi. Starší uzel velký projekt
   odmítne s viditelným důvodem.
+- **Živé zjištění 28. 12. 2026:** `proof-of-idea` se nepřenese ani po částech.
+  Od posledního přenosu přibylo v historii 30 položek `local-only`, hlavně
+  pozastavené podklady publikace. Kontrola soukromí je proto zastaví ještě před
+  první částí. Dřív to zakrývala chyba velikosti; karta teď důvod uvádí.
 - **Neověřeno:** Skutečný přenos `proof-of-idea` na Omnii, její paměť a doba
   přes síť. Přenos vyžaduje samostatný souhlas.
 

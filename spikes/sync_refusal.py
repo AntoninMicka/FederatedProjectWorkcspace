@@ -24,6 +24,7 @@ CODES = frozenset({
 })
 REJECTED = 'Peer rejected content sync'
 TOO_LARGE = 'Content sync bundle exceeds 64 MiB'
+PRIVACY_REFUSED = 'Transfer grant does not allow'
 
 
 @contextmanager
@@ -63,6 +64,9 @@ def stored_reason(state, detail):
     """Derive the display reason from the stored runtime row; no new schema."""
     if state == 'error' and detail == TOO_LARGE:
         return 'bundle-too-large'
+    if state == 'error' and isinstance(detail, str) and detail.startswith(PRIVACY_REFUSED + ' '):
+        # The class only; the entity and commit in the detail stay out of the UI.
+        return 'privacy-local-only' if detail[len(PRIVACY_REFUSED) + 1:].startswith('local-only ') else 'privacy-not-shared'
     if state == 'rejected' and isinstance(detail, str) and detail.startswith(REJECTED + ': '):
         code = detail[len(REJECTED) + 2:]
         return code if code in CODES else None
