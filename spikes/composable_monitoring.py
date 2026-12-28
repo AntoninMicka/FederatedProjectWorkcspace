@@ -90,6 +90,7 @@ class ComposableMonitoring:
             successful=[dict(block=dict(id=block),pools=json.loads(raw)) for block,raw in db.execute(
                 "SELECT json_extract(document,'$.block.id'),json_extract(document,'$.pools') FROM block_jobs "
                 "WHERE project=? AND state IN ('review','published') AND json_extract(document,'$.kind')='processing'",(pid,))]
+        paused=self._paused_intake(pid)
         by_job={j['id']:j for j in jobs}
         for job in shared.outcome_jobs(shared_rows):
             if job['id'] not in by_job or job['state']=='published' and by_job[job['id']]['state']!='published':by_job[job['id']]=job
@@ -114,7 +115,9 @@ class ComposableMonitoring:
                 consent=self._intake_consent(b,{r['id']:r for r in result['blocks']}) if b['value']['kind']=='source' else None
                 binding=shared.binding(b,binding,state,self.clock(),consent)
             b['runtime'] = dict(binding) if binding else None
-            if b['runtime']: b['runtime'].pop('validators', None)
+            if b['runtime']:
+                b['runtime'].pop('validators', None)
+                if b['value']['kind']=='source': b['runtime']['paused']=paused.get(b['id'])
             if b['value']['kind']=='source':
                 latest=next((j for j in jobs if j['intent'].get('kind')=='intake' and j['intent'].get('source_id')==b['id']),None)
                 b['latest_intake']={key:latest[key] for key in ('id','state','result')} if latest else None
@@ -392,9 +395,13 @@ class ComposableMonitoring:
             if lane == 'processing':
                 self._finish_protected(pid, checkpoint=checkpoint)
             # Processing bindings have no intake consent. Due RSS bindings are
-            # reauthorized against current Git before any network effect.
-            if not any(binding['enabled'] and (binding.get('consent') is None or
-                       binding.get('next_due',0)<=self.clock()) for _,binding in bindings): return
+            # reauthorized against current Git before any network effect. An
+            # intake with an unknown outcome waits for its explicit release.
+            if lane == 'intake' and bindings:
+                paused = self._paused_intake(pid)
+                bindings = [(id_, b) for id_, b in bindings
+                            if id_ not in paused and b.get('next_due',0)<=self.clock()]
+            if not any(binding['enabled'] for _,binding in bindings): return
             catalog = self.blocks.read(pid); by_id = {b['id']: b for b in catalog['blocks']}
             self.monitoring._writable(pid)
             for id_, binding in bindings:
@@ -485,6 +492,18 @@ class ComposableMonitoring:
                         db.execute("UPDATE block_jobs SET state=?,result=? WHERE id=? AND state='dispatching'",
                                    (outcome, encoded(dict(error=str(exc)[:500])), job_id))
                     self._binding(pid, id_, binding, expected=approved_binding)
+
+    def _paused_intake(self, pid):
+        """Unknown periodic intake per source; only release_unknown() ends the pause."""
+        with self.pools.read_db() as db:
+            rows = db.execute("SELECT id,document FROM block_jobs WHERE project=? AND state='unknown' "
+                              "AND json_extract(document,'$.kind')='intake' "
+                              "AND json_extract(document,'$.connector') IS NOT 'x-twitter' ORDER BY rowid", (pid,)).fetchall()
+        paused = {}
+        for job_id, raw in rows:
+            intent = json.loads(raw)
+            paused.setdefault(intent['source_id'], dict(job_id=job_id, started_at=intent.get('started_at')))
+        return paused
 
     def _binding(self, pid, id_, value, *, expected=None):
         with self.pools.db() as db:

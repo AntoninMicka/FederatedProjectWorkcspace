@@ -8,8 +8,9 @@ from spikes.reporting_schema import SCHEMA
 def document_ids(files, entities):
     hidden = set()
     for id_, meta in entities.items():
-        path = 'artifacts/' + id_ + '/' + meta.get('file', '')
-        raw = files.get(path, b'')
+        name = meta.get('file', '')
+        # Watches are Markdown and records JSON; media bytes cannot hide a document.
+        raw = files.get('artifacts/' + id_ + '/' + name, b'') if name.endswith(('.md', '.json')) else b''
         if 'rss-capture' in meta.get('tags', []): hidden.add(id_)
         if 'fpw-artifact-share-v1' in meta.get('tags', []): hidden.add(id_)  # Shown per artifact (ADR 0086).
         if any(t.startswith(('fpw-project-relation-', 'fpw-publication-')) for t in meta.get('tags', [])):

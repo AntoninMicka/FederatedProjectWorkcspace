@@ -204,10 +204,15 @@ class SharedContent:
         w,h=struct.unpack('>II',raw[16:24]);require(0<w<=4096 and 0<h<=4096 and w*h<=16*1024*1024,'Shared PNG exceeds dimension limits')
         return raw,dict(artifact_id=aid,sha256=digest(raw),metadata_sha256=digest(encoded(meta)))
 
-    def projection(self,state,site):
+    def library(self,state,site):
         libraries=[v for v in state[4].values() if v['schema']==schema.schema('shared-library') and v['site_set_id']==site['id']]
         if not libraries:return None
         lib=libraries[0];require(self.service._readable(state[3][lib['id']]) and state[3][lib['id']]['privacy'] in {'public','project'},'Protected shared library')
+        return lib
+
+    def projection(self,state,site):
+        lib=self.library(state,site)
+        if lib is None:return None
         items=[]
         for item in sorted(state[4].values(),key=lambda v:v['id']):
             if item['schema']!=schema.schema('shared-item') or item['site_set_id']!=site['id']:continue

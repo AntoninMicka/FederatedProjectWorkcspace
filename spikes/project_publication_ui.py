@@ -94,6 +94,17 @@ async function publicationRequest(action,body={}){
  }
  checkScope();return result;
 }
+// One user action has one working-time budget. A step is never cut short after it
+// started; an exhausted budget only refuses the next one and names what finished.
+function publicationBudget(total=180000){
+ let used=0;const done=[];
+ const run=async(label,work)=>{
+  if(used>=total)throw Error('Časový limit akce vypršel. Dokončeno: '+(done.join(', ')||'nic')+'. Nespuštěno: '+label+'.');
+  const started=Date.now();
+  try{const result=await work();done.push(label);return result;}finally{used+=Date.now()-started;}
+ };
+ return {run,step:(label,action,body)=>run(label,()=>publicationRequest(action,body))};
+}
 function publicationMessage(error){publicationStatus.textContent=error.message||String(error);}
 let publicationRefreshLocks=0;
 async function publicationCurrentForPublish(ctx){

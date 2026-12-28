@@ -553,7 +553,7 @@ def validate_git(git, files, entities, base_files=None, *, head='HEAD', _snapsho
         require(git.run('rev-parse','--verify',head+'^{commit}').stdout.strip()==head,
                 'Reporting validation needs an exact commit')
     project = parse_project(git.run('show', head+':project.json', binary=True).stdout)['id']
-    cache = {}
+    cache = {}; parsed = {None: all_records}
     def resolve(reference, expected=None):
         ref(reference, batch=True)
         if 'at' in reference:
@@ -581,7 +581,11 @@ def validate_git(git, files, entities, base_files=None, *, head='HEAD', _snapsho
         require(meta is not None and meta.get('file') == reference['path'].split('/')[-1], 'Invalid content reference')
         payload = None
         if meta['kind'] != 'source' and meta.get('file') == 'record.json':
-            payload = records(selected, metas, _record_cache=_record_cache).get(meta['id'])
+            # One validation resolves many pins into the same few commits.
+            source = None if 'at' in reference else reference['commit_id']
+            if source not in parsed:
+                parsed[source] = records(selected, metas, _record_cache=_record_cache)
+            payload = parsed[source].get(meta['id'])
         if expected:
             require(payload is not None and payload['type'] == expected, 'Wrong reporting reference type')
         return meta, payload

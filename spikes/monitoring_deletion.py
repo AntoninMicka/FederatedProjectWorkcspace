@@ -58,8 +58,12 @@ def validate_deletions(rows,files,entities):
 
 def deleted_from_files(files):
     ids=set()
-    for path,raw in files.items():
-        if path.endswith('/record.json') and b'"MonitoringDeletion"' in raw:
+    from spikes.validated_commits import load
+    paths=[path for path in files if path.endswith('/record.json')]
+    load(files,paths)
+    for path in paths:
+        raw=files[path]
+        if b'"MonitoringDeletion"' in raw:
             row=json.loads(raw)
             if row.get('type')=='MonitoringDeletion':
                 validate_deletion(row['value']);ids.update(s['id'] for s in row['value']['sources'])

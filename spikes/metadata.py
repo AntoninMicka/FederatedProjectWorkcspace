@@ -485,9 +485,9 @@ class _SnapshotMetadataCache:
         self._store(('reporting', None, None, data), value)
 
 
-def validate_snapshot(files):
+def validate_snapshot(files, *, results=None):
     """Validate the complete projection; never trust a previous request's result."""
-    return _validate_snapshot(files)
+    return _validate_snapshot(files, results=results)
 
 
 def _subject(kind, subject, call):
@@ -498,7 +498,7 @@ def _subject(kind, subject, call):
         raise UnsupportedVersion(kind, exc.found, exc.supported, subject=subject) from None
 
 
-def _validate_snapshot(files, *, metadata_cache=None):
+def _validate_snapshot(files, *, metadata_cache=None, results=None):
     """Validate artifact/registry projection only; project/node configuration is separate."""
     require(len(files) <= 10000 and sum(len(v) for v in files.values()) <= MAX_SNAPSHOT,
             f'Snapshot exceeds limits ({MAX_SNAPSHOT // (1024 * 1024)} MiB or 10000 files)')
@@ -564,7 +564,10 @@ def _validate_snapshot(files, *, metadata_cache=None):
     from spikes.task_record_schema import records as task_records
     task_records(files, entities)
     from spikes.publication_schema import records as publication_records
-    publication_records(files, entities)
+    publications = publication_records(files, entities)
+    if results is not None:
+        # Validation already parsed these exact bytes; a reader need not repeat it.
+        results['publication'] = publications
     return entities
 
 
