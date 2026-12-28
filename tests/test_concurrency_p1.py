@@ -20,6 +20,10 @@ from spikes.request_ownership import ProjectBusy, bounded_project_requests
 from tests import test_project_http_ownership as ownership
 
 
+from tests.fixtures import short_owner_wait
+setUpModule, tearDownModule = short_owner_wait()
+
+
 class HTTPP1Tests(unittest.TestCase):
     post = ownership.ProjectHTTPOwnershipTests.post
 

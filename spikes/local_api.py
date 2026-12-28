@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import ssl
 from socketserver import ThreadingMixIn, UnixStreamServer
 import stat
 import struct
@@ -22,8 +23,8 @@ import time
 from spikes.http_request_budget import RequestReadTimeout, request_reader
 from spikes.http_ingress import HeaderAdmission
 from spikes.backend_availability import BackendAvailability
-from spikes.http_admission_policy import LANES, ROUTE_LANES, PROJECT_ROUTES, PROJECT_READ_ROUTES, RESERVED_ROUTES, ACTION_LANES, DIAGNOSTIC_ACTIONS, STREAM_ROUTES, SERVICE_ROUTES, request_lane
-from spikes.request_ownership import BoundedWaitingLane, ConcurrentReadLane, ProjectLanes, ProjectBusy, bounded_project_requests
+from spikes.http_admission_policy import LANES, ROUTE_LANES, PROJECT_ROUTES, PROJECT_READ_ROUTES, PEER_ROUTES, EXECUTION_LANES, RESERVED_ROUTES, ACTION_LANES, DIAGNOSTIC_ACTIONS, STREAM_ROUTES, SERVICE_ROUTES, request_lane
+from spikes.request_ownership import BoundedWaitingLane, OwnerLane, ProjectLanes, ProjectBusy, bounded_project_requests
 
 from spikes import bridge_protocol
 from spikes.metadata import parse_json, UnsupportedVersion, ValidationError, version_error_scope
@@ -51,6 +52,15 @@ def _accepts_project_gzip(headers):
 MAX_BODY = 4096
 MAX_HTTP_WORKERS = 4
 REQUEST_LANE_TIMEOUT = 2
+# AUDIT-B9-T3: an ordinary operation outlasts 100 ms, so a colliding request
+# waits for its owner. While it waits it holds no worker capacity; these two
+# limits bound the parked threads and the total time before a typed refusal.
+OWNER_WAIT_TIMEOUT = 20
+MAX_WAITING_REQUESTS = 16
+# AUDIT-B10: long runs and authenticated peers use capacity of their own. Local
+# requests and other nodes therefore cannot push each other out of the pool.
+MAX_EXECUTIONS = 6
+MAX_PEER_REQUESTS = 3
 SHUTDOWN_GRACE_SECONDS = 225
 
 
@@ -81,21 +91,29 @@ class BoundedHTTPServer(ThreadingMixIn, HTTPServer):
         self._worker_slots = threading.BoundedSemaphore(max_workers + int(reserve_ui))
         self._ordinary_worker_slots = threading.BoundedSemaphore(max_workers)
         for name in LANES:
-            setattr(self, name + '_lane', threading.Lock())
+            setattr(self, name + '_lane', OwnerLane())
         # One queued IDE operation absorbs ordinary cross-client overlap.
         # Never let multiple waiting requests consume the entire worker pool.
         self.ide_queue_lane = BoundedWaitingLane()
         # Discovery only reads committed snapshots and native shared checkpoints.
         # Keep one ordinary worker available even in a minimum-size pool.
-        self.ide_status_lane = ConcurrentReadLane(max_workers - 1)
-        self.project_read_lane = ConcurrentReadLane(max_workers - 1)
+        self.ide_status_lane = OwnerLane(max_workers - 1)
+        self.project_read_lane = OwnerLane(max_workers - 1)
+        # Publication views read committed snapshots and stored receipts.
+        self.publication_read_lane = OwnerLane(max_workers - 1)
         # Queue status takes only shared queue/journal locks (AUDIT-B2-T1).
-        self.task_queue_status_lane = ConcurrentReadLane(max_workers - 1)
+        self.task_queue_status_lane = OwnerLane(max_workers - 1)
         # RSS view reads a short cache snapshot, never the network (AUDIT-B2-T2).
-        self.rss_view_lane = ConcurrentReadLane(max_workers - 1)
+        self.rss_view_lane = OwnerLane(max_workers - 1)
         self.backend_availability = BackendAvailability()
         self.project_lanes = ProjectLanes()
         self.request_lane_timeout = lane_timeout
+        # An explicit lane timeout bounds the owner queue as well.
+        self.owner_wait_timeout = (OWNER_WAIT_TIMEOUT if lane_timeout == REQUEST_LANE_TIMEOUT
+                                   else lane_timeout)
+        self._waiting_requests = 0
+        self.execution_slots = threading.BoundedSemaphore(MAX_EXECUTIONS)
+        self.peer_slots = threading.BoundedSemaphore(MAX_PEER_REQUESTS)
         self.shutdown_timeout = shutdown_timeout
         self.shutdown_clean = None
         self._worker_condition = threading.Condition()
@@ -175,9 +193,83 @@ class BoundedHTTPServer(ThreadingMixIn, HTTPServer):
                 self._active_requests.discard(request)
                 item = self._request_details.pop(request, {})
                 self._worker_condition.notify_all()
-            self._worker_slots.release()
-            if item.get('ordinary'):
-                self._ordinary_worker_slots.release()
+            # A parked request already returned its capacity.
+            if item.get('capacity', True):
+                self._release_worker(item.get('ordinary'))
+
+    def _release_worker(self, ordinary):
+        self._worker_slots.release()
+        if ordinary:
+            self._ordinary_worker_slots.release()
+
+    def _acquire_worker(self, ordinary, deadline):
+        def take(slots):
+            return slots.acquire(timeout=max(0, deadline - time.monotonic()))
+        if ordinary and not take(self._ordinary_worker_slots):
+            return False
+        if take(self._worker_slots):
+            return True
+        if ordinary:
+            self._ordinary_worker_slots.release()
+        return False
+
+    def wait_for_owner(self, request, lane, seconds, *, post_slots=None, abandoned=None):
+        """Queue for a busy owner without occupying HTTP worker capacity.
+
+        Returns (acquired, post slot still held). Nothing ran yet, so a refusal
+        is always "not started".
+        """
+        deadline = time.monotonic() + seconds
+        with self._worker_condition:
+            item = self._request_details.get(request)
+            if item is None or self._waiting_requests >= MAX_WAITING_REQUESTS:
+                return False, post_slots is not None
+            self._waiting_requests += 1
+            item['capacity'] = False
+            ordinary = item['ordinary']
+        self._release_worker(ordinary)
+        if post_slots is not None:
+            post_slots.release()
+        granted = running = False
+        try:
+            granted = lane.acquire(timeout=seconds, abandoned=abandoned)
+            running = granted and self._acquire_worker(ordinary, deadline)
+            if running:
+                with self._worker_condition:
+                    item['capacity'] = True
+                if post_slots is not None and not post_slots.acquire(
+                        timeout=max(0, deadline - time.monotonic())):
+                    running = False
+                    post_slots = None
+            else:
+                post_slots = None
+            return running, post_slots is not None
+        finally:
+            if granted and not running:
+                lane.release()
+            with self._worker_condition:
+                self._waiting_requests -= 1
+
+    @contextmanager
+    def separate_capacity(self, handler, slots, resource):
+        """Exchange the HTTP worker of a request for another bounded capacity.
+
+        The thread stays the same; only the limit it counts against changes.
+        """
+        if not slots.acquire(blocking=False):
+            raise ProjectBusy('Separate request capacity is exhausted',
+                              outcome='not-started', resource=resource)
+        try:
+            with self._worker_condition:
+                item = self._request_details.get(handler.request)
+                moved = item is not None and item.get('capacity', True)
+                if moved: item['capacity'] = False
+            if moved: self._release_worker(item['ordinary'])
+            if getattr(handler, '_post_slot', False):
+                handler._post_slot = False; self.post_slots.release()
+            yield
+        finally:
+            slots.release()
 
     def active_worker_count(self):
         with self._worker_condition:
@@ -189,12 +281,19 @@ class BoundedHTTPServer(ThreadingMixIn, HTTPServer):
                        'operation': item.get('operation', 'unclassified'),
                        **({'action': item['action']} if 'action' in item else {}),
                        **({'project_id': item['project_id']} if 'project_id' in item else {}),
+                       **({'operation_id': item['operation_id']} if 'operation_id' in item else {}),
+                       **({'waiting_for': item['waiting_for']} if item['stage'] == 'waiting'
+                          and 'waiting_for' in item else {}),
+                       **({'waited_ms': item['waited_ms']} if 'waited_ms' in item else {}),
+                       **({'held_ms': round((time.monotonic() - item['owned']) * 1000)}
+                          if 'owned' in item else {}),
                        'elapsed_ms': round((time.monotonic() - item['started']) * 1000)}
                       for item in self._request_details.values()]
             rejected = self._admission_rejections
         return {'active_workers': self.active_worker_count(),
                 'pending_headers': self.header_admission.count(),
                 'worker_limit': self.worker_limit,
+                'waiting_requests': self._waiting_requests,
                 'admission_rejections': rejected,
                 'requests': active,
                 'ui_capacity_reserved': self.post_slots is not None,
@@ -211,6 +310,20 @@ class BoundedHTTPServer(ThreadingMixIn, HTTPServer):
                 if project_id is not None:
                     item['project_id'] = project_id
 
+    def describe_ownership(self, request, *, waiting_for=None, waited=None):
+        """Who a request waits for, or since when it owns its lane."""
+        with self._worker_condition:
+            item = self._request_details.get(request)
+            if item is None: return
+            if waiting_for is not None: item['waiting_for'] = waiting_for
+            if waited is not None:
+                item['waited_ms'] = round(waited * 1000); item['owned'] = time.monotonic()
+
+    def describe_request_operation(self, request, operation_id):
+        with self._worker_condition:
+            item = self._request_details.get(request)
+            if item is not None: item['operation_id'] = operation_id
+
     def describe_request_action(self, request, path, body):
         action = body.get('action') if isinstance(body, dict) else None
         if not isinstance(action, str) or action not in DIAGNOSTIC_ACTIONS.get(path, ()):
@@ -223,12 +336,18 @@ class BoundedHTTPServer(ThreadingMixIn, HTTPServer):
     def shutdown(self):
         with self._worker_condition:
             self._admission_open = False
-        self.ide_queue_lane.close()
+        self._close_queues()
         self.header_admission.close()
         return super().shutdown()
 
+    def _close_queues(self):
+        """Refuse every request that only waits; running owners finish."""
+        for name in LANES:
+            getattr(self, name + '_lane').close()
+        self.project_lanes.close()
+
     def server_close(self):
-        self.ide_queue_lane.close()
+        self._close_queues()
         ingress_clean = self.header_admission.close()
         monitoring=getattr(self,'monitoring',None)
         monitoring_clean=monitoring.close() if monitoring else True
@@ -247,6 +366,8 @@ class BoundedHTTPServer(ThreadingMixIn, HTTPServer):
         # Read-only state answers hold nothing to recover; still wait so no
         # job thread outlives the server that owns its administration.
         jobs_clean = STATE_JOBS.drain(deadline - time.monotonic()) and jobs_clean
+        from spikes.publication_jobs import JOBS as PUBLICATION_JOBS
+        jobs_clean = PUBLICATION_JOBS.drain(deadline - time.monotonic()) and jobs_clean
         self.shutdown_clean = (clean and probe_clean and monitoring_clean and ingress_clean
                                and jobs_clean)
         if not clean:
@@ -355,6 +476,56 @@ class Handler(BaseHTTPRequestHandler):
         self.server.counter += 1
         self.reply(200, {'value': self.server.counter})
 
+    def _client_left(self):
+        """True when the client closed its connection; nothing was dispatched.
+
+        A queued request whose sender gave up must not run later. HTTP/1.0
+        sends nothing after the body, so on TLS any further bytes are a close.
+        """
+        import select
+        connection = self.connection
+        connection = getattr(connection, 'transport', connection)
+        try:
+            if not select.select([connection], [], [], 0)[0]:
+                return False
+            if isinstance(connection, ssl.SSLSocket):
+                return True
+            return connection.recv(1, socket.MSG_PEEK) == b''
+        except (OSError, ValueError):
+            return True
+
+    def _acquire_owner(self, lane, lane_name):
+        """Take a lane; an audited application route may queue without a worker."""
+        server = self.server
+        queueable = (hasattr(server, 'wait_for_owner') and isinstance(lane, OwnerLane)
+                     and self.command == 'POST' and self.path in ROUTE_LANES
+                     and self.path not in PEER_ROUTES)
+        started = time.monotonic()
+        if not queueable:
+            # The IDE lane has a single waiting slot. Other unaudited domains and
+            # peers retain short admission waits and cannot park the HTTP pool.
+            timeout = getattr(server, 'request_lane_timeout', REQUEST_LANE_TIMEOUT)
+            if getattr(server, 'post_slots', None) is not None and lane_name != 'ide_queue_lane':
+                timeout = min(0.1, timeout)
+            acquired = lane.acquire(timeout=timeout)
+        else:
+            acquired = lane.acquire(blocking=False)
+            if not acquired:
+                server.describe_ownership(self.request, waiting_for=lane_name)
+                held = server.post_slots if getattr(self, '_post_slot', False) else None
+                acquired, self._post_slot = server.wait_for_owner(
+                    self.request, lane, server.owner_wait_timeout,
+                    post_slots=held, abandoned=self._client_left)
+                if acquired and self._client_left():
+                    lane.release(); acquired = False
+        if acquired and hasattr(server, 'describe_ownership'):
+            server.describe_ownership(self.request, waited=time.monotonic() - started)
+        if not acquired:
+            logging.getLogger(__name__).warning('http_request_busy lane=%s requests=%s',
+                lane_name, (server.http_diagnostics()['requests']
+                    if hasattr(server, 'http_diagnostics') else []))
+        return acquired
+
     def _in_request_lane(self, operation, *, lane_name='application_lane', typed_busy=False):
         lane = getattr(self.server, lane_name, None)
         if lane is None:
@@ -367,46 +538,45 @@ class Handler(BaseHTTPRequestHandler):
         operation_name = self.path if self.path in self.post_paths or self.path in ROUTE_LANES else 'unclassified'
         kind = 'content-sync' if self.path == '/v1/federation/content-sync' else lane_name
         describe(self.request, kind, 'waiting', operation_name)
-        # Only the IDE lane has a single waiting slot. Other domains retain
-        # short admission waits so they cannot park the whole HTTP pool.
-        timeout = self.server.request_lane_timeout
-        if getattr(self.server, 'post_slots', None) is not None and lane_name != 'ide_queue_lane':
-            timeout = min(0.1, timeout)
-        acquired = lane.acquire(timeout=timeout)
-        if not acquired:
-            logging.getLogger(__name__).warning('http_request_busy lane=%s requests=%s',
-                lane_name, (self.server.http_diagnostics()['requests']
-                    if hasattr(self.server, 'http_diagnostics') else []))
+        if not self._acquire_owner(lane, lane_name):
             if typed_busy:
                 raise ProjectBusy('HTTP operation owner is busy', outcome='not-started')
-            return self.reply(503, SERVER_BUSY)
+            return self.reply(503, dict(SERVER_BUSY, outcome='not-started'))
         try:
             describe(self.request, kind, 'processing')
+            if (lane_name.removesuffix('_lane') in EXECUTION_LANES
+                    and hasattr(self.server, 'separate_capacity')):
+                with self.server.separate_capacity(self, self.server.execution_slots, 'execution-capacity'):
+                    return operation()
             return operation()
         finally:
             lane.release()
 
     def do_POST(self):
         slots = getattr(self.server, 'post_slots', None)
-        if self.path in RESERVED_ROUTES:
+        if self.path in RESERVED_ROUTES or self.path in PEER_ROUTES:
             slots = None
         if slots is not None and not slots.acquire(blocking=False):
             logging.getLogger(__name__).warning('http_request_busy reason=ui_worker_reserved')
             return self.reply(503, SERVER_BUSY)
+        self._post_slot = slots is not None
         try:
             return self._admitted_POST()
         finally:
-            if slots is not None:
+            if self._post_slot:
                 slots.release()
 
     def _admitted_POST(self):
         with bounded_project_requests():
             try:
-                if (self.path in PROJECT_ROUTES or self.path in ACTION_LANES
-                        or self.path in STREAM_ROUTES or self.path in SERVICE_ROUTES):
+                if self.path not in PEER_ROUTES:
+                    # AUDIT-B9-T1: a lane is taken after authentication and the
+                    # complete body, so a slow sender never blocks an owner.
                     return self._do_POST()
-                return self._in_request_lane(
-                    self._do_POST, lane_name=request_lane(self.path))
+                if not hasattr(self.server, 'separate_capacity'):
+                    return self._in_request_lane(self._do_POST, lane_name=request_lane(self.path))
+                with self.server.separate_capacity(self, self.server.peer_slots, 'incoming-capacity'):
+                    return self._in_request_lane(self._do_POST, lane_name=request_lane(self.path))
             except RequestReadTimeout:
                 return self.reply(503, {'error': 'request read timeout',
                     'outcome': 'not-started', 'retry': 'same-operation'})
@@ -438,11 +608,19 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.describe_request(self.request, request_lane(self.path, request), 'waiting', self.path, pid)
             except (ValueError, AttributeError):
                 pass
-        if self.path in ACTION_LANES or self.path in STREAM_ROUTES or self.path in SERVICE_ROUTES:
+        operation_id = request.get('operation_id') if isinstance(request, dict) else None
+        if isinstance(operation_id, str) and hasattr(self.server, 'describe_request_operation'):
+            from uuid import UUID
+            try:
+                if str(UUID(operation_id)) == operation_id:
+                    self.server.describe_request_operation(self.request, operation_id)
+            except ValueError:
+                pass
+        if self.path in PEER_ROUTES:
+            return self.dispatch(request)  # already inside its protocol lane
+        if self.path not in PROJECT_ROUTES:
             return self._in_request_lane(lambda: self.dispatch(request),
                 lane_name=request_lane(self.path, request), typed_busy=self.path in SERVICE_ROUTES)
-        if self.path not in PROJECT_ROUTES:
-            return self.dispatch(request)
         from uuid import UUID
         field = PROJECT_ROUTES[self.path]
         scope = request.get(field) if field and isinstance(request, dict) else request
@@ -461,9 +639,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._in_request_lane(lambda: self.dispatch(request),
                 lane_name='project_read_lane', typed_busy=True)
         describe(self.request, 'project', 'waiting', self.path, project_id)
-        with lanes.acquire(project_id, min(0.1, self.server.request_lane_timeout)):
-            describe(self.request, 'project', 'processing', self.path, project_id)
-            return self.dispatch(request)
+        with lanes.lane(project_id) as lane:
+            if not self._acquire_owner(lane, 'project'):
+                raise ProjectBusy('Project HTTP owner is busy', outcome='not-started',
+                                  resource='project-admission')
+            try:
+                describe(self.request, 'project', 'processing', self.path, project_id)
+                return self.dispatch(request)
+            finally:
+                lane.release()
 
     def _do_POST(self):
         authority = self.request_authority()

@@ -146,6 +146,9 @@ class WebHandler(NodeManagementRoutes, DesktopHandler):
         from spikes.federation_sync import PATH as SYNC_PATH, reply as reply_sync
         if self.path == SYNC_PATH:
             return reply_sync(self)
+        from spikes.content_parts import PATH as PART_PATH, reply as reply_part
+        if self.path == PART_PATH:
+            return reply_part(self)
         return super()._do_POST()
 
     # Media and workflow runs belong to the authenticated account; local-only

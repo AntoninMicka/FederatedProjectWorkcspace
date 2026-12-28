@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: MPL-2.0
 """One user confirmation, native build/approval and durable provider dispatch."""
 import json
-from spikes.metadata import require, uuid
+from spikes.metadata import ValidationError, require, uuid
 from spikes.configuration import parse_node, read_config
 from spikes.project_publication import identifier,now
 from spikes.publication_cloudflare import PublicationDeployment,CloudflareUnknown
 from spikes.publication_migration import PublicationMigration
 from spikes import publication_release as releases
+from spikes.request_ownership import ProjectBusy, bounded_project_requests
 
 
 class PublicationWorkflow:
@@ -85,7 +86,7 @@ class PublicationWorkflow:
         return PublicationDeployment(self.cms.state_dir, lambda:self._status_release(intent) if observing else self._release(intent, approved=approved),
             self.cms.deployment.transport, checkpoint=self.service.checkpoint, plan_context=context)
 
-    def pending(self, request):
+    def _unfinished(self, request):
         require(set(request) == {'project_id','site_set_id'}, 'Invalid publication pending scope')
         self.service._admin(); self.service._authorize(request['project_id'],manage=True)
         root=self.cms._root()/'publication-workflows'
@@ -94,11 +95,40 @@ class PublicationWorkflow:
             for path in sorted(root.glob('*/intent.json')):
                 intent=json.loads(releases.read_file(path))
                 if intent.get('confirmed') and not intent.get('receipt') and not intent.get('abandoned') and all(
-                        intent['request'][k]==request[k] for k in ('project_id','site_set_id')):
+                        intent['request'][k]==request[k] for k in ('project_id','site_set_id')) and not (
+                        self.cms.deployment.cancelled(intent['request']['operation_id'])):
                     require(intent['actor_id']==self.service.user_id, 'Another administrator has an unfinished publication')
                     return dict(attempt=dict(**request,operation_id=intent['request']['operation_id'],
                         preview_sha256=intent['preview']['preview_sha256'],approved=True))
         return dict(attempt=None)
+
+    def pending(self, request):
+        """The confirmed attempt, or else a preparation whose answer was lost."""
+        found=self._unfinished(request)
+        return dict(found,preparation=None if found['attempt'] else self._preparation(request))
+
+    def _preparation(self, request):
+        """Newest unconfirmed preparation that still matches the project.
+
+        Finding it grants nothing: the caller repeats the stored request to get
+        the same preview and the user must still confirm that exact plan.
+        """
+        root=self.cms._root()/'publication-workflows'
+        if not root.exists():return None
+        head=self.service._snapshot(request['project_id'])[1]
+        for path in sorted(root.glob('*/intent.json'),key=lambda item:item.stat().st_mtime_ns,reverse=True):
+            intent=json.loads(releases.read_file(path))
+            if intent['actor_id']!=self.service.user_id or not all(
+                    intent['request'][k]==request[k] for k in ('project_id','site_set_id')):continue
+            if any(intent.get(k) for k in ('confirmed','receipt','abandoned')) or self.cms.deployment.cancelled(
+                    intent['request']['operation_id']):return None
+            preview=intent.get('preview')
+            try:current=(preview or intent['request'])['expected_head']==head and self._source()==intent['source']
+            except (OSError,ValueError):current=False
+            if not current:return None
+            return dict(request=intent['request'],state='awaiting-confirmation' if preview else 'preparing',
+                        preview_sha256=preview['preview_sha256'] if preview else None)
+        return None
 
     def _baseline(self, binding, provider):
         tag=provider.get('release_sha256')
@@ -146,7 +176,7 @@ class PublicationWorkflow:
                         'Publication operation belongs to another request')
                 if 'preview' in intent: return intent['preview']
             else:
-                pending=self.pending({k:request[k] for k in ('project_id','site_set_id')})
+                pending=self._unfinished({k:request[k] for k in ('project_id','site_set_id')})
                 require(not pending['attempt'], 'Resume the unfinished publication before starting another')
                 require(self.service._snapshot(request['project_id'])[1] == request['expected_head'],
                         'Project changed before publication')
@@ -215,22 +245,55 @@ class PublicationWorkflow:
         require(set(request) == {'project_id','site_set_id','operation_id','preview_sha256','approved'}
                 and request['approved'] is True, 'Invalid publication status')
         self._allowed(request)
-        with self.migration._lock():
-            directory = self._directory(request['operation_id'])
-            intent = json.loads(releases.read_file(directory/'intent.json'))
-            require(intent['actor_id'] == self.service.user_id and
-                    all(intent['request'][k] == request[k] for k in ('project_id','site_set_id','operation_id'))
-                    and intent['preview']['preview_sha256'] == request['preview_sha256'], 'Publication status scope changed')
-            if intent.get('receipt'): return intent['receipt']
-            provider = self._provider(intent,observing=True)
+        directory = self._directory(request['operation_id'])
+        # The intent is replaced atomically, so reading it needs no lock: status
+        # must stay available while a confirmation waits for the provider.
+        intent = json.loads(releases.read_file(directory/'intent.json'))
+        require(intent['actor_id'] == self.service.user_id and
+                all(intent['request'][k] == request[k] for k in ('project_id','site_set_id','operation_id'))
+                and intent['preview']['preview_sha256'] == request['preview_sha256'], 'Publication status scope changed')
+        if intent.get('receipt'): return intent['receipt']
+        provider = self._provider(intent,observing=True)
+        state, receipt = self._recorded(provider, request['operation_id'])
+        if state in {'dispatching','unknown'} and self._writer_free(provider):
             provider.status()  # Read-only reconciliation; never redispatch an unknown mutation.
-            with provider._database() as db:
-                row = db.execute('SELECT state,receipt_json FROM operations WHERE operation_id=?',
-                                 (request['operation_id'],)).fetchone()
-            if row and row[0] in {'completed','closed-unverified'}:
-                intent['receipt'] = json.loads(row[1]); self._save(directory,intent)
-                return intent['receipt']
-            return dict(state=row[0] if row else 'prepared',operation_id=request['operation_id'])
+            state, receipt = self._recorded(provider, request['operation_id'])
+        if state in {'completed','closed-unverified'}:
+            self._record(directory, receipt=receipt)
+            return receipt
+        return dict(state=state,operation_id=request['operation_id'])
+
+    @staticmethod
+    def _recorded(provider, operation_id):
+        """Last durable phase of one operation, without any wait for its owner."""
+        with provider._database() as db:
+            row = db.execute('SELECT state,receipt_json FROM operations WHERE operation_id=?',
+                             (operation_id,)).fetchone()
+        if row: return row[0], json.loads(row[1]) if row[1] else None
+        return 'abandoned' if provider.cancelled(operation_id) else 'prepared', None
+
+    @staticmethod
+    def _writer_free(provider):
+        """A busy writer is a running dispatch; it records its own outcome."""
+        try:
+            with bounded_project_requests(), provider._writer(): return True
+        except ProjectBusy: return False
+
+    def _record(self, directory, **fields):
+        """Copy an outcome already durable in SQLite into the intent if it is free.
+
+        Losing this copy is harmless: every reader consults the operation row.
+        """
+        try:
+            with bounded_project_requests(), self.migration._lock():
+                intent = json.loads(releases.read_file(directory/'intent.json'))
+                intent.update(fields); self._save(directory,intent)
+        except ProjectBusy: pass
+
+    def _not_cancelled(self, directory, intent):
+        if self.cms.deployment.cancelled(intent['request']['operation_id']):
+            intent['abandoned']=True; self._save(directory,intent)
+        require(not intent.get('abandoned'), 'Publication was cancelled before dispatch')
 
     def close_preview(self,request):
         return self._close_unknown(request,confirm=False)
@@ -302,23 +365,18 @@ class PublicationWorkflow:
         require(set(request)=={'project_id','site_set_id','operation_id','preview_sha256','approved'}
                 and request['approved'] is True, 'Invalid publication cancellation')
         self._allowed(request)
-        with self.migration._lock():
-            directory=self._directory(request['operation_id'])
-            intent=json.loads(releases.read_file(directory/'intent.json'))
-            require(intent['actor_id']==self.service.user_id and all(intent['request'][k]==request[k]
-                for k in ('project_id','site_set_id','operation_id')) and
-                intent['preview']['preview_sha256']==request['preview_sha256'], 'Publication cancellation scope changed')
-            require(not intent.get('receipt'), 'Completed publication cannot be cancelled')
-            provider=self._provider(intent)
-            with provider._writer():
-                with provider._database() as db:
-                    row=db.execute('SELECT state FROM operations WHERE operation_id=?',(request['operation_id'],)).fetchone()
-                    require(not row or row[0] in {'prepared','abandoned'}, 'Dispatched publication requires reconciliation')
-                    if row and row[0]=='prepared':
-                        db.execute("UPDATE operations SET state='abandoned' WHERE operation_id=? AND state='prepared'",
-                                   (request['operation_id'],)); db.commit()
-                intent['abandoned']=True;self._save(directory,intent)
-            return dict(state='abandoned',dispatched=False,local_approval_and_authority='preserved')
+        directory=self._directory(request['operation_id'])
+        intent=json.loads(releases.read_file(directory/'intent.json'))
+        require(intent['actor_id']==self.service.user_id and all(intent['request'][k]==request[k]
+            for k in ('project_id','site_set_id','operation_id')) and
+            intent['preview']['preview_sha256']==request['preview_sha256'], 'Publication cancellation scope changed')
+        require(not intent.get('receipt'), 'Completed publication cannot be cancelled')
+        # The decision is one SQLite transition against the dispatch claim. A
+        # confirmation waiting for the provider therefore cannot delay it.
+        self._provider(intent).request_cancel(request['operation_id'],self.service.user_id)
+        self.service.checkpoint('publication-cancel-recorded')
+        self._record(directory,abandoned=True)
+        return dict(state='abandoned',dispatched=False,local_approval_and_authority='preserved')
 
     def confirm(self, request):
         require(set(request) == {'project_id','site_set_id','operation_id','preview_sha256','approved'}
@@ -332,12 +390,13 @@ class PublicationWorkflow:
                     'Publication confirmation scope changed')
             require(intent.get('preview',{}).get('preview_sha256') == request['preview_sha256'], 'Publication confirmation changed')
             if intent.get('receipt'): return intent['receipt']
-            require(not intent.get('abandoned'), 'Publication was cancelled before dispatch')
+            self._not_cancelled(directory,intent)
             require('publication_scope' in intent['generate'], 'Legacy publication preparation must be renewed')
             if not intent.get('confirmed'):
                 require(self._source() == intent['source'], 'Publication target changed; prepare again')
                 require(self._provider(intent).preview({})['preview_sha256'] == intent['provider']['preview_sha256'],
                         'Cloudflare changed; prepare publication again')
+                self._not_cancelled(directory,intent)
                 intent['confirmed'] = True; self._save(directory,intent)
             self._release(intent)
             if 'approval' not in intent:
@@ -348,9 +407,14 @@ class PublicationWorkflow:
                 self._save(directory,intent)
             self.service.approve(intent['approval'])
             self.service.checkpoint('publication-workflow-approved')
+            self._not_cancelled(directory,intent)
             self._activate(directory,intent)
-            result = self._provider(intent,approved=True).deploy(dict(operation_id=request['operation_id'],
-                preview_sha256=intent['provider']['preview_sha256'],approved=True))
+            try:
+                result = self._provider(intent,approved=True).deploy(dict(operation_id=request['operation_id'],
+                    preview_sha256=intent['provider']['preview_sha256'],approved=True))
+            except ValidationError:
+                self._not_cancelled(directory,intent)
+                raise
             intent['receipt'] = result; self._save(directory,intent)
             return result
 
@@ -360,6 +424,9 @@ def publication_error(error):
     if isinstance(error,AnalyticsConnectionError):
         return dict(diagnostic='analytics-connection-unavailable',error='Připojení měření se neuložilo. Ověřte D1 database ID, schéma návštěvnosti a oprávnění tokenu D1 Read.')
     messages={
+        'Publication cleanup needs the live release identity':('cleanup-live-unknown','Nelze ověřit, které vydání je na webu. Nic nebylo odstraněno; ověřte připojení Cloudflare.'),
+        'Publication cleanup preview changed; review it again':('cleanup-stale','Seznam vydání se mezitím změnil. Nic nebylo odstraněno; zkontrolujte jej znovu.'),
+        'Publication was cancelled before dispatch':('publication-cancelled','Publikování bylo zrušeno před odesláním. Web se nezměnil.'),
         'Page address collides with another page or root presentation':('page-address-collision','Adresu už používá jiná stránka nebo úvodní prezentace domény. Zvolte jinou cestu nebo doménu.'),
         'Duplicate page address':('page-address-duplicate','Stejná adresa je uvedená vícekrát. Hlavní adresu neopakujte mezi přesměrováními.'),
         'Invalid page address hostname':('page-hostname-invalid','Zadejte platnou doménu malými písmeny, bez https://, portu a cesty.'),

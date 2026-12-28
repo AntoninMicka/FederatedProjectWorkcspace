@@ -37,34 +37,39 @@ JOB_STATES = ('running', 'finished', 'failed')
 
 
 class _Job:
-    def __init__(self, key, digest, target, phase_source):
+    def __init__(self, key, digest, target, phase_source, describe_error, name):
         self.key, self.digest, self.phase_source = key, digest, phase_source
+        self.describe_error = describe_error
         self.started = time.monotonic()
         self.done = threading.Event()
         self.finished_at = None
         self.result = None      # raw response body on success
         self.error = None       # terminal error frame on failure
         self.thread = threading.Thread(target=self._run, args=(target,),
-                                       name='content-receive-job', daemon=True)
+                                       name=name, daemon=True)
 
     def _run(self, target):
         try:
             self.result = target()
         except BaseException as exc:  # noqa: BLE001 - the frame never carries exception text
-            self.error = error_frame(exc)
+            self.error = self.describe_error(exc)
         finally:
             self.finished_at = time.monotonic()
             self.done.set()
 
+    def elapsed_ms(self):
+        return round((time.monotonic() - self.started) * 1000)
+
     def heartbeat(self):
         return {'type': 'heartbeat', 'peer_phase': safe_peer_phase(self.phase_source()),
-                'elapsed_ms': round((time.monotonic() - self.started) * 1000)}
+                'elapsed_ms': self.elapsed_ms()}
 
 
 class ReceiveJobs:
     """At most one running receive per node; finished jobs expire after FINISHED_TTL."""
 
-    def __init__(self):
+    def __init__(self, *, describe_error=None, name='content-receive-job'):
+        self._describe_error, self._name = describe_error or (lambda exc: error_frame(exc)), name
         self._lock = threading.Lock()
         self._jobs = {}
 
@@ -90,10 +95,16 @@ class ReceiveJobs:
                    for other in self._jobs.values()):
                 from spikes.federation_sync import SyncBusy
                 raise SyncBusy('Content receiver is busy', resource='incoming-capacity')
-            job = _Job(key, digest, target, phase_source)
+            job = _Job(key, digest, target, phase_source, self._describe_error, self._name)
             self._jobs[key] = job
             job.thread.start()
             return job
+
+    def find(self, node, operation_id):
+        """Observe a known job; never starts one."""
+        with self._lock:
+            self._expire()
+            return self._jobs.get((str(node), operation_id))
 
     def _expire(self):
         now = time.monotonic()
@@ -136,7 +147,9 @@ def error_frame(exc):
     if isinstance(exc, SyncConflict):
         return {'type': 'error', 'status': 409,
                 'error': 'Content sync requires a conflict decision'}
-    return {'type': 'error', 'status': 422, 'error': 'Content sync request rejected'}
+    from spikes.sync_refusal import refusal_fields
+    return {'type': 'error', 'status': 422, 'error': 'Content sync request rejected',
+            **refusal_fields(exc)}
 
 
 def frame(value):

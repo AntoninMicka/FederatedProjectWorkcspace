@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Antonín Mička
 # SPDX-License-Identifier: MPL-2.0
 """Cloudflare Workers deployment adapter for one host-routed publication portal."""
-from spikes.request_ownership import bounded_flock
+from spikes.request_ownership import ProjectBusy, bounded_flock, bounded_project_requests
 import base64
 from contextlib import contextmanager
 from datetime import date
@@ -344,6 +344,7 @@ class PublicationDeployment:
                    'operation_id TEXT PRIMARY KEY, request_sha256 TEXT NOT NULL, '
                    'request_json TEXT NOT NULL, state TEXT NOT NULL, receipt_json TEXT, error TEXT)')
         db.execute('CREATE TABLE IF NOT EXISTS domain_operations (operation_id TEXT PRIMARY KEY, request_json TEXT NOT NULL, state TEXT NOT NULL, receipt_json TEXT)')
+        db.execute('CREATE TABLE IF NOT EXISTS cancellations (operation_id TEXT PRIMARY KEY, receipt_json TEXT NOT NULL)')
         db.commit()
         return db
 
@@ -443,11 +444,20 @@ class PublicationDeployment:
                 'domains': [{'hostname': hostname, 'content': state,
                              'custom_domain': 'unmanaged'} for hostname in hostnames]}
 
-    def _reconcile(self, provider):
+    def _unsettled(self):
+        with self._database() as db:
+            return frozenset(row[0] for row in db.execute(
+                "SELECT operation_id FROM operations WHERE state IN ('dispatching','unknown')"))
+
+    def _reconcile(self, provider, *, observed=None):
+        """Caller owns the writer. ``observed`` limits the effect to operations
+        already dispatched before the provider was read."""
         with self._database() as db:
             rows = db.execute("SELECT operation_id,request_json FROM operations "
                               "WHERE state IN ('dispatching','unknown') ORDER BY rowid").fetchall()
             for operation_id, raw in rows:
+                if observed is not None and operation_id not in observed:
+                    continue
                 request = json.loads(raw)
                 if provider.get('release_sha256') == request['release_sha256']:
                     receipt = {'operation_id': operation_id, 'state': 'completed',
@@ -471,24 +481,21 @@ class PublicationDeployment:
 
     def connection_status(self):
         """Read provider connectivity without consulting any local release or renderer."""
-        with self._writer():
-            try:
-                binding=self._binding()
-            except FileNotFoundError:
-                return dict(configured=False,state='unconfigured',binding=None,message='Cloudflare připojení zatím není nastavené.')
-            public={key:binding[key] for key in ('portal_id','provider','account_id','worker_name')}
-            try:
-                provider=self.transport.status(binding,self._credential(binding))
-                return dict(configured=True,state='connected' if provider['exists'] else 'missing',binding=public,
-                    provider=provider,message='Připojení ke Cloudflare funguje.' if provider['exists'] else 'Cloudflare je dostupný; zadaný Worker nebyl nalezen.')
-            except (CloudflareUnavailable,ValueError,OSError,sqlite3.Error):
-                return dict(configured=True,state='unavailable',binding=public,message='Připojení ke Cloudflare nyní nelze ověřit. Zkontrolujte síť a oprávnění tokenu.')
+        # Nothing is written here, so the network wait owns no lock.
+        try:
+            binding=self._binding()
+        except FileNotFoundError:
+            return dict(configured=False,state='unconfigured',binding=None,message='Cloudflare připojení zatím není nastavené.')
+        public={key:binding[key] for key in ('portal_id','provider','account_id','worker_name')}
+        try:
+            provider=self.transport.status(binding,self._credential(binding))
+            return dict(configured=True,state='connected' if provider['exists'] else 'missing',binding=public,
+                provider=provider,message='Připojení ke Cloudflare funguje.' if provider['exists'] else 'Cloudflare je dostupný; zadaný Worker nebyl nalezen.')
+        except (CloudflareUnavailable,ValueError,OSError,sqlite3.Error):
+            return dict(configured=True,state='unavailable',binding=public,message='Připojení ke Cloudflare nyní nelze ověřit. Zkontrolujte síť a oprávnění tokenu.')
 
     def status(self):
-        with self._writer():
-            return self._status()
-
-    def _status(self):
+        """Observe the provider without a lock; own the writer only to record it."""
         try:
             binding = self._binding()
         except FileNotFoundError:
@@ -496,8 +503,16 @@ class PublicationDeployment:
                     'message': 'Cloudflare deployment zatím není připojený.', 'domains': []}
         try:
             release_sha256, hostnames, _ = self.release_resolver()
+            observed = self._unsettled()
             provider = self.transport.status(binding, self._credential(binding))
-            self._reconcile(provider)
+            if observed:
+                try:
+                    with bounded_project_requests(), self._writer():
+                        # A result that belongs to a changed connection proves nothing.
+                        if self._binding() == binding:
+                            self._reconcile(provider, observed=observed)
+                except ProjectBusy:
+                    pass  # A running deployment records its own outcome.
             result = self._summary(provider, release_sha256, hostnames)
             if self._has_unknown():
                 result['state'] = 'unknown'
@@ -594,8 +609,10 @@ class PublicationDeployment:
             self.checkpoint('deployment-snapshot-ready')
             with self._database() as db:
                 if not existing:
-                    db.execute('INSERT INTO operations VALUES(?,?,?,?,NULL,NULL)',
-                               (request['operation_id'], digest, raw, 'prepared')); db.commit()
+                    added = db.execute('INSERT INTO operations SELECT ?,?,?,?,NULL,NULL WHERE NOT EXISTS '
+                                       '(SELECT 1 FROM cancellations WHERE operation_id=?)',
+                               (request['operation_id'], digest, raw, 'prepared', request['operation_id'])); db.commit()
+                    require(added.rowcount == 1, 'Deployment operation was cancelled before dispatch')
                 self.checkpoint('deployment-prepared')
                 if self.plan_context is not None:
                     require(plan.get('context') == self.plan_context(), 'Publication authority changed before dispatch')
@@ -631,9 +648,34 @@ class PublicationDeployment:
                 return dict(operation_id=request['operation_id'],preview_sha256=request['preview_sha256'],state=state,plan=request['plan'])
         return None
 
+    def request_cancel(self, operation_id, actor_id):
+        """Durably cancel an operation unless it was already dispatched.
+
+        One SQLite transaction competes with the dispatch claim, so neither a
+        lock nor the provider is waited for. An operation without a row yet is
+        stopped by the stored cancellation when it tries to insert one.
+        """
+        uuid(operation_id);uuid(actor_id)
+        with self._database() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row=db.execute('SELECT state FROM operations WHERE operation_id=?',(operation_id,)).fetchone()
+            require(row is None or row[0] in {'prepared','abandoned'},'Dispatched publication requires reconciliation')
+            receipt=dict(operation_id=operation_id,state='abandoned',dispatched=False,cancelled_by=actor_id)
+            db.execute('INSERT OR IGNORE INTO cancellations VALUES(?,?)',(operation_id,json.dumps(receipt)))
+            db.execute("UPDATE operations SET state='abandoned',receipt_json=? WHERE operation_id=? AND state='prepared'",
+                       (json.dumps(receipt),operation_id));db.commit()
+            return receipt
+
+    def cancelled(self, operation_id):
+        if not self.database_path.exists(): return False
+        with self._database() as db:
+            return db.execute('SELECT 1 FROM cancellations WHERE operation_id=?',(operation_id,)).fetchone() is not None
+
     def cancel_prepared(self, operation_id, scope, actor_id):
         uuid(operation_id);uuid(actor_id)
-        with self._writer(),self._database() as db:
+        with self._database() as db:
+            # Competes with the dispatch claim in SQLite instead of the writer.
+            db.execute('BEGIN IMMEDIATE')
             row=db.execute('SELECT request_json,state,receipt_json FROM operations WHERE operation_id=?',(operation_id,)).fetchone()
             require(row is not None,'Deployment operation is unavailable')
             request=json.loads(row[0]);context=request.get('plan',{}).get('context',{})

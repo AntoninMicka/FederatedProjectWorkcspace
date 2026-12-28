@@ -40,6 +40,17 @@ PROJECT_ROUTES = {
     '/v1/artifacts/git/preview': None,
     '/v1/artifacts/git/stage': 'request',
     '/v1/artifacts/git/commit': 'preview',
+    # Publication editing writes one project through its Workspace journal/CAS
+    # and never touches the shared Worker, so the project is its only owner.
+    '/v1/project-publication/pages/save': None,
+    '/v1/project-publication/pages/save-many': None,
+    '/v1/project-publication/pages/relocate': None,
+    '/v1/project-publication/shared/save': None,
+    '/v1/project-publication/shared/configure': None,
+    '/v1/project-publication/save': None,
+    '/v1/project-publication/approve': None,
+    '/v1/project-publication/revoke': None,
+    '/v1/project-publication/public-selection': None,
 }
 
 # Request-local views, with native snapshot/HEAD/pending validation. Mutating
@@ -193,6 +204,31 @@ PROVIDER_ROUTES = frozenset({
     '/v1/workflows/publish',
     '/v1/workflows/status',
 })
+
+# AUDIT-B9-T1: one owner per server service object. Each service keeps its own
+# durable store and is constructed once at startup; the shared ChatService
+# already serves concurrent execution/status lanes behind its native locks.
+# Only creation, deletion, repair and imports replace ``server.projects``.
+PROVIDER_SERVICE_PREFIXES = (
+    ('/v1/administration', 'administration'),
+    ('/v1/autonomy/', 'autonomy'),
+    ('/v1/projects/', 'node_projects'), ('/v1/notebooklm/', 'node_projects'),
+    ('/v1/google-drive/', 'google_drive'),
+    ('/v1/media/', 'media'),
+    ('/v1/extraction/', 'derivations'), ('/v1/summary/', 'derivations'),
+    ('/v1/metadata-suggestions/', 'derivations'),
+    ('/v1/workflows/', 'workflows'),
+    ('/v1/search/', 'search'),
+    ('/v1/publication-cms/', 'publication'),
+)
+
+
+def _provider_owner(path):
+    return next((lane for prefix, lane in PROVIDER_SERVICE_PREFIXES if path.startswith(prefix)), 'provider')
+
+
+# Resolved once at import; a request only ever matches exact audited paths.
+PROVIDER_SERVICE_LANES = {path: _provider_owner(path) for path in PROVIDER_ROUTES}
 
 # Long dispatch remains bounded/ordered, without owning status or control.
 # Native run IDs, claim/CAS, configuration guards and privacy remain authority.
@@ -378,70 +414,33 @@ FEDERATION_TRANSFER_LANES = {
     '/v1/federation/enroll': 'enrollment',
 }
 
-# These service domains acquire admission after authentication/body parsing.
-SERVICE_ROUTES = (PROVIDER_ROUTES | JULIA_ROUTES | MONITORING_ROUTES | RSS_SOURCE_ROUTES | X_SOURCE_ROUTES
-                  | IDE_QUEUE_ROUTES | REFINEMENT_ROUTES | REFERENCE_ROUTES
-                  | NODE_PREFERENCE_ROUTES | FEDERATION_CONTROL_ROUTES
-                  | frozenset({'/v1/task-work'}) | frozenset(FEDERATION_TRANSFER_LANES))
+# Publication (AUDIT-B9-T1). One Cloudflare Worker and one CMS renderer exist
+# per node, so building and releasing have a single node owner. Everything else
+# is split by what it really protects; native flocks/CAS stay the authority.
+_PUBLICATION = '/v1/project-publication/'
+PUBLICATION_ROUTES = frozenset(_PUBLICATION + action for action in (
+    'publish/prepare', 'publish/confirm', 'publish/close-preview', 'publish/close-confirm',
+    'generate', 'target/configure', 'analytics/configure', 'cleanup/preview', 'cleanup/confirm',
+    'deployment/preview', 'deployment/confirm', 'domains/preview', 'domains/confirm',
+    'migration/preview', 'migration/import', 'migration/cutover-preview',
+    'migration/cutover', 'migration/rollback'))
+# Committed snapshots and node-local receipts only: no network, no writer lock.
+PUBLICATION_READ_ROUTES = frozenset(_PUBLICATION + action for action in (
+    'status', 'preview', 'release-preview', 'candidates', 'pages/list', 'pages/preview',
+    'pages/route-preview', 'shared/list', 'bulk/list', 'publish/pending', 'analytics/status'))
+# May wait for the provider; never blocks editing, reading or cancellation.
+PUBLICATION_STATUS_ROUTES = frozenset(_PUBLICATION + action for action in (
+    'publish/status', 'deployment/status', 'domains/status'))
+PUBLICATION_REPORT_ROUTES = frozenset(_PUBLICATION + action for action in (
+    'bulk/check', 'analytics/report', 'analytics/export'))
+# A single SQLite transition decides between cancellation and dispatch.
+PUBLICATION_CONTROL_ROUTES = frozenset(_PUBLICATION + action for action in (
+    'publish/cancel', 'publish/progress', 'deployment/cancel', 'domains/cancel'))
 
-# Admission priority only; authentication/role/native ownership still apply.
-RESERVED_ROUTES = (PROVIDER_CONTROL_ROUTES | MONITORING_CONTROL_ROUTES | frozenset({
-    '/v1/diagnostics/status', '/v1/tasks/run-control', '/v1/julia/cancel',
-    '/v1/federation/content/cancel',
-}))
-
-# Unknown paths retain conservative admission. Every declared JSON route now
-# has an audited domain; this does not remove native serialization or recovery.
-# XREF-02 sharing reads/writes two projects per request, so no single project
-# owner covers it; it stays in the conservative serialized application domain.
-APPLICATION_ROUTES = frozenset({
-    '/v1/project-publication/bulk/list',
-    '/v1/project-publication/bulk/check',
-    '/v1/project-publication/analytics/status',
-    '/v1/project-publication/analytics/configure',
-    '/v1/project-publication/analytics/report',
-    '/v1/project-publication/analytics/export',
-    '/v1/project-publication/publish/close-preview',
-    '/v1/project-publication/publish/close-confirm',
-    '/v1/project-publication/publish/cancel',
-    '/v1/project-publication/publish/pending',
-    '/v1/project-publication/publish/status',
-    '/v1/project-publication/publish/prepare',
-    '/v1/project-publication/publish/confirm',
-    '/v1/project-publication/domains/cancel',
-    '/v1/project-publication/domains/status',
-    '/v1/project-publication/domains/preview',
-    '/v1/project-publication/domains/confirm',
-    # Shared content uses native Workspace writes and the publication owner.
-    '/v1/project-publication/shared/list',
-    '/v1/project-publication/shared/save',
-    '/v1/project-publication/shared/configure',
-    '/v1/project-publication/pages/route-preview',
-    '/v1/project-publication/pages/relocate',
-    '/v1/project-publication/pages/list',
-    '/v1/project-publication/pages/save',
-    '/v1/project-publication/pages/save-many',
-    '/v1/project-publication/pages/preview',
-    # Publication reads multiple projects and node-local intents; retain conservative application ownership.
-    '/v1/project-publication/approve',
-    '/v1/project-publication/candidates',
-    '/v1/project-publication/deployment/confirm',
-    '/v1/project-publication/deployment/cancel',
-    '/v1/project-publication/deployment/preview',
-    '/v1/project-publication/deployment/status',
-    '/v1/project-publication/generate',
-    '/v1/project-publication/migration/cutover',
-    '/v1/project-publication/migration/cutover-preview',
-    '/v1/project-publication/migration/import',
-    '/v1/project-publication/migration/preview',
-    '/v1/project-publication/migration/rollback',
-    '/v1/project-publication/preview',
-    '/v1/project-publication/release-preview',
-    '/v1/project-publication/public-selection',
-    '/v1/project-publication/revoke',
-    '/v1/project-publication/save',
-    '/v1/project-publication/status',
-    '/v1/project-publication/target/configure',
+# Sharing and relations read or write two projects per request and maintain the
+# shared reference cache: a concurrent read could clear a revocation tombstone
+# another one just wrote. They keep one owner, separate from publication.
+RELATION_ROUTES = frozenset({
     '/v1/project-relations/graph',
     '/v1/project-relations/overview', '/v1/project-relations/sources',
     '/v1/project-relations/source/view', '/v1/project-relations/source/pin',
@@ -453,6 +452,36 @@ APPLICATION_ROUTES = frozenset({
     '/v1/sharing/fork/confirm', '/v1/sharing/detach/preview', '/v1/sharing/detach/confirm',
     '/v1/sharing/revoke/preview', '/v1/sharing/revoke/confirm',
 })
+
+# These service domains acquire admission after authentication/body parsing.
+SERVICE_ROUTES = (PROVIDER_ROUTES | JULIA_ROUTES | MONITORING_ROUTES | RSS_SOURCE_ROUTES | X_SOURCE_ROUTES
+                  | IDE_QUEUE_ROUTES | REFINEMENT_ROUTES | REFERENCE_ROUTES
+                  | NODE_PREFERENCE_ROUTES | FEDERATION_CONTROL_ROUTES
+                  | PUBLICATION_ROUTES | PUBLICATION_READ_ROUTES | PUBLICATION_STATUS_ROUTES
+                  | PUBLICATION_REPORT_ROUTES | PUBLICATION_CONTROL_ROUTES | RELATION_ROUTES
+                  | frozenset({'/v1/task-work'}) | frozenset(FEDERATION_TRANSFER_LANES))
+
+# Peer protocols authenticate a signed body themselves, inside their own lane.
+PEER_ROUTES = frozenset({
+    '/v1/federation/content-sync', '/v1/federation/content-part', '/v1/federation/probe', '/v1/federation/catalog',
+    '/v1/federation/rss-subscriptions', '/v1/federation/content-state', '/v1/federation/replicate',
+})
+
+# Lanes whose owner waits for a model, a provider, another node or a renderer.
+# Such a run leaves the HTTP worker pool for its own bounded capacity
+# (AUDIT-B10-T2), so ordinary requests always find a worker.
+EXECUTION_LANES = frozenset({
+    'provider_execution', 'monitoring_execution', 'julia',
+    'publication', 'publication_status', 'publication_report',
+    'catalog_transfer', 'replication_transfer', 'enrollment',
+})
+
+# Admission priority only; authentication/role/native ownership still apply.
+RESERVED_ROUTES = (PROVIDER_CONTROL_ROUTES | MONITORING_CONTROL_ROUTES
+                   | PUBLICATION_CONTROL_ROUTES | frozenset({
+    '/v1/diagnostics/status', '/v1/tasks/run-control', '/v1/julia/cancel',
+    '/v1/federation/content/cancel',
+}))
 
 STREAM_ROUTES = frozenset({
     '/v1/chat/send-stream', '/v1/tasks/route-stream', '/v1/external/send-stream',
@@ -474,8 +503,10 @@ ROUTE_LANES = {
     # Keep inbound requests serialized, including replay check -> publication
     # -> durable response. Project publication still owns its journal lock.
     '/v1/federation/content-sync': 'content_sync',
+    # Validated slices of a large history; the native receive lock still applies.
+    '/v1/federation/content-part': 'content_part',
     **dict.fromkeys(PROJECT_ROUTES, 'project'),
-    **dict.fromkeys(PROVIDER_ROUTES, 'provider'),
+    **PROVIDER_SERVICE_LANES,
     **dict.fromkeys(JULIA_ROUTES, 'julia'),
     **dict.fromkeys(MONITORING_ROUTES, 'monitoring'),
     **dict.fromkeys(RSS_SOURCE_ROUTES, 'rss_sources'),
@@ -495,7 +526,12 @@ ROUTE_LANES = {
     **dict.fromkeys(NODE_PREFERENCE_ROUTES, 'node_preferences'),
     **dict.fromkeys(FEDERATION_CONTROL_ROUTES, 'federation_control'),
     **FEDERATION_TRANSFER_LANES,
-    **dict.fromkeys(APPLICATION_ROUTES, 'application'),
+    **dict.fromkeys(PUBLICATION_ROUTES, 'publication'),
+    **dict.fromkeys(PUBLICATION_READ_ROUTES, 'publication_read'),
+    **dict.fromkeys(PUBLICATION_STATUS_ROUTES, 'publication_status'),
+    **dict.fromkeys(PUBLICATION_REPORT_ROUTES, 'publication_report'),
+    **dict.fromkeys(PUBLICATION_CONTROL_ROUTES, 'publication_control'),
+    **dict.fromkeys(RELATION_ROUTES, 'relations'),
     **dict.fromkeys(PROJECT_READ_ROUTES, 'project_read'),
     **dict.fromkeys(PROVIDER_EXECUTION_ROUTES, 'provider_execution'),
     **dict.fromkeys(PROVIDER_STATUS_ROUTES, 'provider_status'),

@@ -23,6 +23,10 @@ from spikes.roadmap_refinement import RoadmapRefinement
 from tests import test_project_http_ownership as ownership
 
 
+from tests.fixtures import short_owner_wait
+setUpModule, tearDownModule = short_owner_wait()
+
+
 class PlanningHTTPOwnershipTests(unittest.TestCase):
     post = ownership.ProjectHTTPOwnershipTests.post
 

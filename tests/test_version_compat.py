@@ -166,7 +166,7 @@ class FederationAndRegistryUpgradeTests(unittest.TestCase):
 
     def test_newer_exchange_and_catalog_are_typed_before_fields(self):
         for kind, validate, found, supported in (
-                ('content-sync', validate_exchange, 4, (2, 3)),
+                ('content-sync', validate_exchange, 5, (2, 4)),
                 ('project-catalog', validate_catalog, 2, (1, 1))):
             with self.subTest(kind=kind), self.assertRaises(UnsupportedVersion) as caught:
                 validate({'schema_version': found, 'future_field': True})

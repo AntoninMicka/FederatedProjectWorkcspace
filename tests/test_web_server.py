@@ -29,6 +29,10 @@ from spikes.project_creation import ProjectCreation
 from tests.test_notebooklm_import import valid_members
 
 
+from tests.fixtures import short_owner_wait
+setUpModule, tearDownModule = short_owner_wait()
+
+
 class WebTests(unittest.TestCase):
     def test_account_revoked_between_authentication_and_admission_cannot_dispatch(self):
         from spikes.web_server import WebHandler

@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from spikes.federation_sync import ContentSyncControl, SyncBusy
-from spikes.sync_retry import AutomaticRetry
+from spikes.sync_retry import MAX_TARGETS, AutomaticRetry
 
 
 class SyncRetryTests(unittest.TestCase):
@@ -49,5 +49,5 @@ class SyncRetryTests(unittest.TestCase):
                 self.assertTrue(retry.ready(key))
                 self.assertEqual(retry.remaining(key), 0)
             self.assertTrue(AutomaticRetry().ready(key))
-            for n in range(200): retry.failed(('node', 'peer', str(n)))
-            self.assertEqual(len(retry.failures), 128)
+            for n in range(MAX_TARGETS + 50): retry.failed(('node', 'peer', str(n)))
+            self.assertEqual(len(retry.failures), MAX_TARGETS)

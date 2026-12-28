@@ -24,6 +24,10 @@ from tests import test_project_http_ownership as ownership
 from tests.test_rss_pilot import rss
 
 
+from tests.fixtures import short_owner_wait
+setUpModule, tearDownModule = short_owner_wait()
+
+
 class MonitoringOwnershipTests(unittest.TestCase):
     post = ownership.ProjectHTTPOwnershipTests.post
 

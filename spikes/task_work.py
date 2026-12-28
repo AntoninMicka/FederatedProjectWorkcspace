@@ -20,6 +20,7 @@ from spikes.configuration import parse_node, read_config
 from spikes.journal import sync_dir
 from spikes.local_api import private_directory
 from spikes.markdown_documents import document
+from spikes.store_location import outside_git
 from spikes.metadata import require, uuid, validate_snapshot
 from spikes.plan_item_editor import item_span
 from spikes.plan_progress import progress_changes, completion_changes
@@ -67,9 +68,7 @@ class TaskWork:
             else:
                 sync_dir(self.root.parent)
         private_directory(self.root)
-        outside = subprocess.run(['git', '-C', str(self.root), 'rev-parse', '--show-toplevel'],
-                                 capture_output=True, timeout=5)
-        require(outside.returncode == 128, 'Task work storage must be outside Git')
+        outside_git(self.root, 'Task work storage must be outside Git')
         db = store_connection(self.path, 'Unsafe task work store', readonly=not write)
         if db is None:
             yield None

@@ -5,13 +5,14 @@ from spikes.metadata import require
 from spikes.project_publication import ProjectPublications
 
 PREFIX='/v1/project-publication/'
-ACTIONS=('pages/route-preview','pages/relocate','bulk/list','bulk/check','analytics/status','analytics/configure','analytics/report','analytics/export','shared/list','shared/save','shared/configure','publish/close-preview','publish/close-confirm','publish/cancel','publish/pending','publish/prepare','publish/confirm','publish/status','domains/cancel','domains/status','domains/preview','domains/confirm','pages/list','pages/save','pages/save-many','pages/preview','status','save','preview','release-preview','generate','approve','revoke','public-selection','candidates','target/configure',
+ACTIONS=('cleanup/preview','cleanup/confirm','publish/progress','pages/route-preview','pages/relocate','bulk/list','bulk/check','analytics/status','analytics/configure','analytics/report','analytics/export','shared/list','shared/save','shared/configure','publish/close-preview','publish/close-confirm','publish/cancel','publish/pending','publish/prepare','publish/confirm','publish/status','domains/cancel','domains/status','domains/preview','domains/confirm','pages/list','pages/save','pages/save-many','pages/preview','status','save','preview','release-preview','generate','approve','revoke','public-selection','candidates','target/configure',
          'deployment/status','deployment/preview','deployment/confirm','deployment/cancel',
          'migration/preview','migration/import','migration/cutover-preview','migration/cutover','migration/rollback')
 ROUTES={PREFIX+a for a in ACTIONS}
 
 
 def dispatch(handler, request):
+    from spikes.publication_jobs import ACTIONS as BACKGROUND,progress,run
     require(isinstance(request,dict) and 'project_id' in request, 'Publication project scope is required')
     chat=handler.server.chat_service; refs=chat.cross_references()
     service=ProjectPublications(handler.server.projects.node_path,handler.server.publication_cms,
@@ -21,6 +22,13 @@ def dispatch(handler, request):
         handler.server.projects.plan_view(request['project_id'])  # ADR 0020: deny the whole project when any entity is local-only.
     service.resolver=chat.relation_resolver(request['project_id'])
     action=handler.path[len(PREFIX):]
+    if action=='publish/progress':return progress(service,request)
+    if action in BACKGROUND:
+        service._authorize(request['project_id'],manage=True);service._admin()
+        return run(service,action,request,_background(service,action))
+    if action.startswith('cleanup/'):
+        from spikes.publication_cleanup import PublicationCleanup
+        return getattr(PublicationCleanup(service),action.split('/')[1])(request)
     if action.startswith('bulk/'):
         from spikes.publication_bulk import PublicationBulk
         return getattr(PublicationBulk(service),action.split('/')[1])(request)
@@ -87,3 +95,10 @@ def dispatch(handler, request):
              'public-selection':service.public_selection,'target/configure':service.target_configure}
     require(action in methods,'Unknown publication action')
     return methods[action](request)
+
+
+def _background(service,action):
+    from spikes.publication_bulk import PublicationBulk
+    from spikes.publication_workflow import PublicationWorkflow
+    if action=='bulk/check':return PublicationBulk(service).check
+    return getattr(PublicationWorkflow(service),action.split('/')[1])

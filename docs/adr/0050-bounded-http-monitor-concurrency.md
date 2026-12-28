@@ -660,3 +660,96 @@ Odloženo: uložení příjmu na routeru (Git, index, chaty a pooly) může
 trvat déle než 60 s, které čeká odesílatel. Dokončování příjmu na pozadí
 po uložení záměru je navržený samostatný odklad. Rozhodne se o něm podle
 změřených podfází.
+
+## Doplnění 2026-12-27: vlastníci, fronta a zrušení (AUDIT-B9)
+
+Mění dvě dřívější pravidla: sběrnou linku `application` a odmítnutí kolize
+po 100 ms. Zápisy zůstávají serializované podle ADR 0003 a nativní zámky,
+journal a CAS jsou dál jedinou autoritou. Linky jen řídí vstup do procesu.
+
+### Vlastníci
+
+Každá POST cesta má v [`http_admission_policy.py`](../../spikes/http_admission_policy.py)
+vlastníka podle toho, co skutečně chrání:
+
+- editace publikace patří projektu, stejně jako ostatní projektové zápisy;
+- příprava a nasazení sdíleného Workeru mají jednoho vlastníka na uzel;
+- čtení, stav, přehledy a rušení publikace mají oddělené linky a rušení
+  používá vyhrazenou kapacitu;
+- dřívější linka `provider` se dělí podle služby;
+- sdílení a vztahy mají jednoho společného vlastníka. Pracují se dvěma
+  projekty a sdílenou cache odkazů, ve které by souběžné čtení mohlo smazat
+  právě zapsané odvolání.
+
+Linka se bere až po autentizaci a načtení celého těla. Výjimkou jsou
+podepsané protokoly uzlů, které tělo ověřují uvnitř vlastní linky.
+
+### Fronta
+
+Kolidující požadavek čeká ve frontě FIFO nejvýš 20 s. Po dobu čekání
+nedrží místo ve worker poolu, jen zaparkované vlákno. Na jednu linku čeká
+nejvýš 8 a na celý server 16 požadavků. Přeplnění, vypršení i ukončení
+serveru vrací 503 s `outcome=not-started`, protože se nic nespustilo.
+Požadavek klienta, který mezitím odešel, se nespustí. Server nic neopakuje.
+Protokoly uzlů, streamy a GET frontu nepoužívají.
+
+Diagnostika uvádí skutečnou fázi, vlastníka, na co požadavek čeká, dobu
+čekání a držení a operation ID. Těla ani neznámé adresy neobsahuje.
+
+### Zrušení a stav publikace
+
+O tom, zda se publikace zruší, nebo odešle, rozhoduje jediná transakce
+v `publication-deployments.sqlite`. Zrušení uloží záznam do `cancellations`
+a připravenou operaci převede na `abandoned`. Odeslání začíná přechodem
+`prepared` → `dispatching`. Vyhraje vždy právě jeden přechod a zrušení
+nečeká na zámek migrace, na zapisovatele ani na síť. Totéž platí pro změny
+domén.
+
+| Pád nebo souběh | Stav po obnově |
+|---|---|
+| Před uložením zrušení | Operace pokračuje, nic se nezrušilo |
+| Po uložení, před zápisem do záměru | Platí zrušení; záměr je jen kopie |
+| Zrušení dřív, než vznikl řádek operace | Vložení operace selže, nic se neodešle |
+| Zrušení po `dispatching` | Odmítnuto; výsledek se jen pozoruje |
+| Pád po `dispatching` bez odpovědi | Neznámý výsledek, žádné nové odeslání |
+
+Stav vrací poslední uloženou fázi bez zámku. Poskytovatele čte jen
+u odeslané operace s neznámým výsledkem, když žádné nasazení neběží,
+a čte ho mimo zámek. Pod zámkem pak zapíše jen výsledek operací,
+které byly odeslané už před čtením.
+
+Příprava a potvrzení dál drží zámek migrace i během sítě. Slouží jako claim
+jediného sdíleného Workeru; čtení, editace ani zrušení na něj nečekají.
+
+## Doplnění 2026-12-27: běhy mimo HTTP kapacitu (AUDIT-B10)
+
+Běžný pool zůstává na 4 vláknech a jednom rezervovaném. Dlouhý běh ale své
+místo v něm po získání vlastníka vrátí a počítá se do oddělené kapacity:
+
+| Kapacita | Strop | Vyčerpání |
+|---|---|---|
+| Modely, monitoring, Julia, sestavení a nasazení publikace, přenosy z jiných uzlů | 6 | 503 `execution-capacity`, `not-started` |
+| Příchozí požadavky jiných uzlů | 3 | 503 `incoming-capacity`, `not-started` |
+
+Nic z toho se neřadí do fronty ani samo neopakuje. Autorita zůstává
+u existujících run journalů, leases a záměrů; nevznikl druhý systém úloh.
+
+Příprava, potvrzení a hromadná kontrola publikace běží ve vlákně na pozadí,
+nejvýš jedna na uzel. Požadavek čeká 5 s. Potom vrátí označení běhu a prohlížeč
+se ptá na `publish/progress`. Registr běhů je jen v paměti:
+
+| Pád | Stav po obnově |
+|---|---|
+| Před uložením záměru | Nic nevzniklo, příprava se spustí znovu |
+| Po záměru, před projektovým commitem | Stejný požadavek naváže podle operation ID |
+| Po commitu, před uložením náhledu | Původní požadavek naváže; nenabídne se sám, protože HEAD se změnil |
+| Připraveno, odpověď ztracena | `publish/pending` nabídne přípravu, uživatel ji dál musí potvrdit |
+| Potvrzeno, před odesláním | `publish/pending` vrátí potvrzený pokus; lze dokončit nebo zrušit |
+| Po odeslání bez odpovědi | Neznámý výsledek, jen pozorování |
+
+Příprava se nabízí jen tehdy, když sedí autor, HEAD i připojení. Nalezení není
+souhlas a server po restartu sám nic nespouští.
+
+Stream modelu je jen pozorování. Když klient odejde, běh doběhne, uloží se
+a zůstává zastavitelný přes `run-control`; platí pro něj stejné časové limity.
+Mění to dřívější chování, kdy odpojení běh ukončilo.
