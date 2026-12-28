@@ -11,7 +11,7 @@ import unicodedata
 from spikes.artifact_preview import MAX_PREVIEW, _SafeHTMLMarkdown, _unique_json_object, pdf_text
 from spikes.cross_references import ReferenceUnavailable
 from spikes.metadata import require, uuid
-from spikes.project_relation_resolver import ProjectRelationResolver
+from spikes.project_relation_resolver import ProjectRelationResolver, RelationViewUnavailable
 from spikes.reporting_schema import PRIVACY, digest, encoded
 from spikes.storage import StaleIndex
 
@@ -19,6 +19,19 @@ EXTRACTOR = 'fpw-search-text-v1'
 MAX_BYTES = 4 * 1024 * 1024
 MAX_TOTAL_BYTES = 64 * 1024 * 1024
 MAX_ITEMS = 512
+
+
+class SearchBudgetExceeded(ValueError):
+    """Content-free, actionable diagnostics for the public search budgets."""
+    MESSAGES = {
+        'time': 'Hledání překročilo časový limit. Zkuste omezit rozsah pomocí filtrů.',
+        'items': 'Rozsah hledání překračuje limit 512 položek.',
+        'bytes': 'Podklady překračují limit hledání 64 MiB. Zkuste omezit rozsah pomocí filtrů.',
+    }
+
+    def __init__(self, budget):
+        self.code = 'project_search_' + budget + '_limit'
+        super().__init__(self.MESSAGES[budget])
 
 
 def normalized(text):
@@ -101,6 +114,21 @@ class ProjectSearch:
 
     def search(self, project_id, query, *, boundary='same-node', filters=None,
                limit=20, snippet_chars=320, cursor=None, expected_head=None):
+        try:
+            with self.resolver.read_batch(project_id) as resolver:
+                result, deadline = self._search(project_id, query, boundary=boundary, filters=filters,
+                                               limit=limit, snippet_chars=snippet_chars, cursor=cursor,
+                                               expected_head=expected_head, resolver=resolver)
+            if time.monotonic() >= deadline:
+                raise SearchBudgetExceeded('time')
+            return result
+        except RelationViewUnavailable as error:
+            if error.state == 'snapshot-changed':
+                raise StaleIndex('Search scope changed') from None
+            raise
+
+    def _search(self, project_id, query, *, boundary, filters, limit, snippet_chars,
+                cursor, expected_head, resolver):
         uuid(project_id)
         require(isinstance(query, str) and query.strip() and '\0' not in query
                 and len(query.encode('utf-8')) <= 256, 'Invalid search query')
@@ -116,17 +144,19 @@ class ProjectSearch:
                 for value in values: uuid(value)
             if key == 'fields':
                 require(set(values) <= {'title', 'metadata', 'body'}, 'Invalid search fields')
-        r = self.resolver
+        r = resolver
         catalog = r.catalog(project_id, boundary=boundary)
         if expected_head is not None and catalog['commit_id'] != expected_head:
             raise StaleIndex('Search snapshot changed')
-        require(len(catalog['items']) <= MAX_ITEMS, 'Search scope exceeds 512 items')
+        if len(catalog['items']) > MAX_ITEMS:
+            raise SearchBudgetExceeded('items')
         deadline = time.monotonic() + 30
         rows, coverage, proofs, refs = [], [], [], []
         total_bytes = 0
         needle = normalized(query.strip())[0]
         for item in catalog['items']:
-            require(time.monotonic() < deadline, 'Search time budget exceeded')
+            if time.monotonic() >= deadline:
+                raise SearchBudgetExceeded('time')
             if filters.get('kinds') and item['kind'] not in filters['kinds']:
                 continue
             pin = None
@@ -166,7 +196,8 @@ class ProjectSearch:
             if filters.get('tags') and not set(filters['tags']) <= set(meta.get('tags', [])):
                 continue
             total_bytes += len(raw)
-            require(total_bytes <= MAX_TOTAL_BYTES, 'Search exceeds 64 MiB input budget')
+            if total_bytes > MAX_TOTAL_BYTES:
+                raise SearchBudgetExceeded('bytes')
             proofs.append(proof)
             text, status, location_type = extract(raw, source, meta)
             coverage.append(dict(project_id=source['project_id'], artifact_id=source['artifact_id'],
@@ -200,7 +231,8 @@ class ProjectSearch:
                     and fresh['access_revision'] == resolved['access_revision'], 'Search reference changed')
         if r.catalog(project_id, boundary=boundary) != catalog:
             raise StaleIndex('Search scope changed')
-        require(time.monotonic() < deadline, 'Search time budget exceeded')
+        if time.monotonic() >= deadline:
+            raise SearchBudgetExceeded('time')
         unique = {}
         for row in rows:
             s = row['source']; unique.setdefault((s['project_id'], s['artifact_id'], s['commit_id']), row)
@@ -225,17 +257,21 @@ class ProjectSearch:
                     coverage_counts=dict(Counter(row['status'] for row in coverage)),
                     complete=all(row['status'] == 'complete' for row in coverage),
                     next_cursor=(dict(snapshot=snapshot, request=request, offset=following)
-                                 if following < len(rows) else None))
+                                 if following < len(rows) else None)), deadline
 
     def open_result(self, project_id, proof, field, location, *, boundary='same-node'):
         """Reauthorize an exact result pin and return inert text; never switch revisions."""
+        with self.resolver.read_batch(project_id) as resolver:
+            return self._open_result(project_id, proof, field, location, boundary=boundary, resolver=resolver)
+
+    def _open_result(self, project_id, proof, field, location, *, boundary, resolver):
         uuid(project_id)
         require(type(proof) is dict and isinstance(field, str) and field in {'title', 'metadata', 'body'},
                 'Invalid search result')
         require(type(location) is dict and location.keys() == {'start', 'end', 'line', 'representation'}
                 and all(type(location[k]) is int and location[k] >= 0 for k in ('start', 'end', 'line'))
                 and location['end'] >= location['start'], 'Invalid search location')
-        r = self.resolver
+        r = resolver
         descriptor = None
         if 'authorization' in proof:
             require(proof.get('recipient_project_id') == project_id, 'Search recipient differs')

@@ -6,6 +6,7 @@ No source copies, persistent cache, memberships, writes or provider dispatch.
 Every output-only edge narrows the remainder of its path to published outputs.
 """
 from collections import deque
+from contextlib import contextmanager
 
 from spikes.configuration import committed_project
 from spikes.context_builder import BOUNDARIES
@@ -35,6 +36,20 @@ class ProjectRelationResolver:
         self.relations = ProjectRelations(node_path, user_id=user_id, allowed_projects=allowed_projects)
         self.references = self.relations.references
         self.user_id = self.references.user_id
+
+    @contextmanager
+    def read_batch(self, project_id):
+        """Reuse validated reads within one request, then reauthorize before release.
+
+        No result may leave the batch until its context manager exits successfully.
+        The original resolver remains uncached for other requests and dispatch.
+        """
+        batch = _RelationReadBatch(self, project_id)
+        try:
+            yield batch
+            batch.validate()
+        finally:
+            batch.close()
 
     def _source_in_scope(self, project_id):
         scope = self.references.allowed_projects
@@ -340,3 +355,59 @@ class ProjectRelationResolver:
                       read_only=True, inherited=pid != context['recipient'])
         self._finish(context)
         return result
+
+
+class _RelationReadBatch(ProjectRelationResolver):
+    """Request-local memoization with a fresh graph/journal/access validation fence."""
+
+    def __init__(self, resolver, project_id):
+        uuid(project_id)
+        self.relations, self.references, self.user_id = resolver.relations, resolver.references, resolver.user_id
+        self._resolver, self._recipient = resolver, project_id
+        self._batch_context = None
+        self._snapshots, self._published = {}, {}
+        self._closed = False
+
+    def _context(self, recipient):
+        require(not self._closed and recipient == self._recipient, 'Invalid relation read batch')
+        if self._batch_context is None:
+            self._batch_context = self._resolver._context(recipient)
+        return self._batch_context
+
+    def _finish(self, context):
+        # All intermediate reads use one validated context. The outer boundary
+        # performs the live check, including pending operations and revocations.
+        require(not self._closed and context is self._batch_context, 'Invalid relation read batch')
+
+    def _snapshot(self, project_id, head, *, historical=False):
+        require(not self._closed, 'Closed relation read batch')
+        key = project_id, head, historical
+        if key not in self._snapshots:
+            self._snapshots[key] = self._resolver._snapshot(project_id, head, historical=historical)
+        return self._snapshots[key]
+
+    def _publications(self, pid, head, files, entities):
+        key = pid, head
+        if key not in self._published:
+            self._published[key] = (files, entities, self._resolver._publications(pid, head, files, entities))
+        return self._published[key][2]
+
+    def validate(self):
+        require(not self._closed, 'Closed relation read batch')
+        if self._batch_context is not None:
+            self._resolver._finish(self._batch_context)
+        # Publication receipts are native authority as well as Git content.
+        for (pid, head), (files, entities, proofs) in self._published.items():
+            if self._resolver._publications(pid, head, files, entities) != proofs:
+                raise RelationViewUnavailable('publication-unavailable')
+        # A graph scan can be slow. Do not retain the account grant read before
+        # that scan if the administrator revoked it while validation was running.
+        if self._batch_context is not None:
+            if self.relations._authorize(self._recipient) != self._batch_context['access']:
+                raise RelationViewUnavailable('snapshot-changed')
+
+    def close(self):
+        self._closed = True
+        self._batch_context = None
+        self._snapshots.clear()
+        self._published.clear()

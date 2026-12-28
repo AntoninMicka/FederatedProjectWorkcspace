@@ -181,6 +181,63 @@ celou shodu. PDF lokace je v extrakci, bez slibu čísla stránky či OCR.
 Zdrojové piny i reference se před odpovědí znovu autorizují a katalog se
 porovná s původním. Nedostupná explicitní reference neprozradí zdrojové ID.
 
+### Oprava opakované validace grafu
+
+Při diagnostice 28. 12. 2026 selhal platný dotaz `kamera` nad projektem
+s 29 položkami: izolovaná kopie dat reprodukovala `Search time budget exceeded`
+po 44,383 s. Původní hledání opakovalo úplný scan registrovaných projektů
+uvnitř každého `pin/read` a jejich závěrečných kontrol. Počet scanů tak rostl
+s počtem podkladů, přestože jejich Git revize zůstávaly stejné.
+
+`ProjectRelationResolver.read_batch` nyní drží graf a validované snapshoty
+v paměti jediného požadavku. Původní resolver zůstává bez této cache;
+další dotaz, stránka, otevření výsledku i LLM dispatch se autorizují samostatně.
+Uvnitř dávky zůstávají kontroly pinů, směru/cesty vztahu, scope, privacy,
+historických commitů a hashů. Před opuštěním dávky proběhne nový úplný scan
+s nativní kontrolou journalu a porovnáním přístupu i revize grafu; použité
+publikační doklady se znovu přečtou. Změna HEAD, vztahu, přístupu, privacy
+nebo publikační autority odmítne celý výsledek, nikoli jen jednu položku.
+Aktuální přístup účtu se ověří ještě po závěrečném scanu, aby odvolání během
+tohoto scanu nezůstalo skryté. Explicitní reference navíc zachovávají živé
+kontroly původního resolveru.
+
+Hledání i otevření zdroje přes relační resolver potřebují nejvýše dva scany
+grafu bez ohledu na počet podkladů. Výsledek smí opustit `read_batch` až po úspěšném ukončení
+kontextu. Závěrečná kontrola se započítává do časového rozpočtu hledání.
+Po výjimce se paměť dávky zahodí; následující dotaz nezdědí oprávnění ani
+obsah. Nejde o atomický snapshot více projektů ani o povolení k LLM disclosure.
+
+Trvalá data a crash boundaries podle ADR 0003/0022 výše se nemění. Pád před
+odpovědí zahodí pouze tuto paměťovou dávku; případnou obnovu chybějícího indexu
+nadále řídí Workspace. Žádné nové journaly, persistentní cache ani migrace.
+HTTP překročení limitu rozlišuje bezpečný kód `project_search_time_limit`,
+`project_search_items_limit` nebo `project_search_bytes_limit` a konkrétní
+hlášku bez cest či obsahu. Obecná chyba podkladů ani odmítnutí přístupu
+nevrací vnitřní výjimku.
+
+Regresní testy kontrolují konstantní počet scanů při simulovaném pomalém grafu,
+čerstvost dalšího dotazu, výjimku uprostřed dávky, čas závěrečné validace,
+souběžnou změnu HEAD při hledání i otevření, odvolání účtu/vztahu, zpřísnění
+privacy, pending zápis i ztrátu publikačního receipt bez změny Git HEAD.
+HTTP test ověřuje všechny tři rozpočtové diagnostiky. Testy používají izolované projekty;
+nejsou lidskou akceptací celé dávky ani ověřením reálného LLM modelu.
+
+Opakování stejného dotazu na stejné izolované kopii po opravě: 11 výsledků
+za 9,724 s, pokrytí 16 `complete` + 13 `partial`, dva scany grafu. Otevření
+prvního výsledku ověřilo shodný zdrojový pin za 8,858 s a dva scany. Jde
+o konkrétní lokální měření, nikoli produkční SLA nebo potvrzení běžící
+uživatelovy instalace; ruční akceptace vyžaduje načíst opravený backend.
+
+Závěrečný související běh po poslední změně runtime: **68 testů prošlo**
+(138,269 s). Zahrnul `test_project_search`, `test_project_search_security`,
+`test_project_search_web`, `test_project_search_security_web`,
+`test_project_relation_resolver`, `test_project_relation_outputs`,
+`test_project_search_tool`, `test_ui_project_search_browser` a
+`test_ui_project_search_tool_browser`. Poslední dva moduly použily skutečný
+headless prohlížeč, LLM testy řízený testovací backend. Nejde o plnou sadu
+repozitáře, ověření skutečného vybraného LLM modelu ani uzavření lidské
+akceptace PROJECT-SEARCH-01-F.
+
 Rozsah této služby dokládají [cílené testy](../tests/test_project_search.py).
 HTTP/UI, LLM nástroj a živá akceptace zůstávají dalšími úkoly dávky;
 služba sama nic neposílá modelu. Volající musí dodat autentizovaného aktéra,

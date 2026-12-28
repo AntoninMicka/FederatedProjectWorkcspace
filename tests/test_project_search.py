@@ -3,6 +3,7 @@
 import tempfile
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -10,7 +11,7 @@ from uuid import uuid4
 from spikes.artifacts import Artifacts
 from spikes.metadata import ValidationError
 from spikes.project_creation import ProjectCreation
-from spikes.project_search import ProjectSearch, extract, match, normalized
+from spikes.project_search import ProjectSearch, SearchBudgetExceeded, extract, match, normalized
 from spikes.storage import StaleIndex
 
 
@@ -81,6 +82,71 @@ class ProjectSearchTests(unittest.TestCase):
             with self.assertRaises(StaleIndex):
                 self.search.search(self.pid, 'needle')
 
+    def test_many_documents_share_graph_validation_and_committed_reads_per_request(self):
+        for i in range(8):
+            self.save(f'Kamera {i}', 'kamera v podkladu')
+        resolver = self.search.resolver
+        original_scan = resolver.relations._scan
+        elapsed = 0
+        def slow_graph_scan():
+            nonlocal elapsed
+            elapsed += 6  # A whole-node scan is expensive even for a small project.
+            return original_scan()
+        with patch.object(resolver.relations, '_scan', side_effect=slow_graph_scan) as scans, \
+                patch.object(resolver, '_snapshot', wraps=resolver._snapshot) as snapshots, \
+                patch('spikes.project_search.time', SimpleNamespace(monotonic=lambda: elapsed)):
+            result = self.search.search(self.pid, 'kamera')
+            self.assertEqual(result['total'], 8)
+            self.assertEqual(scans.call_count, 2)
+            self.assertEqual(snapshots.call_count, 2)
+            # A second request cannot inherit either authority or content cache.
+            self.save('Nová kamera', 'kamera navíc')
+            fresh = self.search.search(self.pid, 'kamera')
+            self.assertEqual(fresh['total'], 9)
+            self.assertEqual(scans.call_count, 4)
+            self.assertEqual(snapshots.call_count, 4)
+            row = fresh['results'][0]
+            opened = self.search.open_result(self.pid, row['proof'], row['field'], row['location'])
+            self.assertEqual(opened['source'], row['source'])
+            self.assertEqual(scans.call_count, 6)
+            self.assertEqual(snapshots.call_count, 6)
+
+    def test_head_drift_while_opening_discards_batched_source(self):
+        self.save('Kamera', 'kamera')
+        row = self.search.search(self.pid, 'kamera')['results'][0]
+        original_extract = extract
+        def drift(*args):
+            self.save('New', 'text')
+            return original_extract(*args)
+        with patch('spikes.project_search.extract', side_effect=drift):
+            with self.assertRaises(ValueError):
+                self.search.open_result(self.pid, row['proof'], row['field'], row['location'])
+
+    def test_final_live_validation_counts_towards_time_budget(self):
+        self.save('Kamera', 'kamera')
+        resolver = self.search.resolver
+        original_finish = resolver._finish
+        elapsed = 0
+        def slow_final_validation(context):
+            nonlocal elapsed
+            original_finish(context)
+            elapsed += 31
+        with patch.object(resolver, '_finish', side_effect=slow_final_validation), \
+                patch('spikes.project_search.time', SimpleNamespace(monotonic=lambda: elapsed)):
+            with self.assertRaises(SearchBudgetExceeded) as error:
+                self.search.search(self.pid, 'kamera')
+        self.assertEqual(error.exception.code, 'project_search_time_limit')
+
+    def test_failed_search_does_not_keep_snapshot_or_authority(self):
+        id_ = self.save('Kamera', 'původní kamera')
+        with patch('spikes.project_search.extract', side_effect=RuntimeError('extraction interrupted')):
+            with self.assertRaises(RuntimeError):
+                self.search.search(self.pid, 'kamera')
+        self.save('Kamera', 'nová kamera', id_)
+        result = self.search.search(self.pid, 'nová kamera')
+        self.assertEqual(result['total'], 1)
+        self.assertEqual(result['results'][0]['source']['commit_id'], self.ws.git.head())
+
     def test_missing_index_rebuild_and_restart(self):
         self.save('Needle', 'text')
         first = self.search.search(self.pid, 'needle')
@@ -113,6 +179,29 @@ class ProjectSearchTests(unittest.TestCase):
 
 
 class SharedSearchTests(unittest.TestCase):
+    def test_publication_receipt_loss_during_search_cannot_release_cached_output(self):
+        from tests.test_project_relation_outputs import OutputResolverTests
+        fixture = OutputResolverTests('runTest'); fixture.setUp(); self.addCleanup(fixture.doCleanups)
+        fixture.relation(fixture.a, fixture.b, 'depends_on')
+        output = fixture.save(fixture.b, 'Publikovaná kamera')
+        _, operation_id, _ = fixture.publish(fixture.b, output)
+        ws = fixture.artifacts.workspace(fixture.b)
+        head = ws.git.head()
+        original_extract = extract
+        removed = False
+        def lose_receipt(*args):
+            nonlocal removed
+            if not removed:
+                removed = True
+                with ws.journal.lock(), ws.journal.connect() as db:
+                    db.execute('DELETE FROM operations WHERE id=?', (operation_id,))
+            return original_extract(*args)
+        with patch('spikes.project_search.extract', side_effect=lose_receipt):
+            with self.assertRaises(ValueError):
+                ProjectSearch(fixture.node).search(fixture.a, 'kamera')
+        self.assertTrue(removed)
+        self.assertEqual(ws.git.head(), head)
+
     def test_explicit_pin_and_revocation(self):
         from tests.test_cross_references import ReferenceTests
         from spikes.reporting_schema import digest, encoded

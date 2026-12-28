@@ -10131,6 +10131,7 @@ class DesktopHandler(Handler):
                     return self.send_error(400)
                 from spikes.administration import AccessDenied
                 from spikes.cross_references import ReferenceUnavailable
+                from spikes.project_search import SearchBudgetExceeded
                 try:
                     service = self.server.chat_service.project_search(request['project_id'])
                     boundary = 'private-network' if getattr(projects, 'network', False) else 'same-node'
@@ -10140,6 +10141,8 @@ class DesktopHandler(Handler):
                     return self.reply(403, {'error': 'K hledání nebo zdroji nemáte oprávnění.'})
                 except (ReferenceUnavailable, StaleIndex):
                     return self.reply(409, {'error': 'Rozsah nebo zdroj se změnil. Spusťte hledání znovu.'})
+                except SearchBudgetExceeded as error:
+                    return self.reply(422, {'error': str(error), 'code': error.code})
                 except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError):
                     return self.reply(422, {'error': 'Hledání nelze dokončit. Ověřte dotaz, rozsah a dostupnost podkladů.'})
             if (self.path == '/v1/artifacts/preview' and isinstance(request, dict)

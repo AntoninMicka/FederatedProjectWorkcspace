@@ -5,6 +5,7 @@ from unittest.mock import patch
 from uuid import uuid4
 from spikes.administration import AccessDenied
 from spikes.project_search import ProjectSearch
+from spikes.storage import StaleIndex
 from tests import test_project_relation_resolver as fixtures
 from tests import test_project_search_tool as tool_fixtures
 
@@ -41,6 +42,22 @@ class SearchSecurityTests(unittest.TestCase):
         with patch('spikes.project_search.extract', side_effect=revoke):
             with self.assertRaises(AccessDenied): self.result()
 
+    def test_account_revoked_during_final_graph_scan_cannot_release_results(self):
+        relations = self.search.resolver.relations
+        original_scan = relations._scan
+        scans = 0
+        def revoke_during_final_scan():
+            nonlocal scans
+            scanned = original_scan()
+            scans += 1
+            if scans == 2:
+                self.change(action='update-user', user_id=self.uid, active=False, node_role='member', memberships={})
+            return scanned
+        with patch.object(relations, '_scan', side_effect=revoke_during_final_scan):
+            with self.assertRaises(AccessDenied):
+                self.result()
+        self.assertEqual(scans, 2)
+
     def test_relation_revocation_invalidates_pins_and_counts_after_restart(self):
         row = self.result()['results'][0]
         self.f.revoke(self.f.a, self.f.b, self.relation)
@@ -49,6 +66,58 @@ class SearchSecurityTests(unittest.TestCase):
         self.assertNotIn(self.source, str(fresh))
         with self.assertRaises(ValueError):
             self.search.open_result(self.f.a, row['proof'], row['field'], row['location'])
+
+    def test_relation_revoked_during_search_discards_batched_results(self):
+        from spikes.project_search import extract
+        revoked = False
+        def revoke(*args):
+            nonlocal revoked
+            if not revoked:
+                revoked = True
+                self.f.revoke(self.f.a, self.f.b, self.relation)
+            return extract(*args)
+        with patch('spikes.project_search.extract', side_effect=revoke):
+            with self.assertRaises(StaleIndex):
+                self.result()
+        self.assertEqual(self.result()['total'], 0)
+
+    def test_privacy_tightened_during_search_discards_batched_results(self):
+        from spikes.project_search import extract
+        changed = False
+        def tighten(*args):
+            nonlocal changed
+            if not changed:
+                changed = True
+                self.f.save(self.f.b, 'Tajný most needle', id_=self.source, new=False, privacy='local-only')
+            return extract(*args)
+        with patch('spikes.project_search.extract', side_effect=tighten):
+            with self.assertRaises(StaleIndex):
+                self.search.search(self.f.a, 'needle', boundary='private-network')
+        self.assertEqual(self.search.search(self.f.a, 'needle', boundary='private-network')['total'], 0)
+
+    def test_pending_write_during_search_is_not_hidden_by_unchanged_head(self):
+        from spikes.project_search import extract
+        from spikes.project_relation_resolver import RelationViewUnavailable
+        ws = self.f.artifacts.workspace(self.f.a)
+        head = ws.git.head()
+        interrupted = False
+        def crash(stage):
+            if stage == 'prepared':
+                raise RuntimeError('interrupted revocation')
+        def start_revocation(*args):
+            nonlocal interrupted
+            if not interrupted:
+                interrupted = True
+                with self.assertRaises(RuntimeError):
+                    self.f.revoke(self.f.a, self.f.b, self.relation, checkpoint=crash)
+            return extract(*args)
+        with patch('spikes.project_search.extract', side_effect=start_revocation):
+            with self.assertRaises(RelationViewUnavailable):
+                self.result()
+        self.assertTrue(interrupted)
+        self.assertEqual(ws.git.head(), head)
+        ws.recover()
+        self.assertEqual(self.result()['total'], 0)
 
     def test_privacy_tightening_filters_even_historical_pin(self):
         row = self.result()['results'][0]
