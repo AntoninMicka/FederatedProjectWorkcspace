@@ -5,6 +5,54 @@ SPDX-License-Identifier: MPL-2.0
 
 # Veřejný katalog reuse
 
+PROJECT-SEARCH-01 — oprava časového limitu **adapt/reuse**: původní
+`ProjectRelationResolver.catalog/pin/read` sdílí ověřený graf a neměnné
+snapshoty pouze uvnitř jednoho `read_batch`. Před vydáním výsledku se čerstvě
+ověří přístup, celý graf/HEAD/pending stav a použité publikační doklady.
+Stejnou cestu používá otevření nalezeného místa. **Reject:** zvýšení timeoutu
+jako náhrada odstranění opakovaných scanů, persistentní přístupová cache,
+vynechání závěrečné autorizace nebo nový index/writer. Obnova zůstává podle
+ADR 0003/0022. [Rozsah a regrese opravy](docs/project-search-contract.md#oprava-opakované-validace-grafu).
+
+PROJECT-SEARCH-01-E **adapt/reuse**: průběžná autorizace resolverů a původní
+Git/Index recovery zůstávají autoritou. TaskOutcomes/ChatService nyní kontrolují
+aktuální projektový přístup a síťovou privacy i při čtení uloženého výsledku;
+local-only task historie se nepřenáší do webového pokračování. **Reject:**
+cache jako oprávnění, index jako journal, nové persistentní vrstvy a tiché
+vracení starých výsledků po ztrátě přístupu. Důkazy a hranice:
+[bezpečnost hledání E](docs/project-search-contract.md#oprávnění-privacy-a-recovery-e).
+
+PROJECT-SEARCH-01-D **adapt/reuse**: ProjectSearch, request-local ChatService,
+ContextBuilder, explicitní task plan, registr rolí, OllamaRuns a společný
+stream/cancel lifecycle. Providerově neutrální deklarace `project_search`
+má první podporovaný continuation adaptér pro Ollamu; ostatní kombinace se
+viditelně odmítají. Žádný nový store ani provider klient. **Reject:** skryté
+přepnutí na web, automatický placený retry, volba cizího project ID modelem
+a použití nalezených pasáží bez nového manifestu a autorizace. Hranice:
+[projektové hledání D](docs/project-search-contract.md#modelový-nástroj-d).
+
+PROJECT-SEARCH-01-A **reuse/adapt — návrh**: validované čtení Projects/Workspace,
+relační Index, Sources, CrossReferences, ProjectRelationResolver, inertní textové
+projekce náhledu a PDF, ContextBuilder a rozpočty web/research workflow.
+Index dnes nemá fulltext obsahu. **Reject:** druhá datová autorita, povinná
+vektorová DB/embeddings, automatický OCR a obcházení autorizace resolverů.
+Nový externí kód ani závislost se nepřebírá. Rozsah, pokrytí formátů a recovery:
+[kontrakt projektového hledání](docs/project-search-contract.md).
+
+PROJECT-SEARCH-01-B **adapt/reuse — implementace služby**: katalog/pin/read
+ProjectRelationResolver, živé explicitní CrossReferences a původní Workspace
+rebuild indexu. Hledání používá ověřený Git snapshot bez nové persistentní
+projekce. Adaptuje inertní HTML a PDF extrakci; zachovává limity a viditelné
+nepokrytí. Nový writer ani externí závislost nevzniká; HTTP/LLM integrace je
+další samostatný rozsah stejné dávky.
+
+PROJECT-SEARCH-01-C **adapt/reuse**: ProjectSearch a opětovná autorizace pinů,
+request-local identita/scope ChatService, společný desktop/web shell a původní
+HTTP admission. Samostatný čtecí dialog uchovává rozepsaný editor; zobrazení
+pasáže používá inertní text a Unicode offsety, nezavádí editor ani writer.
+Reject: přepnutí zdrojového projektu kvůli náhledu, klientem volená privacy
+boundary a záměna chyby hledání za prázdný výsledek. Persistentní vrstvy ani
+crash boundaries se nemění. Rozsah: kontrakt projektového hledání výše.
 Laboratorní pozadí **reuse** dodaný reviewovaný skript a rasterové podklady,
 sdílený layout, nativní piny, CAS/journal a immutable vydání. **Adapt:**
 kompozice pro jednu doménu, statický náhled a ovládání pohybu. **Reject:**

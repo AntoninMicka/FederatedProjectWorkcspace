@@ -549,6 +549,12 @@ class ChatService:
         """
         return self.relation_resolver(project_id)
 
+    def project_search(self, project_id):
+        from spikes.project_search import ProjectSearch
+        service = ProjectSearch(self.node_path, user_id=self._identity()[1])
+        service.resolver = self.project_source_provider(project_id)
+        return service
+
     def _relation_inputs(self, request):
         values = request.get('selected_relation_inputs', [])
         require(isinstance(values, list) and len(values) <= 32, 'Select at most 32 shared inputs')
@@ -1598,7 +1604,10 @@ class ChatService:
                     'task_history', [])
             else:
                 history = _task_history(tasks, node_id, user_id, request,
-                                        external=choice.adapter_id in EXTERNAL_ADAPTERS)
+                                        external=choice.adapter_id in EXTERNAL_ADAPTERS
+                                        or getattr(self.projects, 'network', False))
+        if getattr(self.projects, 'network', False):
+            history = [item for item in history if item['privacy'] != 'local-only']
         prior = prior + history
         require(choice.mode == 'orchestration',
                 'Explicit task routing requires task mode')
@@ -1709,6 +1718,9 @@ class ChatService:
                 'Selected task execution binding changed')
         strongest = max((item['privacy'] for item in prepared.manifest['inputs']),
                         key=PRIVACY_ORDER.__getitem__)
+        if getattr(self.projects, 'network', False) and strongest == 'local-only':
+            from spikes.administration import AccessDenied
+            raise AccessDenied('Local-only task context cannot cross the network boundary')
         if edit_target is not None:
             if plan.privacy_override:
                 from spikes.task_file_edit import validate_privacy_override
@@ -1742,7 +1754,13 @@ class ChatService:
             handoff = builder.authorize_for_dispatch(prepared, authority=authority,
                                                      target=binding.target())
             role = ROLES.resolve('task-output', role_revision)
-            if control is not None:
+            if plan.project_search:
+                from spikes.project_search_tool import dispatch as dispatch_project_search
+                response, project_search_report, strongest = dispatch_project_search(
+                    self, request, builder, prepared, authority, binding, adapter, role, run_selection,
+                    on_delta=on_delta, on_status=on_status, control=control,
+                    conversation=conversation, prior=prior, language=language)
+            elif control is not None:
                 require(plan.execution == 'local-ollama', 'Streaming task requires Ollama')
                 adapter.prepare(handoff, binding, role, 'json', stream=True, run_selection=run_selection)
                 control.start()
@@ -1838,12 +1856,15 @@ class ChatService:
                 'task_plan_sha256': plan.digest(),
                 'run_selection': run_selection.public_serialize(),
                 'run_selection_sha256': run_selection.digest()}
+        if plan.project_search:
+            routed['project_search'] = project_search_report
         durable = TaskOutcomes(root).prepare(node_id=node_id, user_id=user_id,
                                              request=stored_request, routed=routed)
         if outcome.kind == 'direct-answer' and durable['state'] == 'prepared':
             durable = TaskOutcomes(root).finish(request['task_id'], node_id, user_id,
                 'completed', result={'schema_version': 1, 'kind': 'direct-answer',
-                                     'content': outcome.content})
+                                     'content': outcome.content,
+                                     **({'project_search': project_search_report} if plan.project_search else {})})
         routed['projection'] = (self._task_projection(durable['projection'])
                                 if outcome.kind == 'presentation-draft'
                                 else durable['projection'])
@@ -1852,9 +1873,11 @@ class ChatService:
     def task_outcomes(self, *, project_id, thread_id=None):
         uuid(project_id)
         if thread_id is not None: uuid(thread_id)
+        self.cross_references().authorize(project_id)
         node_id, user_id = self._identity()
         return [self._task_projection(item) for item in
-                TaskOutcomes(self._root()).list(node_id, user_id, project_id, thread_id)]
+                TaskOutcomes(self._root()).list(node_id, user_id, project_id, thread_id)
+                if not (getattr(self.projects, 'network', False) and item['privacy'] == 'local-only')]
 
     @staticmethod
     def _search_request_fields(request):
@@ -2534,8 +2557,15 @@ class ChatService:
                 'budget_used': used, 'rounds': rounds, 'next_queries': next_queries,
                 'model_final_is_judgment': True}
 
+    def _task_boundary(self, projection):
+        from spikes.administration import AccessDenied
+        self.cross_references().authorize(projection['project_id'])
+        if getattr(self.projects, 'network', False) and projection['privacy'] == 'local-only':
+            raise AccessDenied('Task outcome is unavailable across this boundary')
+
     def _task_projection(self, projection):
         """Attach display-only provider output without duplicating durable state."""
+        self._task_boundary(projection)
         runs = PublicSourceRuns(self._root())
         if runs.path.exists():
             node_id, user_id = self._identity(); runs.recover()
@@ -2587,6 +2617,7 @@ class ChatService:
                 'Invalid task cancellation')
         node_id, user_id = self._identity()
         current = TaskOutcomes(self._root()).get(request['task_id'], node_id, user_id)
+        self._task_boundary(current['projection'])
         if current['request'].get('task_plan', {}).get('output_kind') == 'file-edit':
             from spikes.task_file_edit import cancel
             return cancel(self, request['task_id'])

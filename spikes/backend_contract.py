@@ -209,6 +209,8 @@ ROLES = RoleRegistry((
                    'generate-text', 'json'),
     RoleDefinition(1, 'task-output', 'task-output-conversation-v1',
                    'generate-text', 'json'),
+    RoleDefinition(1, 'task-output', 'task-output-project-search-v1',
+                   'generate-text', 'json'),
     RoleDefinition(1, 'task-output', 'task-output-conversation-search-v1',
                    'generate-text', 'json'),
     RoleDefinition(1, 'task-output', 'task-output-search-query-v1',

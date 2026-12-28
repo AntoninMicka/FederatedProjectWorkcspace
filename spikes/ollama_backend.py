@@ -763,12 +763,14 @@ class OllamaAdapter:
                         markdown_schema = output_schema_v3(scopes[0])
                     else:
                         markdown_schema = output_schema(scopes[0])
+                from spikes.project_search_tool import OUTPUT_SCHEMA as PROJECT_SEARCH_FORMAT
                 body['format'] = {
                     ADDITIONS_ROLE: markdown_schema,
                     BLOCK_ROLE: markdown_schema,
                     'task-output-markdown-patch-v2': markdown_schema,
                     'task-output-markdown-patch-v1': output_schema(),
                     'task-output-conversation-v1': _DIRECT_ANSWER_FORMAT,
+                    'task-output-project-search-v1': PROJECT_SEARCH_FORMAT,
                     'task-output-conversation-search-v1': _ANSWER_OR_SEARCH_FORMAT,
                     'task-output-search-query-v1': _SEARCH_REQUEST_FORMAT,
                     'task-output-document-v1': _DOCUMENT_DRAFT_FORMAT,
@@ -794,6 +796,12 @@ class OllamaAdapter:
             body['options'] = {'num_predict': DEPENDENCY_PREDICT, 'temperature': 0, 'num_ctx': window}
             body['think'] = False
             body = {key: body[key] for key in sorted(body)}
+        if role is not None and role.revision == 'task-output-project-search-v1':
+            from spikes.project_search_tool import MAX_OUTPUT_TOKENS
+            from spikes.markdown_patch import context_window
+            window = context_window(body['prompt'], body.get('system', ''), output_tokens=MAX_OUTPUT_TOKENS)
+            require(window is not None, 'Project search context exceeds model budget')
+            body['options'] = {'num_predict': MAX_OUTPUT_TOKENS, 'temperature': 0, 'num_ctx': window}
         ordered_patch = role is not None and role.revision in {'task-output-file-edit-patch-v4', 'task-output-file-edit-patch-v5', 'task-output-markdown-patch-v1', 'task-output-markdown-patch-v2', 'task-output-markdown-patch-v3', 'task-output-roadmap-additions-v1'}
         if ordered_patch:
             task = json.loads(handoff.payload).get('task', {})
