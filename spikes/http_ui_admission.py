@@ -10,7 +10,6 @@ from spikes.http_admission_policy import ROUTE_LANES, PROJECT_ROUTES, ACTION_LAN
 HTTP_UI_ADMISSION_JS = r'''
 (()=>{
  const send=window.fetch.bind(window),lanes=new Map();let totalPending=0;
- const queueWaitMs=5000;
  const now=()=>globalThis.performance?.now?.()??Date.now();
  const routeLanes=Object.freeze(__FPW_ROUTE_LANES__);
  const projectFields=Object.freeze(__FPW_PROJECT_FIELDS__);
@@ -43,6 +42,11 @@ HTTP_UI_ADMISSION_JS = r'''
    }catch(error){}
   }
 
+  // Publication already has a 120 s total request deadline (including this
+  // queue). Its validated project reads can themselves exceed 5 s. Project
+  // writes, sharing and relations wait as long as the server's owner queue.
+  // Preserve FIFO ownership; the caller signal can still end it earlier.
+  const queueWaitMs=url.pathname.startsWith('/v1/project-publication/')?120000:key==='relations'||key.startsWith('project:')?20000:5000;
   const state=lanes.get(key)||{active:null,queue:[]};
   const entry={start:null};let released=false,dispatched=false,waitingError=null,timer;
   const acquiring=new AbortController();let resolve,reject,finish;

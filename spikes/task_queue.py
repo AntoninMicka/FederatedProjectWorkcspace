@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import stat
-import subprocess
 import time
 from uuid import uuid4
 
@@ -16,6 +15,7 @@ from spikes.request_ownership import bounded_flock
 from spikes.task_graph import dependency_start_blockers
 from spikes.journal import sync_dir
 from spikes.local_api import private_directory
+from spikes.store_location import outside_git
 from spikes.metadata import require, uuid
 from spikes.projects import Projects
 
@@ -123,9 +123,7 @@ class TaskQueue:
         else:
             sync_dir(self.root.parent)
         private_directory(self.root)
-        outside = subprocess.run(['git', '-C', str(self.root), 'rev-parse', '--show-toplevel'],
-                                 capture_output=True, timeout=5)
-        require(outside.returncode == 128, 'Queue storage must be outside Git')
+        outside_git(self.root, 'Queue storage must be outside Git')
         key = hashlib.sha256(canonical(['owner', actor_id])).hexdigest()
         path = self.root / (key + '.json')
         fd = os.open(self.root / (key + '.lock'), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)

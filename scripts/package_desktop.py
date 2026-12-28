@@ -40,7 +40,9 @@ def sources(root):
              'docs/public-source-reader-acceptance.md',
              'docs/public-sources-research.md', 'docs/release-0.1.0.md',
              'docs/roadmap-visualization.md', 'docs/task-planning.md',
-             'docs/project-chat-sync.md', 'docs/julia-runner.md')]
+             'docs/project-chat-sync.md', 'docs/julia-runner.md',
+             'docs/publication-model-a-contract.md', 'docs/publication-model-a-verification.md',
+             'docs/publication-model-a-design-handoff.md', 'docs/publication-reference-comparison.md')]
     paths.append(root / 'docs/roadmap-graph.json')
     paths.append(root / 'docs/ide-file-bridge.md')
     paths.extend(root / 'extensions/workspace-bridge' / name

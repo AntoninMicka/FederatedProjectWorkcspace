@@ -197,7 +197,7 @@ class Sources(Artifacts):
                     for item in requests), 'Celá dávka musí patřit jedné verzi projektu.')
         author = author_id or ProjectCreation(self.node_path).author_id()
         uuid(author)
-        require(importer_name == 'google-drive-import', 'Invalid batch importer')
+        require(importer_name in {'google-drive-import','workspace-native-import'}, 'Invalid batch importer')
         prepared, seen, total = [], set(), 0
         for request in requests:
             uuid(request['artifact_id'])
@@ -217,7 +217,7 @@ class Sources(Artifacts):
                     'Vyplňte název zdroje do 200 znaků.')
             imported = {'imported_at': request['created_at'], 'imported_by': author,
                         'content_sha256': request['sha256'],
-                        'importer': {'name': importer_name, 'version': '1'}}
+                        'importer': {'name': importer_name, 'version': '1' if importer_name=='google-drive-import' else '2'}}
             for key in ('source_author', 'source_created_at', 'source_revision',
                         'source_mime_type', 'export_mime_type'):
                 if request.get(key) is not None:
@@ -233,7 +233,7 @@ class Sources(Artifacts):
             validate_metadata(meta, sidecar=True)
             prepared.append((request, raw, meta))
         ws = self.workspace(project_id)
-        intent = {'action': 'import-google-drive-sources', 'project_id': project_id,
+        intent = {'action': 'import-google-drive-sources' if importer_name=='google-drive-import' else 'import-native-sources', 'project_id': project_id,
                   'base_head': base_head, 'author_id': author,
                   'sources': [{key: value for key, value in request.items()
                                if key != 'content'} for request in requests]}

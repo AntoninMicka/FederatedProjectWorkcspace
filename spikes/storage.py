@@ -73,8 +73,8 @@ class Git:
         self.run('commit', '-m', message)
         return self.head()
 
-    def snapshot(self, commit, *, env_extra=None, _blob_cache=None):
-        """Read artifact/registry bytes from a fixed commit or tree under PoC limits."""
+    def entries(self, commit, *, env_extra=None):
+        """List a fixed artifact/registry tree as (path, blob ID, size) within limits."""
         entries = self.run('ls-tree', '-r', '-l', '-z', commit, '--', 'artifacts/',
                            'registries/', env_extra=env_extra).stdout
         objects = []
@@ -88,8 +88,13 @@ class Git:
             size = int(length)
             total += size
             require(0 <= size <= MAX_FILE and total <= MAX_SNAPSHOT and len(objects) < 10000,
-                    'Snapshot exceeds limits')
+                    f'Snapshot exceeds limits ({MAX_SNAPSHOT // (1024 * 1024)} MiB or 10000 files)')
             objects.append((path, oid, size))
+        return objects
+
+    def snapshot(self, commit, *, env_extra=None, _blob_cache=None):
+        """Read a fixed artifact/registry tree under the node's snapshot limits."""
+        objects = self.entries(commit, env_extra=env_extra)
         if not objects:
             return {}
         files, missing = {}, []
@@ -101,8 +106,17 @@ class Git:
                 files[path] = data
         if not missing:
             return files
-        # Preflight all limits before requesting bytes. One process reads only
-        # fixed object IDs; filenames and blob content never enter its protocol.
+        # entries() checked all limits before any bytes are requested.
+        files.update(self.blobs(missing, env_extra=env_extra, _blob_cache=_blob_cache))
+        return (files if _blob_cache is None else
+                {path: files[path] for path, _, _ in objects})
+
+    def blobs(self, missing, *, env_extra=None, _blob_cache=None):
+        """Read listed (path, blob ID, size) rows with one process.
+
+        Only fixed object IDs enter its protocol, never filenames or content.
+        """
+        files = {}
         output = self.run('cat-file', '--batch', binary=True, env_extra=env_extra,
                           input=''.join(oid + '\n' for _, oid, _ in missing).encode('ascii')).stdout
         offset = 0
@@ -118,8 +132,7 @@ class Git:
                 _blob_cache.put(oid, files[path])
             offset = end + 1
         require(offset == len(output), 'Unexpected Git batch data')
-        return (files if _blob_cache is None else
-                {path: files[path] for path, _, _ in objects})
+        return files
 
 
 class StaleIndex(RuntimeError):

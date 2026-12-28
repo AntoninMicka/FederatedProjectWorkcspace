@@ -13,7 +13,6 @@ import re
 import secrets
 import sqlite3
 import stat
-import subprocess
 import time
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -21,6 +20,7 @@ import zipfile
 
 from spikes.administration import Administration
 from spikes.artifact_actions import ArtifactActions
+from spikes.store_location import outside_git
 from spikes.metadata import require, uuid
 from spikes.projects import Projects
 from spikes.sqlite_ownership import sqlite_connection
@@ -81,9 +81,7 @@ class IdeBridge:
         require(stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o700
                 and info.st_uid == os.getuid() and self.root.resolve() == self.root,
                 'Unsafe bridge state directory')
-        result = subprocess.run(['git', '-C', str(self.root), 'rev-parse', '--show-toplevel'],
-                                capture_output=True, timeout=5)
-        require(result.returncode != 0, 'Bridge state must be outside Git')
+        outside_git(self.root, 'Bridge state must be outside Git')
         path = self.root / 'bridge.sqlite'
         fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         try:
@@ -117,9 +115,7 @@ class IdeBridge:
         root.mkdir(parents=True, mode=0o700, exist_ok=True)
         from spikes.local_api import private_directory
         private_directory(root)
-        result = subprocess.run(['git', '-C', str(root), 'rev-parse', '--show-toplevel'],
-                                capture_output=True, timeout=5)
-        require(result.returncode == 128, 'Discovery must be outside Git')
+        outside_git(root, 'Discovery must be outside Git')
         with self.database() as db:
             rows = list(db.execute('SELECT id,digest,record FROM connections WHERE revoked=0'))
             connection_ids = {row['id'] for row in rows}

@@ -21,6 +21,10 @@ from tests import test_ide_bridge_panel as fixtures
 from tests import test_project_http_ownership as ownership
 
 
+from tests.fixtures import short_owner_wait
+setUpModule, tearDownModule = short_owner_wait()
+
+
 class IDEWaitingDeadlineTests(unittest.TestCase):
     def test_owner_release_after_deadline_cannot_dispatch_expired_waiter(self):
         lane = BoundedWaitingLane()
@@ -140,14 +144,18 @@ class IDEHTTPOwnershipTests(unittest.TestCase):
                 self.service.eligible_projects(actor)
 
     def test_catalog_rejects_head_change_during_snapshot_validation(self):
+        from spikes import validated_commits
         from spikes.metadata import validate_snapshot
         from spikes.storage import StaleIndex
         git = self.projects.repository(self.pid)
-        def advance_head(files):
-            entities = validate_snapshot(files)
+        def advance_head(files, **kwargs):
+            entities = validate_snapshot(files, **kwargs)
             git.run('commit', '--allow-empty', '-m', 'Concurrent test commit')
             return entities
-        with patch('spikes.workspace.validate_snapshot', side_effect=advance_head):
+        catalog = self.service.projects.catalog()
+        validated_commits.clear()
+        with patch.object(self.service.projects, 'catalog', return_value=catalog), \
+                patch('spikes.workspace.validate_snapshot', side_effect=advance_head):
             with self.assertRaises(StaleIndex):
                 self.service.eligible_projects(self.service.connection_actor(self.record))
 

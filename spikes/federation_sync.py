@@ -38,7 +38,9 @@ from spikes.http_deadline import DeadlineHTTPSConnection
 from spikes.git_budget import GitDeadlineExceeded, git_budget
 from spikes.git_transfer import MAX_BUNDLE, git_run
 from spikes.history_validation import validate_histories
-from spikes.sync_retry import automatic_retry
+from spikes.sync_refusal import (
+    REJECTED, TOO_LARGE, peer_code, refusal_fields, refusing, stored_reason)
+from spikes.sync_retry import REFUSED_RECHECK, automatic_retry
 from spikes.journal import sync_dir
 from spikes.metadata import peer_unsupported_version, require, require_version
 from spikes.network_backend import private_root
@@ -270,7 +272,8 @@ def _scope_allows(scope, ref):
     return content_policy_allows(scope, ref)
 
 
-EXCHANGE_VERSIONS = frozenset({2, 3})
+# Version 4 carries a difference against commits both nodes hold (AUDIT-B12).
+EXCHANGE_VERSIONS = frozenset({2, 3, 4})
 
 
 def validate_exchange(value):
@@ -287,6 +290,16 @@ def validate_exchange(value):
                 isinstance(value.get('pool_sha256'), str) and re.fullmatch(r'[a-f0-9]{64}', value['pool_sha256']),
                 'Invalid pool transfer metadata')
         require(value.get('sharing_level') == 'same-team' and value.get('scope') == {'mode': 'all'},
+                'Pool synchronization requires full same-team project sharing')
+    if value['schema_version'] == 4:
+        from spikes.content_parts import commit_list
+        fields |= {'bundle_base', 'known_objects', 'pool_size', 'pool_sha256'}
+        for name in ('bundle_base', 'known_objects'): commit_list(value.get(name))
+        size = value.get('pool_size')
+        require(type(size) is int and 0 <= size <= MAX_POOL_PAYLOAD
+                and isinstance(value.get('pool_sha256'), str)
+                and re.fullmatch(r'[a-f0-9]{64}', value['pool_sha256']), 'Invalid pool transfer metadata')
+        require(size == 0 or value.get('sharing_level') == 'same-team' and value.get('scope') == {'mode': 'all'},
                 'Pool synchronization requires full same-team project sharing')
     require(set(value) == fields, 'Invalid content sync exchange')
     for field in ('operation_id', 'project_id', 'source_node_id', 'recipient_node_id'):
@@ -409,7 +422,8 @@ def _bundle_snapshot(workspace, scope, expected=None):
 
 
 @git_budget()
-def _build_bundle(node, project_id, scope, *, verified=None, peer_known_refs=None):
+def _build_bundle(node, project_id, scope, *, verified=None, peer_known_refs=None, peer_objects=None,
+                  built_base=None):
     binding = _binding(node, project_id)
     if binding is None:
         return [], b''
@@ -435,11 +449,22 @@ def _build_bundle(node, project_id, scope, *, verified=None, peer_known_refs=Non
                 str(workspace.git.root),
                 *[row['head'] + ':' + row['ref'] for row in refs])
         bundle = root / 'project.bundle'
-        git_run(exported, 'bundle', 'create', str(bundle), *[row['ref'] for row in refs])
-        require(bundle.stat().st_size <= MAX_BUNDLE, 'Content sync bundle exceeds 64 MiB')
+        heads = [row['head'] for row in refs]; excluded = []
+        if peer_objects is not None:
+            from spikes.content_parts import exchange_base, _present
+            base = exchange_base(exported, heads, peer_objects); built_base.extend(base)
+            excluded = ['--not', *base] if base else []
+        git_run(exported, 'bundle', 'create', str(bundle), *[row['ref'] for row in refs], *excluded)
+        require(bundle.stat().st_size <= MAX_BUNDLE, TOO_LARGE)
         payload = bundle.read_bytes()
-        # Keep validation of the exact exported graph, not only source history.
-        _validate_git_bundle(payload, refs, project_id, root / 'verify.git')
+        if peer_objects is None:
+            # Keep validation of the exact exported graph, not only source history.
+            _validate_git_bundle(payload, refs, project_id, root / 'verify.git')
+        else:
+            # The isolated export is that graph; the peer validated its own commits.
+            require(_bundle_refs(exported, bundle) == refs, 'Git bundle refs differ from shared branches')
+            validate_histories(exported, heads, project_id, PRIVACY,
+                               trusted=_present(exported, peer_objects))
     if _binding(node, project_id) != binding:
         raise SyncBusy('Project registration changed during bundle preparation', resource='snapshot-changed')
     _bundle_snapshot(workspace, scope, refs)
@@ -478,8 +503,14 @@ def _trusted_heads(node, project_id):
     return sorted(set(raw))[:64]
 
 
+def _bundle_refs(git, bundle):
+    listed = git_run(git, 'bundle', 'list-heads', str(bundle)).stdout.splitlines()
+    return sorted([{'head': line.split()[0], 'ref': line.split()[1]} for line in listed],
+                  key=lambda row: row['ref'])
+
+
 @git_budget()
-def _validate_git_bundle(payload, refs, project_id, repo, trusted=()):
+def _validate_git_bundle(payload, refs, project_id, repo, trusted=(), staged=()):
     """Check the native bundle in an isolated object store.
 
     Every commit not reachable from ``trusted`` (the receiver's own validated
@@ -489,9 +520,11 @@ def _validate_git_bundle(payload, refs, project_id, repo, trusted=()):
     git=Git(repo);git_run(git,'init','--bare','--template=')
     bundle=repo.parent/('verify-'+str(uuid4())+'.bundle');bundle.write_bytes(payload)
     try:
-        listed=git_run(git,'bundle','list-heads',str(bundle)).stdout.splitlines()
-        actual=sorted([{'head':line.split()[0],'ref':line.split()[1]} for line in listed],key=lambda row:row['ref'])
+        actual=_bundle_refs(git,bundle)
         require(actual==refs,'Git bundle refs differ from signed inventory')
+        for source, base in staged:
+            git_run(git,'-c','protocol.file.allow=always','fetch','--no-tags',str(source.root),
+                    *[item+':refs/base/'+item for item in base])
         git_run(git,'-c','protocol.file.allow=always','fetch','--no-tags',str(bundle),
                 *[row['ref']+':'+row['ref'] for row in actual])
         present = [head for head in trusted
@@ -536,9 +569,28 @@ def _verify_bundle(node, exchange, payload, service=None):
         root = private_root(node)
         with tempfile.TemporaryDirectory(prefix='sharing-verify-', dir=root) as directory:
             directory = Path(directory)
+            trusted, staged = _trusted_heads(node, exchange['project_id']), None
+            if exchange['schema_version'] == 4:
+                from spikes.content_parts import staged_base
+                # Slices were validated when the quarantine accepted them.
+                staged, held = staged_base(node, exchange, service)
+                trusted = sorted({*trusted, *held, *exchange['bundle_base']})
             _validate_git_bundle(bundle_payload,exchange['refs'],exchange['project_id'],directory/'repo.git',
-                                 trusted=_trusted_heads(node, exchange['project_id']))
+                                 trusted=trusted, staged=staged or ())
     return bundle_payload, chats
+
+
+def _stage_exchange(node, git, exchange, payload, directory, service):
+    """Bring the exchange's objects in; its quarantine supplies the base."""
+    base = exchange.get('bundle_base', ()); prefix = 'refs/workspace/sharing-base/' + exchange['operation_id'] + '/'
+    if base:
+        from spikes.content_parts import staged_base
+        for source, commits in staged_base(node, exchange, service)[0]:
+            git_run(git, '-c', 'protocol.file.allow=always', 'fetch', '--no-tags',
+                    str(source.root), *[item + ':' + prefix + item for item in commits])
+    _stage_refs(git, payload, exchange['operation_id'], exchange['refs'], directory)
+    for item in base:
+        git_run(git, 'update-ref', '-d', prefix + item, item)
 
 
 def _stage_refs(git, payload, operation_id, refs, directory):
@@ -553,7 +605,7 @@ def _stage_refs(git, payload, operation_id, refs, directory):
                 bundle.name, *mappings)
 
 
-def _apply_existing(node, exchange, payload, checkpoint, authorize):
+def _apply_existing(node, exchange, payload, checkpoint, authorize, service=None):
     project_id = exchange['project_id']; operation_id = exchange['operation_id']
     workspace = Projects(node).workspace(project_id, blocking=False)
     current_ref = workspace._branch()
@@ -585,8 +637,7 @@ def _apply_existing(node, exchange, payload, checkpoint, authorize):
         require(not git_run(workspace.git, 'status', '--porcelain',
                             '--untracked-files=all').stdout,
                 'Shared project worktree must be clean')
-        _stage_refs(workspace.git, payload, operation_id, exchange['refs'],
-                    workspace.journal.state)
+        _stage_exchange(node, workspace.git, exchange, payload, workspace.journal.state, service)
         authorize()
         for row in exchange['refs']:
             ref, candidate = row['ref'], row['head']
@@ -667,7 +718,7 @@ def _sync_tree(root):
         sync_dir(parent)
 
 
-def _apply_initial(node, exchange, payload, checkpoint, authorize):
+def _apply_initial(node, exchange, payload, checkpoint, authorize, service=None):
     root = private_root(node)
     stage = root / 'sharing-staging' / exchange['operation_id']
     stage.parent.mkdir(mode=0o700, exist_ok=True); stage.mkdir(mode=0o700, exist_ok=True)
@@ -700,7 +751,7 @@ def _apply_initial(node, exchange, payload, checkpoint, authorize):
         git = Git(repo); git_run(git, 'init', '--template=',
                                  '--initial-branch=' + chosen[len('refs/heads/'):])
         (repo / '.git').chmod(0o700)
-        _stage_refs(git, payload, exchange['operation_id'], exchange['refs'], stage)
+        _stage_exchange(node, git, exchange, payload, stage, service)
         for row in exchange['refs']:
             suffix = row['ref'][len('refs/heads/'):]
             source = 'refs/workspace/sharing/' + exchange['operation_id'] + '/' + suffix
@@ -781,10 +832,10 @@ def _apply_verified_history(node, exchange, payload, checkpoint, authorize, serv
         phase(stage + '-git')
         if _binding(node, exchange['project_id']) is None:
             conflict = _apply_initial(
-                node, exchange, bundle_payload, checkpoint, authorize)
+                node, exchange, bundle_payload, checkpoint, authorize, service)
         else:
             conflict = _apply_existing(
-                node, exchange, bundle_payload, checkpoint, authorize)
+                node, exchange, bundle_payload, checkpoint, authorize, service)
     if chats is not None:
         # The durable inbound request is the cross-store recovery authority.
         # Retry first makes Git idempotently current, then atomically applies
@@ -808,7 +859,8 @@ def _apply_verified_history(node, exchange, payload, checkpoint, authorize, serv
 
 
 def _prepare(service, peer_id, project_id, operation_id, known_remote_refs,
-             *, known_remote_chats=None, force_bundle, verified=None, peer_known_refs=None, captured_state=None):
+             *, known_remote_chats=None, force_bundle, verified=None, peer_known_refs=None, captured_state=None,
+             peer_objects=None, known_objects=None):
     local_id, peer, shares, commit = _authority(service, peer_id)
     scope = _policy(peer, shares, project_id)
     if verified is not None and not (
@@ -819,8 +871,10 @@ def _prepare(service, peer_id, project_id, operation_id, known_remote_refs,
             and verified.source_fingerprint == peer['fingerprint']
             and verified.scope == canonical(scope)):
         verified = None
+    built_base = []
     refs, bundle_payload = ([], b'') if scope is None else _build_bundle(
-        service.node, project_id, scope, verified=verified, peer_known_refs=peer_known_refs)
+        service.node, project_id, scope, verified=verified, peer_known_refs=peer_known_refs,
+        **({} if peer_objects is None else {'peer_objects': peer_objects, 'built_base': built_base}))
     chats, chat_payload = ([], b'') if scope is None else export_project_chats(
         service.node, service, peer_id, project_id)
     if not chats:
@@ -853,7 +907,11 @@ def _prepare(service, peer_id, project_id, operation_id, known_remote_refs,
         if pool_payload:
             require(_inventory(Projects(service.node).workspace(project_id).git, scope) == refs,
                     'Project changed during pool export; retry with a current snapshot')
-    if pool_payload:
+    if peer_objects is not None:
+        exchange = validate_exchange(dict(exchange, schema_version=4, bundle_base=built_base if bundle_payload else [],
+            known_objects=sorted(known_objects or []), pool_size=len(pool_payload),
+            pool_sha256=hashlib.sha256(pool_payload).hexdigest()))
+    elif pool_payload:
         exchange = validate_exchange(dict(exchange, schema_version=3, pool_size=len(pool_payload),
             pool_sha256=hashlib.sha256(pool_payload).hexdigest()))
     require(_authority(service, peer_id) == (local_id, peer, shares, commit), 'Pool sharing policy changed')
@@ -961,9 +1019,10 @@ class SyncReceiver:
                              'response_envelope,response_bundle FROM inbound '
                              'WHERE operation_id=?', (exchange['operation_id'],)).fetchone()
             if row:
-                require(row[0] == digest and row[1] == encoded
-                        and bytes(row[2]) == payload,
-                        'Content sync operation ID belongs to another request')
+                with refusing('operation-conflict'):
+                    require(row[0] == digest and row[1] == encoded
+                            and bytes(row[2]) == payload,
+                            'Content sync operation ID belongs to another request')
                 if row[3] is not None:
                     require(row[4] is not None, 'Incomplete saved content sync response')
                     saved = (json.loads(row[3]), bytes(row[4]))
@@ -974,7 +1033,8 @@ class SyncReceiver:
             # A completed replay needs no publication. An interrupted project
             # operation must retain its existing roll-forward path, including
             # its own dirty worktree. Only reject otherwise unowned local edits.
-            workspace = Projects(self.node).workspace(exchange['project_id'], blocking=False)
+            with refusing('destination-unavailable'):
+                workspace = Projects(self.node).workspace(exchange['project_id'], blocking=False)
             with workspace.journal.lock(), workspace.journal.connect() as project_db:
                 recovering = (workspace._active(project_db)
                               or project_db.execute('SELECT 1 FROM pending').fetchone())
@@ -983,7 +1043,7 @@ class SyncReceiver:
                         '--untracked-files=all').stdout:
                     raise SyncConflict('Destination has local changes; review project conflicts')
         phase('receive-verify-history')
-        with git_budget(budget):
+        with refusing('content-invalid'), git_budget(budget):
             bundle, _ = _verify_bundle(self.node, exchange, payload, self.service)
         verified = _VerifiedInboundBundle(
             exchange['operation_id'], exchange['project_id'], peer['id'], local_id, peer['fingerprint'],
@@ -1003,8 +1063,9 @@ class SyncReceiver:
                     and current_peer['sharing_level'] == exchange['sharing_level'],
                     'Content sync authority changed before publication')
         phase('receive-publication')
-        conflict = _apply_verified_history(
-            self.node, exchange, payload, checkpoint, authorize, self.service)
+        with refusing('publication-failed'):
+            conflict = _apply_verified_history(
+                self.node, exchange, payload, checkpoint, authorize, self.service)
         with _database(self.node) as db:
             if exchange['bundle_size'] or exchange['chat_size']:
                 previous = db.execute('SELECT refs FROM accepted WHERE peer_id=? '
@@ -1024,18 +1085,26 @@ class SyncReceiver:
         known = exchange['known_remote_refs']
         known_chats = exchange['known_remote_chats']
         phase('receive-prepare-response')
-        response_state = {}
-        response, response_payload, _, local_refs, local_chats = _prepare(
-            self.service, peer['id'], exchange['project_id'],
-            exchange['operation_id'], exchange['refs'],
-            known_remote_chats=exchange['chat_inventory'], force_bundle=True,
-            verified=verified, peer_known_refs=known, captured_state=response_state)
+        response_state = {}; staged = exchange['schema_version'] == 4
+        with refusing('response-failed'):
+            try:
+                response, response_payload, _, local_refs, local_chats = _prepare(
+                    self.service, peer['id'], exchange['project_id'],
+                    exchange['operation_id'], exchange['refs'],
+                    known_remote_chats=exchange['chat_inventory'], force_bundle=True,
+                    verified=None if staged else verified, peer_known_refs=known,
+                    captured_state=response_state,
+                    **({'peer_objects': exchange['known_objects']} if staged else {}))
+            except ValueError as exc:
+                if str(exc) == TOO_LARGE: exc.sync_refusal = 'response-too-large'
+                raise
         response_exchange = response['exchange']
         response_bundle, response_chats = _payloads(
             response_exchange, response_payload)
         if local_refs == known:
             response_exchange = dict(response_exchange, refs=[], bundle_size=0,
-                                     bundle_sha256=hashlib.sha256(b'').hexdigest())
+                                     bundle_sha256=hashlib.sha256(b'').hexdigest(),
+                                     **({'bundle_base': []} if staged else {}))
             response_bundle = b''
         if local_chats == known_chats:
             response_exchange = dict(response_exchange, chat_inventory=[], chat_size=0,
@@ -1066,12 +1135,26 @@ class SyncReceiver:
                                      accepted_state['refs']),
                            'chats': (exchange['chat_inventory'] if exchange['chat_size'] else
                                     accepted_state['chats'])}).decode('ascii')))
+        if staged:
+            # The stored response answers any replay; the project holds the rest.
+            from spikes.content_parts import clear
+            clear(self.node, peer['id'], exchange['project_id'])
         return response, response_payload
+
+
+# Process-local hint only: skips building a full bundle known to be too large.
+_LARGE = set()
+
+
+def _shares_new_refs(service, peer_id, project_id, sent):
+    _, peer, shares, _ = _authority(service, peer_id)
+    scope, binding = _policy(peer, shares, project_id), _binding(service.node, project_id)
+    return scope is not None and binding is not None and _inventory(Git(Path(binding['root'])), scope) != sent
 
 
 @observed
 def synchronize(node, peer_id, project_id, *, deployment='desktop', ca=None,
-                cancelled=None, state_manifest=False):
+                cancelled=None, state_manifest=False, staged=False):
     phase('prepare')
     cancelled = cancelled or (lambda: False)
     if cancelled():
@@ -1097,7 +1180,7 @@ def synchronize(node, peer_id, project_id, *, deployment='desktop', ca=None,
                            else {'mode': 'selected-only',
                                  'branches': ['refs/heads/main'], 'revision': 1}))
         stale_chat_authority = False
-        if envelope.get('exchange', {}).get('schema_version') in {2, 3}:
+        if envelope.get('exchange', {}).get('schema_version') in EXCHANGE_VERSIONS:
             _, pending_chats = _payloads(envelope['exchange'], payload)
             if pending_chats:
                 try:
@@ -1107,7 +1190,7 @@ def synchronize(node, peer_id, project_id, *, deployment='desktop', ca=None,
                         service=service)
                 except (AccessDenied, ValueError):
                     stale_chat_authority = True
-        if (envelope.get('exchange', {}).get('schema_version') not in {2, 3}
+        if (envelope.get('exchange', {}).get('schema_version') not in EXCHANGE_VERSIONS
                 or envelope['exchange']['source_node_id'] != local_id
                 or envelope['exchange']['sharing_level'] != peer['sharing_level']
                 or envelope['exchange']['scope'] != expected_scope
@@ -1123,16 +1206,35 @@ def synchronize(node, peer_id, project_id, *, deployment='desktop', ca=None,
     else:
         operation_id = str(uuid4())
         prepared_state = {}
-        envelope, payload, peer, local_refs, local_chats = _prepare(
-            service, peer_id, project_id, operation_id, last_remote['refs'],
-            known_remote_chats=[] if state_manifest else last_remote['chats'], force_bundle=True,
-            peer_known_refs=last_sent['refs'], captured_state=prepared_state)
+        def prepare(**objects):
+            return _prepare(
+                service, peer_id, project_id, operation_id, last_remote['refs'],
+                known_remote_chats=[] if state_manifest else last_remote['chats'], force_bundle=True,
+                peer_known_refs=last_sent['refs'], captured_state=prepared_state, **objects)
+        prepared = None; target = (str(node), peer_id, project_id)
+        if not staged and not (target in _LARGE and _shares_new_refs(service, peer_id, project_id, last_sent['refs'])):
+            try:
+                prepared = prepare()
+            except ValueError as exc:
+                if str(exc) != TOO_LARGE: raise
+        if prepared is None:
+            # One bundle cannot carry this history. Slices go to the peer's
+            # quarantine first; nothing is durable here until they are there.
+            from spikes.content_parts import exchange_objects
+            if len(_LARGE) < 1024: _LARGE.add(target)
+            phase('transfer-parts')
+            peer_objects, known_objects = exchange_objects(
+                service, peer_id, project_id, ca=ca, cancelled=cancelled)
+            phase('prepare')
+            prepared = prepare(peer_objects=peer_objects, known_objects=known_objects)
+        envelope, payload, peer, local_refs, local_chats = prepared
         exchange = envelope['exchange']
         bundle_payload, chat_payload = _payloads(exchange, payload)
         changed = False
         if local_refs == last_sent['refs']:
             exchange = dict(envelope['exchange'], refs=[], bundle_size=0,
-                            bundle_sha256=hashlib.sha256(b'').hexdigest())
+                            bundle_sha256=hashlib.sha256(b'').hexdigest(),
+                            **({'bundle_base': []} if exchange['schema_version'] == 4 else {}))
             bundle_payload = b''; changed = True
         if local_chats == last_sent['chats'] and not state_manifest:
             exchange = dict(exchange, chat_inventory=[], chat_size=0,
@@ -1202,7 +1304,15 @@ def synchronize(node, peer_id, project_id, *, deployment='desktop', ca=None,
                 peer_phase=safe_peer_phase(diagnostic.get('peer_phase')))
         if status != 200:
             typed = peer_unsupported_version(body, subject=peer_id)
-            raise SyncRejected('Peer rejected content sync' + (f': {typed}' if typed else ''))
+            reason = typed or peer_code(body)
+            if reason in {'response-too-large', 'content-base-missing'} and not staged:
+                # A definite refusal: replace the exchange by one built on parts.
+                with _database(node) as db:
+                    db.execute('DELETE FROM outbound WHERE operation_id=?', (operation_id,))
+                    db.execute('DELETE FROM prepared_states WHERE operation_id=?', (operation_id,))
+                return synchronize(node, peer_id, project_id, deployment=deployment, ca=ca,
+                                   cancelled=cancelled, state_manifest=state_manifest, staged=True)
+            raise SyncRejected(REJECTED + (f': {reason}' if reason else ''))
         response_envelope, response_payload = decode_body(body)
     except TimeoutError as exc:
         if not connection.connected:
@@ -1272,6 +1382,9 @@ def synchronize(node, peer_id, project_id, *, deployment='desktop', ca=None,
         db.execute('DELETE FROM prepared_states WHERE operation_id=?', (operation_id,))
         db.execute('DELETE FROM outbound WHERE peer_id=? AND project_id=?',
                    (peer_id, project_id))
+    if envelope['exchange']['schema_version'] == 4:
+        from spikes.content_parts import clear
+        clear(node, peer_id, project_id)
     return {'state': state, 'local_refs': sent['refs'], 'remote_refs': remote['refs'],
             'local_chats': sent['chats'], 'remote_chats': remote['chats']}
 
@@ -1309,6 +1422,8 @@ class ContentSyncControl:
                 'state': state, 'detail': detail,
                 'automatic_check': observation(self.node, peer, project),
                 'automatic_retry_after': automatic_retry.remaining((str(self.node), peer, project)),
+                'automatic_stopped': automatic_retry.fence((str(self.node), peer, project)) is not None,
+                'reason': stored_reason(state, detail),
                 'diagnostic': sync_diagnostic(self.node, peer, project, direction='outbound'),
                 'chat_summary': {
                     'shared': len(sent_state['chats']),
@@ -1506,7 +1621,8 @@ class ContentSyncControl:
             if not candidate['eligible']: continue
             peer_id, project_id = candidate['peer_id'], candidate['project_id']
             key = (str(self.node), peer_id, project_id)
-            if not automatic_retry.ready(key): continue
+            stopped = automatic_retry.fence(key)
+            if stopped is None and not automatic_retry.ready(key): continue
             if peer_id not in manifests:
                 probe_started = time.monotonic()
                 try:
@@ -1534,7 +1650,16 @@ class ContentSyncControl:
                      'deferred' if isinstance(error, ProjectBusy) else 'unavailable', error)
                 continue
             dispatch_started = False
+            local_state = None
+            peer_state = manifest.get(project_id) if manifest is not None else None
             try:
+                if stopped is not None:
+                    # The same input failed for good: only signed state and the
+                    # local fingerprint are read, nothing is built or sent.
+                    local_state = collect(self.service, peer_id, project_id)
+                    if _retry_fence(local_state, peer_state) == stopped:
+                        note(self.node, peer_id, project_id, 'stopped')
+                        continue
                 if manifest is not None:
                     if project_id in manifest and manifest[project_id] is None:
                         raise StateUnavailable('Peer project snapshot is unavailable')
@@ -1544,7 +1669,8 @@ class ContentSyncControl:
                         pending = db.execute('SELECT 1 FROM outbound WHERE peer_id=? AND project_id=?',
                                              (peer_id, project_id)).fetchone()
                     if not pending:
-                        local_state = collect(self.service, peer_id, project_id)
+                        if local_state is None:
+                            local_state = collect(self.service, peer_id, project_id)
                         if (confirmed and json.loads(confirmed[0]) == local_state
                                 and json.loads(confirmed[1]) == manifest.get(project_id)):
                             note(self.node, peer_id, project_id, 'unchanged')
@@ -1570,12 +1696,38 @@ class ContentSyncControl:
                 note(self.node, peer_id, project_id,
                      'unavailable' if dispatch_started else 'deferred', exc)
                 if dispatch_started: automatic_retry.failed(key)
-            except (TimeoutError, SyncBusy) as exc:
+            except SyncCancelled as exc:
+                # Stopping this process is not a failure of the target.
                 note(self.node, peer_id, project_id, 'unavailable', exc)
-                automatic_retry.failed(key)
             except Exception as exc:
                 note(self.node, peer_id, project_id, 'unavailable', exc)
+                if not isinstance(exc, ValueError) or isinstance(exc, OSError):
+                    # Timeout, busy, offline, TLS, storage or an unknown class:
+                    # the same request can succeed later without any change.
+                    automatic_retry.failed(key)
+                elif dispatch_started:
+                    self._stop_automatic(key, local_state, peer_state, exc)
+                # Otherwise only a cheap state read failed; the next round
+                # must notice its recovery without any delay.
         return {'enabled': True, 'attempted': attempted}
+
+    def _stop_automatic(self, key, local_state, peer_state, error):
+        """Stop a definite failure until its input changes; see sync_retry."""
+        from spikes.sync_fingerprint import collect
+        try:
+            # The state read before dispatch is the safer fence: an edit made
+            # during the attempt then releases the target in the next round.
+            local_state = local_state or collect(self.service, key[1], key[2])
+        except Exception:  # noqa: BLE001 - without a fence only a delay is safe
+            automatic_retry.failed(key)
+            return
+        automatic_retry.stopped(key, _retry_fence(local_state, peer_state),
+            recheck=None if str(error) == TOO_LARGE else REFUSED_RECHECK)
+
+
+def _retry_fence(local_state, peer_state):
+    return hashlib.sha256(canonical({'local': local_state, 'peer': peer_state,
+                                     'limit': MAX_BUNDLE})).hexdigest()
 
 
 class ManualSyncTasks:
@@ -1784,8 +1936,8 @@ def reply(handler):
             'peer_phase': safe_peer_phase(getattr(exc, 'peer_phase', None))})
     except SyncConflict:
         return handler.reply(409, {'error': 'Content sync requires a conflict decision'})
-    except (ValueError, AccessDenied, OSError, sqlite3.Error, subprocess.SubprocessError):
-        return handler.reply(422, {'error': 'Content sync request rejected'})
+    except (ValueError, AccessDenied, OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
+        return handler.reply(422, {'error': 'Content sync request rejected', **refusal_fields(exc)})
 
 
 def _receive_job(node, administration, envelope, payload, state_receipt):

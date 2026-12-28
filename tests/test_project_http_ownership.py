@@ -24,6 +24,10 @@ from spikes.administration import Administration
 from spikes.chat_service import ChatService
 
 
+from tests.fixtures import short_owner_wait
+setUpModule, tearDownModule = short_owner_wait()
+
+
 class ProjectHTTPOwnershipTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()

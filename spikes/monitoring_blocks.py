@@ -138,9 +138,25 @@ class MonitoringBlocks:
         self.reporting = Reporting(node)
 
     def read(self, project_id, *, _snapshot=None):
+        if _snapshot is not None:
+            return self._catalog(project_id, *_snapshot)
+        from spikes.storage import StaleIndex
+        from spikes.validated_commits import derived
+        ws = self.reporting.artifacts.projects.workspace(project_id, for_snapshot=True)
+        head = ws.snapshot_checkpoint()
+
+        def catalog():
+            snapshot = self.reporting.read_snapshot(project_id, read_only=True)
+            if snapshot[0]['commit_id'] != head:
+                raise StaleIndex('Project changed while reading monitoring definitions')
+            return self._catalog(project_id, *snapshot)
+        # The scheduler asks every few seconds; an unchanged commit is not reread.
+        result = derived(ws.git, head, 'monitoring-blocks', catalog)
+        ws.snapshot_checkpoint(head)
+        return result
+
+    def _catalog(self, project_id, data, files, entities):
         from spikes.reporting import pinned
-        data, files, entities = (_snapshot if _snapshot is not None else
-                                self.reporting.read_snapshot(project_id, read_only=True))
         tips = validate_blocks({r['revision_id']: r for r in data['records']})
         rows = []
         for id_, row in tips.items():

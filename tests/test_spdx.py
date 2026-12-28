@@ -52,6 +52,19 @@ EXCLUDED_PREFIXES = (
 
 MAX_HEADER_BYTES = 8192
 
+# Fixtures whose exact bytes are pinned by SHA-256 cannot carry a header. They
+# use a REUSE sidecar ("<name>.license") instead; other sources may not.
+SIDECAR_PREFIX = Path("tests/data")
+
+
+def header_source(path: Path) -> Path:
+    sidecar = path.with_name(path.name + ".license")
+
+    if SIDECAR_PREFIX in path.relative_to(ROOT).parents and sidecar.is_file():
+        return sidecar
+
+    return path
+
 
 def is_excluded(path: Path) -> bool:
     relative = path.relative_to(ROOT)
@@ -103,12 +116,33 @@ class SPDXTests(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, "source.py: missing SPDX"):
                     self.test_project_text_files_have_spdx_metadata()
 
+    def test_sidecar_counts_only_for_pinned_fixtures_and_must_be_complete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture = root / "tests/data/pinned.js"
+            fixture.parent.mkdir(parents=True)
+            fixture.write_text("run();")
+            sidecar = root / "tests/data/pinned.js.license"
+            complete = ("SPDX-FileCopyrightText: 2026 Test\n"
+                        "SPDX-License-Identifier: MPL-2.0\n")
+            with patch(__name__ + ".ROOT", root):
+                sidecar.write_text(complete)
+                self.test_project_text_files_have_spdx_metadata()
+                sidecar.write_text("SPDX-FileCopyrightText: 2026 Test\n")
+                with self.assertRaisesRegex(AssertionError, "SPDX-License-Identifier"):
+                    self.test_project_text_files_have_spdx_metadata()
+                sidecar.write_text(complete)
+                (root / "source.js").write_text("run();")
+                (root / "source.js.license").write_text(complete)
+                with self.assertRaisesRegex(AssertionError, "source.js: missing SPDX"):
+                    self.test_project_text_files_have_spdx_metadata()
+
     def test_project_text_files_have_spdx_metadata(self):
         missing = []
 
         for path in files_requiring_spdx():
             try:
-                with path.open("r", encoding="utf-8", errors="strict") as handle:
+                with header_source(path).open("r", encoding="utf-8", errors="strict") as handle:
                     header_lines = []
 
                     for _ in range(100):

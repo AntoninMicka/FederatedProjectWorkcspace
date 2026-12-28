@@ -4,8 +4,9 @@
     "src/publication_registry/__init__.py": "a529e76fc8e6c21ec5e872a2a60d82a906fc15564cb4bc37c0c0b9f682ac5d75",
     "src/publication_registry/api.py": "3e97ebe7badeea7089a363159db337efce9280cdfb581f1c6579a7ce2e7731f3",
     "src/publication_registry/model.py": "6f71dd2fc1a3f8bb45f66a16dbd051fb2f0564c9c6a1a563ac20e4c4b0612a7f",
-    "src/publication_registry/sitegen.py": "17996956d431216d8726501b520e1dd86afeafd5e337a655082e896ea06bfe1f",
-    "templates/site.html": "28b3eb5d8b36453ce6775d2dd1c75bb78d65a53adccfc13fc01fe65ff2bdd138"
+    "src/publication_registry/site_graph.py": "a87c0a7cb5f94ed3b58a4f57ff135cdafd54a647f320b61893f8d933c2719f83",
+    "src/publication_registry/sitegen.py": "f7e48248f9ec483b878c478b88abee5fae22cf4590141c82d73edc8ac49169f7",
+    "templates/site.html": "6aaad2ec27456ca80c5476704cf8a1e451b8feb5f9b61d0c0a521ddb7db9bef1"
   },
   "schema_version": 1
 }

@@ -11,6 +11,7 @@ from spikes.administration import AccessDenied
 from spikes.chat_threads import ChatThreads, TERMINAL
 from spikes.federation_accounts import canonical
 from spikes.metadata import require, timestamp, uuid
+from spikes.sync_refusal import refusing
 
 
 MAX_CHAT_PAYLOAD = 16 * 1024 * 1024
@@ -255,8 +256,9 @@ def validate_payload(raw, *, project_id, source_node_id, recipient_node_id,
             'mapping_id', 'source_user_id', 'recipient_user_id', 'thread'},
             'Invalid project chat mapping envelope')
         uuid(row['source_user_id'])
-        require((row['mapping_id'], row['recipient_user_id']) in allowed,
-                'Project chat lacks an active project recipient')
+        with refusing('chat-recipient-missing'):
+            require((row['mapping_id'], row['recipient_user_id']) in allowed,
+                    'Project chat lacks an active project recipient')
         _validate_thread(row['thread'], project_id,
                          source_node_id=source_node_id,
                          source_user_id=row['source_user_id'])

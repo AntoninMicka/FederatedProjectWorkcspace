@@ -123,7 +123,8 @@ bundle. První verze přenáší celé povolené refy, nikoli thin bundle; inven
 zabraňuje opakovanému přenosu při nezměněných headech. Retence dokončených
 journalů, automatické řešení divergence, shallow/partial clone a smart Git
 HTTP/SSH transport zůstávají navazující optimalizace, nikoli podmínka tohoto
-bezpečného řezu.
+bezpečného řezu. Projekty nad 64 MiB přenáší po částech
+[ADR 0093](0093-resumable-transfer-of-large-projects.md).
 
 ### Nativní export nad připnutým snapshotem
 

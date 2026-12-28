@@ -19,6 +19,7 @@ from spikes.configuration import committed_project
 from spikes.metadata import parse_json, require, uuid, validate_snapshot
 from spikes.project_creation import ProjectCreation
 from spikes.storage import StaleIndex
+from spikes.validated_commits import derived, snapshot
 from spikes.reporting_schema import (SCHEMA, TYPES, PRIVACY, digest, encoded, fields, hex_id,
                                      records, ref, references, validate_record, validate_git, canonical_events)
 
@@ -49,16 +50,21 @@ class Reporting:
             ws = self.artifacts.workspace(project_id)
             ws.recover()
         head, files, entities = ws.committed_snapshot(project_id)
+        def validated():
+            # Pins name exact ancestors, so the answer belongs to this commit.
+            validate_git(ws.git, files, entities, head=head,
+                         _snapshot_loader=lambda commit: snapshot(ws.git, commit))
+            result = records(files, entities)
+            parents = {p['artifact_id'] for record in result.values() for p in record['previous']}
+            return dict(project_id=project_id, commit_id=head, records=list(result.values()),
+                        tips=[id_ for id_ in result if id_ not in parents],
+                        deduplication={id_: canonical_events(r) for id_, r in result.items()
+                                       if r['type'] == 'Story' and id_ not in parents})
         # Historical pin validation can be expensive; never retain the journal
         # across it. The final checkpoint rejects both writes and new HEADs.
-        validate_git(ws.git, files, entities)
-        result = records(files, entities)
-        parents = {p['artifact_id'] for record in result.values() for p in record['previous']}
+        data = derived(ws.git, head, 'reporting', validated)
         ws.snapshot_checkpoint(head)
-        return (dict(project_id=project_id, commit_id=head, records=list(result.values()),
-                     tips=[id_ for id_ in result if id_ not in parents],
-                     deduplication={id_: canonical_events(r) for id_, r in result.items()
-                                    if r['type'] == 'Story' and id_ not in parents}), files, entities)
+        return data, files, entities
 
     def read(self, project_id):
         return self.read_snapshot(project_id)[0]
