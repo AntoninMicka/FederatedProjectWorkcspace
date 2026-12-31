@@ -59,6 +59,26 @@ python3 -m unittest -v tests.test_platform_ops tests.test_journal tests.test_wor
   tests.test_user_profile tests.test_local_api
 ```
 
+## WIN-03 — zámky mezi procesy
+
+Pro zámky používá [implementace Win32](../spikes/platform_windows.py)
+[LockFileEx](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfileex)
+a `UnlockFileEx` přes standardní knihovnu `ctypes`. Všichni účastníci zamykají
+první bajt vyhrazeného souboru zámku, i když je soubor prázdný. Volající
+předává synchronně otevřený soubor nebo jeho deskriptor a odpovídá za zavření.
+Pouze `ERROR_LOCK_VIOLATION` při žádosti bez čekání překládáme na
+`BlockingIOError`. Díky tomu mohou `Journal.lock` a `bounded_flock` zachovat
+kódy obsazených prostředků a propagovat chyby oprávnění.
+
+Na Windows s lokálním NTFS a na Linuxu spusťte
+`python -m unittest -v tests.test_platform_ops.NativeLockTests`.
+Testy ověřují sdílené čtení, výhradní zápis, uvolnění při zavření souboru
+a převzetí zámku čekajícím procesem po vynuceném ukončení držitele.
+Pro kontrolu kódu obsazeného journalu volají přímo jeho metodu zámku
+bez otevření databáze. Uvolnění zámku nevypovídá o dokončení operace.
+Obnova podle ADR 0003 na NTFS zůstává neověřená. Start desktopu i otevření
+journalu ve Windows nadále odmítá `require_supported()`.
+
 ## Společné jádro a rozdíly platforem
 
 Desktop i server mají sdílet jedno aplikační jádro a jeden backendový proces

@@ -1,13 +1,15 @@
 # SPDX-FileCopyrightText: 2026 Antonín Mička
 # SPDX-License-Identifier: MPL-2.0
-"""Platform boundary and native Linux guarantees."""
+"""Platform boundary and native guarantees."""
 from contextlib import redirect_stderr
 import io
+import multiprocessing
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -117,8 +119,28 @@ import spikes.desktop
                              [target.parent, source.parent])
 
 
-@unittest.skipUnless(sys.platform == 'linux', 'Linux kernel primitives')
-class LinuxPlatformTests(unittest.TestCase):
+def _hold_writer(path, ready):
+    with path.open('a+b') as handle:
+        platform_ops.lock(handle)
+        ready.set()
+        time.sleep(60)
+
+
+def _waiting_writer(path, busy, acquired):
+    with path.open('a+b') as handle:
+        try:
+            platform_ops.lock(handle, blocking=False)
+        except BlockingIOError:
+            busy.set()
+        else:
+            raise AssertionError('writer bypassed owner')
+        platform_ops.lock(handle)
+        acquired.set()
+        platform_ops.unlock(handle)
+
+
+@unittest.skipUnless(sys.platform in ('linux', 'win32'), 'Native file locks')
+class NativeLockTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -126,7 +148,7 @@ class LinuxPlatformTests(unittest.TestCase):
 
     def test_shared_readers_exclude_writer_until_unlock(self):
         path = self.root / 'lock'
-        with path.open('a+b') as a, path.open('a+b') as b, path.open('a+b') as writer:
+        with path.open('a+b') as a, path.open('rb') as b, path.open('a+b') as writer:
             platform_ops.lock(a, shared=True)
             platform_ops.lock(b.fileno(), shared=True, blocking=False)
             platform_ops.unlock(a)
@@ -135,6 +157,80 @@ class LinuxPlatformTests(unittest.TestCase):
             platform_ops.unlock(b.fileno())
             platform_ops.lock(writer, blocking=False)
             platform_ops.unlock(writer)
+
+    def test_close_releases_lock_without_explicit_unlock(self):
+        path = self.root / 'lock'
+        with path.open('a+b') as writer:
+            platform_ops.lock(writer)
+        with path.open('rb') as reader:
+            platform_ops.lock(reader, shared=True, blocking=False)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Win32 error mapping')
+    def test_access_denied_is_not_lock_contention(self):
+        import ctypes
+        from spikes import platform_windows
+
+        def denied(*args):
+            ctypes.set_last_error(5)  # ERROR_ACCESS_DENIED
+            return False
+
+        with (self.root / 'lock').open('a+b') as handle, bounded_project_requests(), \
+                patch.object(platform_windows, '_lock', denied):
+            with self.assertRaises(PermissionError):
+                bounded_flock(handle, resource='Node registry')
+
+    def test_writer_death_releases_waiter_and_busy_codes_are_preserved(self):
+        ctx = multiprocessing.get_context('spawn')
+        path = self.root / 'writer.lock'
+        ready, busy, acquired = ctx.Event(), ctx.Event(), ctx.Event()
+        owner = ctx.Process(target=_hold_writer, args=(path, ready))
+        waiter = ctx.Process(target=_waiting_writer, args=(path, busy, acquired))
+        owner.start()
+        try:
+            self.assertTrue(ready.wait(15))
+            journal = Journal.__new__(Journal)
+            journal.state, journal.blocking = self.root, True
+            with bounded_project_requests(), path.open('a+b') as handle:
+                with self.assertRaises(ProjectBusy) as caught:
+                    with journal.lock(shared=True):
+                        self.fail('reader bypassed writer')
+                self.assertEqual(caught.exception.busy_resource, 'project-journal')
+                with self.assertRaises(ProjectBusy) as caught:
+                    bounded_flock(handle, resource='Node registry')
+                self.assertEqual(caught.exception.busy_resource, 'node-registry')
+            waiter.start()
+            self.assertTrue(busy.wait(15))
+            self.assertFalse(acquired.wait(0.2))
+            owner.kill()
+            owner.join(10)
+            self.assertNotEqual(owner.exitcode, 0)
+            self.assertTrue(acquired.wait(15))
+            waiter.join(10)
+            self.assertEqual(waiter.exitcode, 0)
+        finally:
+            for process in (owner, waiter):
+                if process.is_alive():
+                    process.kill()
+                if process.pid is not None:
+                    process.join(10)
+                process.close()
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows storage remains gated')
+    def test_locks_do_not_enable_unverified_storage(self):
+        state = self.root / 'state'
+        with self.assertRaises(platform_ops.UnsupportedPlatform):
+            Journal(self.root, state)
+        self.assertFalse(state.exists())
+        with self.assertRaises(platform_ops.UnsupportedPlatform):
+            platform_ops.sync_dir(self.root)
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'Linux kernel primitives')
+class LinuxPlatformTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
 
     def test_publish_exchange_and_replace(self):
         a, b = self.root / 'a', self.root / 'b'

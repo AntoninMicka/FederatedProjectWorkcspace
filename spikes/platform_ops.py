@@ -13,7 +13,10 @@ def require_supported():
         raise UnsupportedPlatform(f'Unsupported workspace platform: {sys.platform}')
 
 
-def _backend():
+def _backend(*, locks=False):
+    if locks and sys.platform == 'win32':
+        from spikes import platform_windows
+        return platform_windows
     require_supported()
     from spikes import platform_linux
     return platform_linux
@@ -21,11 +24,11 @@ def _backend():
 
 def lock(handle, *, shared=False, blocking=True):
     """Accept an fd or open file. Nonblocking contention raises BlockingIOError."""
-    _backend().lock(handle, shared=shared, blocking=blocking)
+    _backend(locks=True).lock(handle, shared=shared, blocking=blocking)
 
 
 def unlock(handle):
-    _backend().unlock(handle)
+    _backend(locks=True).unlock(handle)
 
 
 def sync_dir(path):
