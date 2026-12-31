@@ -11,8 +11,9 @@ dokument a prohlížet historii. Pro běh nepotřebuje WSL, Docker, virtuální 
 externí server ani ruční instalaci Pythonu a Qt. Po připojení má uzel podporovat
 stejné možnosti federace jako linuxový desktop.
 
-**Stav k 31. 12. 2026 — návrh (designed).** Výchozím bodem je verze 0.1.0.
-Podpora Windows zatím není ověřená. Podle [ADR 0013](adr/0013-m1-stack.md)
+**Stav k 31. 12. 2026 — návrh (designed).** [Audit WIN-01](windows-native-audit.md)
+vychází z vývojové větve po PR #185. [Návrh ADR 0094](adr/0094-native-windows.md)
+vymezuje hranice portu. Podpora Windows zatím není ověřená. Podle [ADR 0013](adr/0013-m1-stack.md)
 vyžaduje nová platforma i distribuce vlastní ověření. Prvním navrženým cílem
 je Windows 11 x64 na lokálním NTFS.
 
@@ -37,7 +38,7 @@ pro Windows jsou kandidáti k ověření.
 | Serializace zápisů | `fcntl.flock` v [journalu](../spikes/journal.py) a dalších modulech | Zámky Win32 přímo nebo přes knihovnu, souběh procesů a uvolnění po pádu |
 | Identita a soukromá data | UID a režimy 0600/0700 v [administraci](../spikes/administration.py), `geteuid` v [desktopu](../spikes/desktop.py) | SID, vlastnictví, zděděná i explicitní oprávnění NTFS ACL a přístup druhého účtu |
 | Trvanlivost zápisů | Synchronizace adresáře přes `os.O_DIRECTORY` | Náhrada souboru, zápis na disk a bezpečné odmítnutí při otevřeném souboru |
-| Lokální komunikace | Unix socket a `SO_PEERCRED` v [lokálním API](../spikes/local_api.py) | Rozlišit skutečně používané cesty od experimentů. Prověřit existující autentizované loopback HTTP a podle potřeby pojmenované roury s ACL |
+| Lokální komunikace | Desktop používá HTTP na loopbacku. [Lokální API](../spikes/local_api.py) současně importuje unixový server | Oddělit unixový experiment a ověřit stávající autentizované HTTP na Windows |
 | Stav uzlu | Lokální adresáře s POSIX oprávněními | Oddělit stav uzlu v `%LOCALAPPDATA%` od uživatelských projektů, pro vhodné přihlašovací údaje posoudit Windows Credential Manager |
 
 ### Obnova po přerušení zápisu
@@ -55,13 +56,13 @@ Zvlášť důležité jsou tyto hranice.
   Dokud ID nesouhlasí, aplikace nesmí zobrazovat starý index jako aktuální.
 
 Výsledky testů pádu procesu a výpadku napájení se vyhodnotí odděleně.
-Související otevřené ochrany eviduje [V-06 v backlogu](../BACKLOG.md).
+Historický kontext ochran obsahuje [V-06 v archivu](../BACKLOG.md).
 
 ## Navržené rozdělení práce
 
 Označení WIN-01 až WIN-08 slouží k diskusi o rozsahu jednotlivých feature
-dávek. Jejich prioritu a aktivaci určí stávající [roadmapa](<../Federovaný projektový LLM workspace – Master Checklist - základní roadmapa.md>),
-[BACKLOG](../BACKLOG.md) a [TODO](../TODO.md). Každá schválená dávka má mít
+dávek. Prioritu a aktivaci řídí [kanonický Workspace](dev-01-handoff-review.md).
+Každá schválená dávka má mít
 vlastní větev a jeden PR do `develop`.
 
 | ID | Výstup a způsob ověření |
