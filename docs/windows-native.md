@@ -136,6 +136,15 @@ kolizi dvou zapisujících procesů, cizí změny a opakovaný pád během obnov
 Při vynucené chybě synchronizace cílového adresáře zůstane HEAD na výchozím
 commitu a Workspace blokuje čtení do obnovy.
 
+Samostatný test otevírá druhý Workspace nad stejným projektem a stavovým
+adresářem. Čtenář v jiném vlákně používá režim omezeného čekání podle
+[ADR 0050](adr/0050-bounded-http-monitor-concurrency.md). Při přípravě
+operace (`prepared`), po posunu větve (`ref-updated`), během transakce
+indexu (`index-state`) i po jejím potvrzení (`index-published`) dostane
+`ProjectBusy` s kódem `project-journal`. Zapisující proces v těchto bodech
+stále drží výhradní zámek. Po jeho uvolnění čtenář získá nový obsah
+a ID commitu shodné s výsledkem zápisu.
+
 [Projektový index](../spikes/storage.py) před otevřením SQLite kontroluje
 poslední část cesty. Linux používá `O_NOFOLLOW`. Windows kontroluje atributy
 otevřeného souboru s `FILE_FLAG_OPEN_REPARSE_POINT`. Pouze inicializace smí

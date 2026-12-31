@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Antonín Mička
 # SPDX-License-Identifier: MPL-2.0
 #
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
 from pathlib import Path
@@ -317,6 +318,31 @@ else:
             self.workspace.recover()
         self.assertEqual(self.git.head(), self.initial)
         self.assertIsNotNone(self.active())
+
+    def test_concurrent_reader_cannot_serve_projection_during_publication(self):
+        from spikes.request_ownership import ProjectBusy, bounded_project_requests
+
+        reader = isolated_workspace(self.root, self.state)
+        self.assertEqual(reader.read(), [])
+        stages = ('prepared', 'ref-updated', 'index-state', 'index-published')
+        observed = []
+
+        def read():
+            with bounded_project_requests():
+                return reader.read()
+
+        def checkpoint(stage):
+            if stage in stages:
+                with self.assertRaises(ProjectBusy) as caught:
+                    pool.submit(read).result(timeout=5)
+                self.assertEqual(caught.exception.busy_resource, 'project-journal')
+                observed.append(stage)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            receipt = self.workspace.apply(source(), **IDENTITY, checkpoint=checkpoint)
+            self.assertEqual(tuple(observed), stages)
+            self.assertEqual(pool.submit(read).result(timeout=5), [(ENTITY, 'Test')])
+        self.assertEqual(reader.read_projection()['commit_id'], receipt['commit_id'])
 
     def test_two_writers_share_lock_and_second_observes_first_commit(self):
         script = '''
