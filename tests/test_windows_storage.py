@@ -13,7 +13,10 @@ from unittest.mock import patch
 from spikes import platform_ops
 from spikes.journal import Journal, RecoveryConflict, snapshot
 from spikes.project_creation import rename_new
+from spikes.storage import Git
+from spikes.workspace import PendingOperation
 from tests.fixtures import ENTITY, source
+from tests.test_workspace import IDENTITY, isolated_workspace
 
 
 @contextmanager
@@ -109,6 +112,27 @@ class WindowsStorageTests(unittest.TestCase):
             self.assertTrue(journal.recover())
             self.assertEqual(snapshot(self.root), {})
             self.assertFalse(journal.recover())
+
+    def test_flush_failure_stops_workspace_before_git_publication(self):
+        git = Git(self.root)
+        git.run('init', '--initial-branch=main')
+        git.run('commit', '--allow-empty', '-m', 'Initial')
+        initial = git.head()
+        state = self.base / 'state'
+        workspace = isolated_workspace(self.root, state)
+        workspace.index.rebuild(git)
+        with self._deny_flush(self.target.parent), self.assertRaises(PermissionError):
+            workspace.apply(source(), **IDENTITY)
+        self.assertEqual(git.head(), initial)
+        self.assertEqual(workspace.index.read(git), [])
+        with self.assertRaises(PendingOperation):
+            workspace.read()
+        reopened = isolated_workspace(self.root, state)
+        receipt = reopened.recover()
+        self.assertEqual(git.head(), receipt['commit_id'])
+        self.assertEqual(git.run('rev-list', '--count', 'HEAD').stdout.strip(), '2')
+        self.assertEqual(reopened.index.read(git), [(ENTITY, 'Test')])
+        self.assertIsNone(reopened.recover())
 
     def test_publication_refuses_existing_directory_and_unsupported_workflow(self):
         stage, target = self.base / 'příprava', self.base / 'cíl'

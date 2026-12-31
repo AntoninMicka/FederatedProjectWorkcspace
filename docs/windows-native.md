@@ -76,8 +76,8 @@ Testy ověřují sdílené čtení, výhradní zápis, uvolnění při zavření
 a převzetí zámku čekajícím procesem po vynuceném ukončení držitele.
 Pro kontrolu kódu obsazeného journalu volají přímo jeho metodu zámku
 bez otevření databáze. Uvolnění zámku nevypovídá o dokončení operace.
-Úplná obnova podle ADR 0003 na NTFS zůstává neověřená. Start desktopu i otevření
-journalu ve Windows nadále odmítá `require_supported()`.
+Start desktopu i běžné otevření journalu ve Windows nadále odmítá
+`require_supported()`. Samostatné testy obnovy používají dočasné projekty.
 
 ## WIN-03 — náhrada souboru a publikace adresáře
 
@@ -119,7 +119,38 @@ v testech cíleně. Ověřené scénáře zahrnují tyto hranice.
 - Při chybě synchronizace po smazání souboru obnova opakuje synchronizaci
   i v případě, že soubor už chybí. Při další chybě záměr opět zachová.
 
-Tyto testy nepokrývají výpadek napájení, posun větve v Gitu ani obnovu indexu.
+## WIN-03 — společná obnova journalu, Gitu a indexu
+
+Na lokálním NTFS jsme ověřili obnovu po pádu procesu podle
+[ADR 0003](adr/0003-coordinated-operation.md). [Testy Workspace](../tests/test_workspace.py)
+používají stávající koordinaci zápisů, Git CLI a obě databáze SQLite.
+Na Windows při konstrukci testovacího Workspace v dočasném repozitáři
+nahrazují jen kontrolu podporované platformy. Stejnou cestou procházejí
+i procesy, které test ukončí uprostřed operace.
+
+Test přeruší operaci v 18 bodech od potvrzení záměru přes zápisy souborů,
+vytvoření kandidáta, posun větve a přestavbu indexu až po úklid journalu.
+Ověřuje odmítnutí zastaralé projekce po posunu HEAD, shodu výsledných bajtů
+s Gitem a jediný nový commit i po opakované obnově. Další testy kontrolují
+kolizi dvou zapisujících procesů, cizí změny a opakovaný pád během obnovy.
+Při vynucené chybě synchronizace cílového adresáře zůstane HEAD na výchozím
+commitu a Workspace blokuje čtení do obnovy.
+
+[Projektový index](../spikes/storage.py) před otevřením SQLite kontroluje
+poslední část cesty. Linux používá `O_NOFOLLOW`. Windows kontroluje atributy
+otevřeného souboru s `FILE_FLAG_OPEN_REPARSE_POINT`. Pouze inicializace smí
+soubor vytvořit. Testy ověřily odmítnutí junction na Windows a souborového
+symlinku na Linuxu. Windows účet neměl oprávnění vytvořit souborový symlink.
+SQLite cestu znovu otevírá po zavření kontrolního handle. Ochrana před
+výměnou cesty mezi těmito kroky, kontrola nadřazených adresářů a ACL
+zůstávají otevřené.
+
+Cílené ověření lze zopakovat z kořene repozitáře s Git CLI v PATH.
+
+```sh
+python -m unittest -v tests.test_workspace tests.test_platform_ops tests.test_windows_storage
+python -m unittest -v tests.test_index_projection.ProjectionTests.test_attach_preserves_legacy_validation_and_current_projection tests.test_storage.StorageSpike.test_recovery_after_commit_before_index_update
+```
 
 ## Společné jádro a rozdíly platforem
 
@@ -138,8 +169,8 @@ pro Windows jsou kandidáti k ověření.
 
 ### Obnova po přerušení zápisu
 
-Na NTFS je potřeba zopakovat všechny scénáře [ADR 0003](adr/0003-coordinated-operation.md).
-Zvlášť důležité jsou tyto hranice.
+Při ověření integrovaného desktopu zopakujte scénáře
+[ADR 0003](adr/0003-coordinated-operation.md) bez testovací výjimky pro start.
 
 - Před potvrzením záměru v SQLite journalu se projekt ani HEAD nesmí změnit.
 - Během výměny souborů řídí dokončení journal mimo projektový Git. Při cizí

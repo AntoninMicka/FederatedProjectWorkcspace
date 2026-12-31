@@ -35,6 +35,11 @@ def sync_dir(path):
     _backend(windows=True).sync_dir(path)
 
 
+def prepare_index_file(path, *, create):
+    """Check the final component before SQLite opens the local projection."""
+    _backend(windows=True).prepare_index_file(path, create=create)
+
+
 def replace_file(source, target):
     """Replace atomically. The caller synchronizes the affected directories."""
     _backend(windows=True).replace_file(source, target)

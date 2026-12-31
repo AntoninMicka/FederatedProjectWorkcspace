@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import time
 
+from spikes import platform_ops
 from spikes.git_budget import GitDeadlineExceeded, effective_deadline, check_deadline
 from spikes.sqlite_ownership import sqlite_connection
 from spikes.metadata import MAX_FILE, MAX_SNAPSHOT, require, validate_snapshot
@@ -187,8 +188,7 @@ class Index:
 
     def __init__(self, path):
         self.path = Path(path)
-        fd = os.open(self.path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        os.close(fd)
+        platform_ops.prepare_index_file(self.path, create=True)
         with sqlite_connection(self.path, resource='Project index') as db:
             version = self._version(db)
             if version == 0:
@@ -239,8 +239,7 @@ class Index:
         index = cls.__new__(cls)
         index.path = Path(path)
         # No creation on this path; an absent file must use explicit bootstrap.
-        fd = os.open(index.path, os.O_RDWR | os.O_NOFOLLOW)
-        os.close(fd)
+        platform_ops.prepare_index_file(index.path, create=False)
         with sqlite_connection(index.path.absolute().as_uri() + '?mode=rw', uri=True,
                                resource='Project index') as db:
             version = index._version(db)

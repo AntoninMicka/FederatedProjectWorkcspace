@@ -18,6 +18,7 @@ from spikes.journal import Journal
 from spikes.metadata import ValidationError
 from spikes.project_creation import default_node_path, rename_exchange, rename_new
 from spikes.request_ownership import ProjectBusy, bounded_flock, bounded_project_requests
+from spikes.storage import Index
 from spikes.working_file import read_working_file
 
 
@@ -137,6 +138,29 @@ def _waiting_writer(path, busy, acquired):
         platform_ops.lock(handle)
         acquired.set()
         platform_ops.unlock(handle)
+
+
+@unittest.skipUnless(sys.platform in ('linux', 'win32'), 'Native index file checks')
+class IndexFileTests(unittest.TestCase):
+    def test_attach_does_not_create_and_links_are_refused_before_sqlite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'index.sqlite'
+            with self.assertRaises(FileNotFoundError):
+                Index.attach(path)
+            self.assertFalse(path.exists())
+            target = Path(tmp) / 'target'
+            if sys.platform == 'win32':
+                import _winapi
+                target.mkdir()
+                _winapi.CreateJunction(str(target), str(path))
+            else:
+                target.write_bytes(b'untouched')
+                path.symlink_to(target)
+            with patch('spikes.storage.sqlite_connection') as connect:
+                for open_index in (Index, Index.attach):
+                    with self.assertRaises(OSError):
+                        open_index(path)
+                connect.assert_not_called()
 
 
 @unittest.skipUnless(sys.platform in ('linux', 'win32'), 'Native file locks')
