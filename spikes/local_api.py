@@ -13,9 +13,8 @@ from pathlib import Path
 import secrets
 import socket
 import ssl
-from socketserver import ThreadingMixIn, UnixStreamServer
+from socketserver import ThreadingMixIn
 import stat
-import struct
 import tempfile
 import threading
 import time
@@ -704,18 +703,24 @@ class Handler(BaseHTTPRequestHandler):
     do_DELETE = do_GET
 
 
-class UnixAPI(UnixStreamServer):
-    def server_close(self):
-        monitoring=getattr(self,'monitoring',None)
-        if monitoring is not None:monitoring.close()
-        sampler = getattr(self, 'backend_availability', None)
-        if sampler is not None:
-            sampler.close(SHUTDOWN_GRACE_SECONDS)
-        return super().server_close()
+def _unix_server(endpoint, handler):
+    from socketserver import UnixStreamServer
+    import struct
 
-    def verify_request(self, request, client_address):
-        _, uid, _ = struct.unpack('3i', request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-        return uid == self.allowed_uid
+    class UnixAPI(UnixStreamServer):
+        def server_close(self):
+            monitoring=getattr(self,'monitoring',None)
+            if monitoring is not None:monitoring.close()
+            sampler = getattr(self, 'backend_availability', None)
+            if sampler is not None:
+                sampler.close(SHUTDOWN_GRACE_SECONDS)
+            return super().server_close()
+
+        def verify_request(self, request, client_address):
+            _, uid, _ = struct.unpack('3i', request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            return uid == self.allowed_uid
+
+    return UnixAPI(endpoint, handler)
 
 
 def private_directory(path):
@@ -740,7 +745,7 @@ def running_api(transport, runtime=None, *, handler=Handler, projects=None,
         directory = tempfile.TemporaryDirectory(prefix='api-', dir=parent)
         endpoint = str(Path(directory.name) / 'api.sock')
         try:
-            server = UnixAPI(endpoint, handler)
+            server = _unix_server(endpoint, handler)
             os.chmod(endpoint, 0o600)
         except BaseException:
             directory.cleanup()

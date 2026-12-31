@@ -4,14 +4,12 @@
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import base64
-import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import platform
 import re
-import resource
 import shutil
 import signal
 import stat
@@ -20,6 +18,7 @@ import tempfile
 import time
 import tomllib
 
+from spikes import platform_ops
 from spikes.metadata import (OwnerUnavailable, MAX_FILE, MAX_METADATA, parse_json, require, safe_path,
                              timestamp, uuid, validate_snapshot)
 from spikes.sqlite_ownership import sqlite_connection
@@ -487,6 +486,8 @@ class BubblewrapSandbox:
 
 
 def _limits(policy):
+    import resource
+
     def apply():
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         cpu = max(1, (policy['timeout_ms'] + 999) // 1000)
@@ -531,7 +532,7 @@ def claim_execution_slot(executor, operation_id, capacity=1):
                     and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600,
                     'Unsafe Julia execution lock')
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                platform_ops.lock(fd, blocking=False)
             except BlockingIOError:
                 os.close(fd)
                 continue

@@ -5,7 +5,6 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 import difflib
 import hashlib
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -404,7 +403,7 @@ class RoadmapRefinement:
             require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
                     and not info.st_mode & 0o077, 'Unsafe deep-check lock')
             try:
-                bounded_flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB, resource='Roadmap refinement scan')
+                bounded_flock(fd, blocking=False, resource='Roadmap refinement scan')
             except BlockingIOError as exc:
                 raise ValueError('Deep-check is already running') from exc
             yield

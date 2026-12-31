@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Antonín Mička
 # SPDX-License-Identifier: MPL-2.0
 """Local federation administration; no peer transport or automatic trust."""
+from spikes import platform_ops
 from spikes.request_ownership import bounded_flock
 from contextlib import contextmanager, closing
-import fcntl
 import getpass
 import hashlib
 import json
@@ -118,8 +118,7 @@ class Administration:
         with os.fdopen(fd, 'a+b') as handle:
             from spikes.request_ownership import bounded_project_wait, ProjectBusy
             try:
-                fcntl.flock(handle, fcntl.LOCK_EX | (
-                    fcntl.LOCK_NB if bounded_project_wait.get() else 0))
+                platform_ops.lock(handle, blocking=not bounded_project_wait.get())
             except BlockingIOError as exc:
                 raise ProjectBusy('Node registry is busy', resource='node-registry') from exc
             git = Git(self.repo)
@@ -180,7 +179,7 @@ class Administration:
             raise ValueError('Unsafe administration directory')
         fd = os.open(self.root / 'lock', os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(fd, 'rb') as handle:
-            bounded_flock(handle, fcntl.LOCK_SH, resource='Node registry')
+            bounded_flock(handle, shared=True, resource='Node registry')
             if not self.repo.is_dir() or self.repo.is_symlink():
                 raise ValueError('Registry is unavailable')
             git = Git(self.repo)

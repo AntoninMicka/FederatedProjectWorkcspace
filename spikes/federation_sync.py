@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Antonín Mička
 # SPDX-License-Identifier: MPL-2.0
 """Bidirectional, policy-scoped native Git bundle synchronization."""
+from spikes import platform_ops
 from spikes.http_request_budget import RequestReadTimeout
 import hashlib
 import json
 import os
-import fcntl
 from collections import deque
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
@@ -135,13 +135,13 @@ def _inbound_lock(node):
                 and info.st_nlink == 1 and not info.st_mode & 0o077,
                 'Unsafe content receive lock')
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            platform_ops.lock(handle, blocking=False)
         except BlockingIOError as exc:
             raise SyncBusy('Content receiver is busy', resource='incoming-capacity') from exc
         try:
             yield
         finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            platform_ops.unlock(handle)
 
 
 def _journal_path(node):
@@ -1530,7 +1530,7 @@ class ContentSyncControl:
                     if cancelled is not None and cancelled():
                         raise SyncCancelled('Content sync cancelled before ownership')
                     try:
-                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        platform_ops.lock(lock, blocking=False)
                         break
                     except BlockingIOError:
                         if defer_when_busy:

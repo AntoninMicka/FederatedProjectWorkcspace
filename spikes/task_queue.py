@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: MPL-2.0
 """Node-local task references. Workspace remains the authority for task state."""
 from contextlib import contextmanager
-import fcntl
 import hashlib
 import json
 import os
@@ -132,8 +131,7 @@ class TaskQueue:
             require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
                     and stat.S_IMODE(info.st_mode) == 0o600, 'Unsafe queue lock')
             # Status only reads the atomically replaced file; changes stay exclusive.
-            mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
-            try: bounded_flock(fd, mode | fcntl.LOCK_NB, resource='Task queue')
+            try: bounded_flock(fd, shared=shared, blocking=False, resource='Task queue')
             except BlockingIOError: raise ValueError('Frontu právě mění jiný požadavek; načtěte ji znovu.')
             yield path
         finally:

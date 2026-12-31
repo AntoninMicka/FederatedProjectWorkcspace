@@ -9,7 +9,6 @@ import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -155,7 +154,7 @@ class SourceCollector:
             info = os.fstat(handle.fileno())
             require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
                     and info.st_nlink == 1 and not info.st_mode & 0o077, 'Unsafe collector lock')
-            bounded_flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB, resource='Source collector')
+            bounded_flock(handle, blocking=False, resource='Source collector')
             runs = PublicSourceRuns(self.state)
             journal_present = runs.path.exists() and runs.path.stat().st_size > 0
             if (existed or publication) and not journal_present:

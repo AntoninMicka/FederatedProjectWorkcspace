@@ -26,6 +26,39 @@ Uživatel nepotřebuje externí prohlížeč. Součástí aplikace však zůstan
 včetně pomocných procesů. Požadavek na rozhraní zcela bez Chromia by vyžadoval
 samostatné rozhodnutí a posouzení přepisu webových částí do Qt Widgets nebo QML.
 
+## Hranice platformních operací ve WIN-02
+
+[Společné rozhraní](../spikes/platform_ops.py) vybírá
+[linuxovou implementaci](../spikes/platform_linux.py) až při volání operace.
+Na jiném systému lze načíst modul desktopu. Spuštění desktopu a vytvoření
+či připojení journalu se zastaví s `UnsupportedPlatform` před použitím stavu.
+Desktop chybu vypíše a vrátí kód 1. Samotný import nedokládá běh GUI.
+
+- Přímé volání `flock` je soustředěné v linuxové implementaci. Volající
+  vlastní otevřený soubor nebo deskriptor. Žádají sdílený či výhradní režim
+  a volí čekání. [HTTP vrstva](../spikes/request_ownership.py) může čekání
+  zakázat a při kolizi předat konkrétní kód obsazeného prostředku.
+- Rozhraní pokrývá také synchronizaci adresáře journalu, atomickou náhradu
+  souboru, publikaci bez přepsání cíle, výměnu adresářů, kontrolované čtení
+  pracovního souboru, výchozí adresář stavu a vybrané kontroly identity.
+  Pořadí synchronizace a obnovy určuje dál volající podle ADR 0003.
+- Unixový server se načítá pouze pro unixový transport. Modul `resource`
+  potřebuje Julia při přípravě limitů výpočtu. Import šablon jej nevyžaduje.
+- Mimo tento rozsah zůstávají další přímá použití POSIX oprávnění,
+  `O_NOFOLLOW` a synchronizace adresářů v jednotlivých službách. Přidání
+  další platformy vyžaduje ověřit i tyto cesty před povolením startu.
+
+Přenosné testy rozhraní lze spustit příkazem
+`python -m unittest -v tests.test_platform_ops.PlatformTests`.
+Na Linuxu s připravenými závislostmi ověřte navíc skutečné zámky, soubory,
+obnovu a obě varianty lokálního API.
+
+```sh
+python3 -m unittest -v tests.test_platform_ops tests.test_journal tests.test_workspace \
+  tests.test_project_creation tests.test_project_http_ownership tests.test_busy_resource_codes \
+  tests.test_user_profile tests.test_local_api
+```
+
 ## Společné jádro a rozdíly platforem
 
 Desktop i server mají sdílet jedno aplikační jádro a jeden backendový proces
@@ -35,10 +68,10 @@ pro Windows jsou kandidáti k ověření.
 
 | Oblast | Dnešní závislost na Linuxu | Co ověřit ve Windows |
 | --- | --- | --- |
-| Serializace zápisů | `fcntl.flock` v [journalu](../spikes/journal.py) a dalších modulech | Zámky Win32 přímo nebo přes knihovnu, souběh procesů a uvolnění po pádu |
-| Identita a soukromá data | UID a režimy 0600/0700 v [administraci](../spikes/administration.py), `geteuid` v [desktopu](../spikes/desktop.py) | SID, vlastnictví, zděděná i explicitní oprávnění NTFS ACL a přístup druhého účtu |
+| Serializace zápisů | `fcntl.flock` v linuxové implementaci | Zámky Win32 přímo nebo přes knihovnu, souběh procesů a uvolnění po pádu |
+| Identita a soukromá data | UID a režimy 0600/0700 v [administraci](../spikes/administration.py), `geteuid` v linuxové implementaci | SID, vlastnictví, zděděná i explicitní oprávnění NTFS ACL a přístup druhého účtu |
 | Trvanlivost zápisů | Synchronizace adresáře přes `os.O_DIRECTORY` | Náhrada souboru, zápis na disk a bezpečné odmítnutí při otevřeném souboru |
-| Lokální komunikace | Desktop používá HTTP na loopbacku. [Lokální API](../spikes/local_api.py) současně importuje unixový server | Oddělit unixový experiment a ověřit stávající autentizované HTTP na Windows |
+| Lokální komunikace | Desktop používá HTTP na loopbacku. [Lokální API](../spikes/local_api.py) odděluje unixový server | Ověřit autentizované HTTP v běžícím desktopu na Windows |
 | Stav uzlu | Lokální adresáře s POSIX oprávněními | Oddělit stav uzlu v `%LOCALAPPDATA%` od uživatelských projektů, pro vhodné přihlašovací údaje posoudit Windows Credential Manager |
 
 ### Obnova po přerušení zápisu

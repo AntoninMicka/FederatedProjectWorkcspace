@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: MPL-2.0
 """Recoverable local project removal with an explicit, durable approval boundary."""
 from contextlib import closing
-import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import sqlite3
+from spikes import platform_ops
 from spikes.sqlite_ownership import bounded_connect
 import stat
 import time
@@ -83,7 +83,7 @@ class ProjectDeletion:
         fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, 'a+b') as lock:
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                platform_ops.lock(lock, blocking=False)
             except BlockingIOError as exc:
                 raise ValueError('Projekt právě používá jiná zapisující operace.') from exc
             journal = state / 'journal.sqlite'

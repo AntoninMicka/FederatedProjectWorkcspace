@@ -6,13 +6,13 @@ from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime,timezone
 from email.utils import parsedate_to_datetime
-import fcntl
 import json
 import os
 import stat
 import time
 from uuid import uuid4
 
+from spikes import platform_ops
 from spikes.metadata import require,uuid,validate_snapshot
 from spikes.monitoring import ident
 from spikes.reporting import Reporting,operation_uuid,pinned
@@ -100,7 +100,7 @@ class RSSMonitoring:
         fd=os.open(path,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
         try:
             info=os.fstat(fd);require(stat.S_ISREG(info.st_mode) and info.st_uid==os.getuid() and info.st_nlink==1 and not info.st_mode&0o077,'Unsafe RSS worker lock')
-            try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            try:platform_ops.lock(fd, blocking=False)
             except BlockingIOError:yield False;return
             yield True
         finally:os.close(fd)

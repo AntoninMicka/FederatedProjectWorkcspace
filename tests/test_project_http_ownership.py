@@ -253,14 +253,14 @@ class ProjectHTTPOwnershipTests(unittest.TestCase):
         def native_reader():
             with path.open('a+b') as reader:
                 starting.set()
-                bounded_flock(reader, fcntl.LOCK_SH, resource='Test owner')
+                bounded_flock(reader, shared=True, resource='Test owner')
                 entered.set()
         with path.open('a+b') as owner:
             fcntl.flock(owner, fcntl.LOCK_EX)
             with path.open('a+b') as contender, bounded_project_requests():
-                for mode in (fcntl.LOCK_EX, fcntl.LOCK_SH):
+                for shared in (False, True):
                     with self.assertRaises(ProjectBusy):
-                        bounded_flock(contender, mode, resource='Test owner')
+                        bounded_flock(contender, shared=shared, resource='Test owner')
             thread = threading.Thread(target=native_reader, daemon=True); thread.start()
             self.assertTrue(starting.wait(1))
             self.assertFalse(entered.wait(.05), 'HTTP context leaked to native ownership')

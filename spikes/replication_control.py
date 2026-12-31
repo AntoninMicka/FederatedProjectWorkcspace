@@ -4,7 +4,6 @@
 from spikes.background_workers import report_failure
 from spikes.peer_transport import REPLICATION_TIMEOUT, stop_timeout
 from spikes.request_ownership import bounded_flock
-import fcntl
 import os
 import ssl
 import subprocess
@@ -50,7 +49,7 @@ class ReplicationControl:
         fd = os.open(root / 'replication-control.lock',
                      os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, 'a+b') as lock:
-            bounded_flock(lock, fcntl.LOCK_EX, resource='Project replication')
+            bounded_flock(lock, resource='Project replication')
             return self._synchronize(replication_id)
 
     def _synchronize(self, replication_id):

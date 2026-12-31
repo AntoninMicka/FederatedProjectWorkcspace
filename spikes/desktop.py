@@ -12,6 +12,7 @@ import sys
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
+from spikes import platform_ops
 from spikes.desktop_management import ASSETS, DesktopManagementHandler as DesktopHandler
 from spikes.administration import Administration
 from spikes.ide_bridge import desktop_bridge
@@ -223,7 +224,7 @@ def repairable_target_mode(path):
     try:
         info = path.lstat()
         if (path.absolute() != path.resolve() or not stat.S_ISDIR(info.st_mode)
-                or info.st_uid != os.getuid() or any(path.iterdir())):
+                or not platform_ops.owned_by_user(info) or any(path.iterdir())):
             return None
         mode = stat.S_IMODE(info.st_mode)
         return mode if mode & 0o022 else None
@@ -329,6 +330,11 @@ def main():
     if args.screenshot and not args.smoke:
         parser.error('--screenshot requires --smoke')
     try:
+        platform_ops.require_supported()
+    except platform_ops.UnsupportedPlatform as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    try:
         from PySide6.QtCore import Qt, QTimer, QUrl, QMarginsF, QSizeF, QProcess
         from PySide6.QtGui import QDesktopServices, QPageLayout, QPageSize
         from PySide6.QtWidgets import (QApplication, QMessageBox, QMainWindow,
@@ -350,7 +356,7 @@ def main():
     except ImportError as exc:
         print('Nelze načíst interní modul desktopu: ' + str(exc), file=sys.stderr)
         return 1
-    if os.geteuid() == 0:
+    if platform_ops.is_elevated():
         print('Desktop spouštějte jako běžný uživatel.', file=sys.stderr)
         return 1
 
