@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Antonín Mička
 # SPDX-License-Identifier: MPL-2.0
-"""Win32 locks on synchronous CRT descriptors and same-volume moves."""
+"""Win32 locks, same-volume moves and directory flushing."""
 import ctypes
-from ctypes.wintypes import BOOL, DWORD, HANDLE, LPCWSTR
+from ctypes.wintypes import BOOL, DWORD, HANDLE, LPCWSTR, LPVOID
 import errno
 import msvcrt
 import os
@@ -53,12 +53,16 @@ _MOVEFILE_REPLACE_EXISTING = 1
 _MOVEFILE_WRITE_THROUGH = 8
 
 
-def _rename(source, target, flags):
-    source, target = os.fsdecode(source), os.fsdecode(target)
-    if '\0' in source or '\0' in target:
+def _path(path):
+    value = os.fsdecode(path)
+    if '\0' in value:
         raise ValueError('embedded null character')
+    return value
+
+
+def _rename(source, target, flags):
     # Never allow COPY_ALLOWED. Write-through does not replace directory sync.
-    if not _move(source, target, flags | _MOVEFILE_WRITE_THROUGH):
+    if not _move(_path(source), _path(target), flags | _MOVEFILE_WRITE_THROUGH):
         raise ctypes.WinError(ctypes.get_last_error())
 
 
@@ -68,3 +72,51 @@ def replace_file(source, target):
 
 def publish_directory(source, target):
     _rename(source, target, 0)
+
+
+class _AttributeTagInfo(ctypes.Structure):
+    _fields_ = [('FileAttributes', DWORD), ('ReparseTag', DWORD)]
+
+
+_create = _kernel.CreateFileW
+_create.argtypes = [LPCWSTR, DWORD, DWORD, LPVOID, DWORD, DWORD, HANDLE]
+_create.restype = HANDLE
+_info = _kernel.GetFileInformationByHandleEx
+_info.argtypes = [HANDLE, ctypes.c_int, LPVOID, DWORD]
+_info.restype = BOOL
+_flush = _kernel.FlushFileBuffers
+_flush.argtypes = [HANDLE]
+_flush.restype = BOOL
+_close = _kernel.CloseHandle
+_close.argtypes = [HANDLE]
+_close.restype = BOOL
+_GENERIC_WRITE = 0x40000000
+_SHARE_READ_WRITE_DELETE = 7
+_OPEN_EXISTING = 3
+_FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
+_FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
+_FILE_ATTRIBUTE_TAG_INFO = 9
+_FILE_ATTRIBUTE_DIRECTORY = 0x10
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+
+
+def sync_dir(path):
+    """Request a flush on the directory itself. Never follow a final junction."""
+    flags = _FILE_FLAG_BACKUP_SEMANTICS | _FILE_FLAG_OPEN_REPARSE_POINT
+    handle = _create(_path(path), _GENERIC_WRITE, _SHARE_READ_WRITE_DELETE,
+                     None, _OPEN_EXISTING, flags, None)
+    if handle == HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        info = _AttributeTagInfo()
+        if not _info(handle, _FILE_ATTRIBUTE_TAG_INFO, ctypes.byref(info), ctypes.sizeof(info)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if info.FileAttributes & _FILE_ATTRIBUTE_REPARSE_POINT:
+            raise OSError(errno.ELOOP, 'Refusing directory reparse point', path)
+        if not info.FileAttributes & _FILE_ATTRIBUTE_DIRECTORY:
+            raise NotADirectoryError(errno.ENOTDIR, 'Expected a directory', path)
+        if not _flush(handle):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        if not _close(handle):
+            raise ctypes.WinError(ctypes.get_last_error())

@@ -32,7 +32,7 @@ def unlock(handle):
 
 
 def sync_dir(path):
-    _backend().sync_dir(path)
+    _backend(windows=True).sync_dir(path)
 
 
 def replace_file(source, target):

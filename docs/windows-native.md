@@ -88,21 +88,38 @@ s `MOVEFILE_WRITE_THROUGH`. Náhrada souboru navíc nastaví
 Windows v rámci přesunu. Ani jedna operace nepovoluje přechod na kopírování
 a smazání přes hranici svazku. Výměna dvou existujících adresářů zůstává
 nedostupná. Také `rename_new` při vytváření projektu odmítne přesun předem,
-protože následnou synchronizaci adresářů zatím na Windows neumíme zaručit.
+protože celý postup vytvoření a obnovy projektu zatím na Windows není ověřený.
+
+### Synchronizace adresáře na NTFS
+
+Funkce `sync_dir` otevře existující adresář přes
+[`CreateFileW`](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)
+se zápisovým přístupem a příznaky `FILE_FLAG_BACKUP_SEMANTICS`
+a `FILE_FLAG_OPEN_REPARSE_POINT`. Na otevřeném objektu zkontroluje typ
+a zavolá [`FlushFileBuffers`](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers).
+Odmítne soubor i koncový reparse point včetně junction. Kontrola nepokrývá
+nadřazené složky cesty. Chybu otevření, kontroly či synchronizace předá
+volajícímu. Úspěch tohoto volání na lokálním NTFS sám o sobě nedokládá
+trvanlivost změn adresáře při výpadku napájení.
 
 [Testy souborové fáze](../tests/test_windows_storage.py) spustíte na lokálním
 NTFS příkazem `python -m unittest -v tests.test_windows_storage`. V izolovaném
-dočasném projektu nahrazují kontrolu podporované platformy a synchronizaci
-adresářů. Používají skutečný SQLite journal, zámky, `fsync` dočasného souboru
-a přesun Win32. Ověřené scénáře zahrnují tyto hranice.
+dočasném projektu obcházejí vstupní kontrolu podporované platformy.
+Používají skutečný SQLite journal, zámky, `fsync` dočasného souboru,
+přesun Win32 a synchronizaci adresářů. Chybu `FlushFileBuffers` vyvolávají
+v testech cíleně. Ověřené scénáře zahrnují tyto hranice.
 
 - Při otevření cíle bez sdílení pro smazání zůstanou původní bajty i záměr.
   Po zavření cíle lze zápis dokončit.
 - Při ukončení procesu před přesunem nebo hned po něm před synchronizací
   adresáře obnova dokončí zápis a opakovaná obnova už nemá práci.
 - Při cizí úpravě obnova ponechá její obsah i nevyřízený záměr.
+- Selže-li po přesunu synchronizace cílového adresáře nebo adresáře journalu,
+  zůstane záměr v SQLite. Obnova znovu provede zápis a synchronizaci.
+- Při chybě synchronizace po smazání souboru obnova opakuje synchronizaci
+  i v případě, že soubor už chybí. Při další chybě záměr opět zachová.
 
-Tento test nepokrývá výpadek napájení, posun větve v Gitu ani obnovu indexu.
+Tyto testy nepokrývají výpadek napájení, posun větve v Gitu ani obnovu indexu.
 
 ## Společné jádro a rozdíly platforem
 

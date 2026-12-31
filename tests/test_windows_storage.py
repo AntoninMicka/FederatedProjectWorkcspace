@@ -18,8 +18,8 @@ from tests.fixtures import ENTITY, source
 
 @contextmanager
 def _file_journal(base):
-    # Isolate the file phase. Keep real SQLite, locks, payload fsync and rename.
-    with patch.object(platform_ops, 'require_supported'), patch('spikes.journal.sync_dir'):
+    # Bypass only the startup gate inside this isolated test project.
+    with patch.object(platform_ops, 'require_supported'):
         yield Journal(base / 'project', base / 'state')
 
 
@@ -44,6 +44,71 @@ class WindowsStorageTests(unittest.TestCase):
         self.root = self.base / 'project'
         self.root.mkdir()
         self.target = self.root / 'artifacts' / ENTITY / 'source.pdf'
+
+    def test_flush_checks_the_open_directory(self):
+        import _winapi
+        from spikes import platform_windows
+
+        directory = self.root / 'příprava'
+        directory.mkdir()
+        platform_ops.sync_dir(directory)
+        with self.assertRaises(FileNotFoundError):
+            platform_ops.sync_dir(directory / 'missing')
+        file = directory / 'data'
+        file.write_bytes(b'old')
+        junction = self.root / 'junction'
+        _winapi.CreateJunction(str(directory), str(junction))
+        with patch.object(platform_windows, '_flush') as flush:
+            with self.assertRaises(NotADirectoryError):
+                platform_ops.sync_dir(file)
+            with self.assertRaises(OSError):
+                platform_ops.sync_dir(junction)
+            flush.assert_not_called()
+        self.assertEqual(file.read_bytes(), b'old')
+
+    @contextmanager
+    def _deny_flush(self, directory):
+        import ctypes
+        from spikes import platform_windows
+
+        def fail(handle):
+            ctypes.set_last_error(5)  # ERROR_ACCESS_DENIED
+            return False
+
+        def sync(path):
+            if path == directory:
+                with patch.object(platform_windows, '_flush', fail):
+                    platform_ops.sync_dir(path)
+            else:
+                platform_ops.sync_dir(path)
+
+        with patch('spikes.journal.sync_dir', sync):
+            yield
+
+    def test_flush_failure_after_move_retains_intent_for_each_directory(self):
+        for directory in (self.target.parent, self.base / 'state'):
+            with self.subTest(directory=directory), _file_journal(self.base) as journal:
+                journal.apply(source(b'old'))
+                with self._deny_flush(directory), self.assertRaises(PermissionError):
+                    journal.apply(source(b'new'))
+                self.assertEqual(self.target.read_bytes(), b'new')
+                self.assertFalse((journal.state / 'payload.tmp').exists())
+                self._recover()
+
+    def test_recovery_retries_failed_flush_even_after_unlink(self):
+        with _file_journal(self.base) as journal:
+            journal.apply(source())
+            with self._deny_flush(self.target.parent):
+                with self.assertRaises(PermissionError):
+                    journal.apply({name: None for name in source()})
+                self.assertFalse((self.target.parent / 'metadata.json').exists())
+                self.assertTrue(self.target.exists())
+                with self.assertRaises(PermissionError):
+                    journal.recover()
+        with _file_journal(self.base) as journal:
+            self.assertTrue(journal.recover())
+            self.assertEqual(snapshot(self.root), {})
+            self.assertFalse(journal.recover())
 
     def test_publication_refuses_existing_directory_and_unsupported_workflow(self):
         stage, target = self.base / 'příprava', self.base / 'cíl'

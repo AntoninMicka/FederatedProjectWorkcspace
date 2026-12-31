@@ -222,7 +222,7 @@ class NativeLockTests(unittest.TestCase):
             Journal(self.root, state)
         self.assertFalse(state.exists())
         with self.assertRaises(platform_ops.UnsupportedPlatform):
-            platform_ops.sync_dir(self.root)
+            Journal.attach(self.root, state)
 
 
 @unittest.skipUnless(sys.platform == 'linux', 'Linux kernel primitives')
