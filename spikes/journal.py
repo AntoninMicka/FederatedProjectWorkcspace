@@ -3,25 +3,18 @@
 #
 """Single-writer Linux M0 file journal; caller commits/indexes after successful recovery."""
 from contextlib import contextmanager
-import fcntl
 import os
 from pathlib import Path
 import stat
 
+from spikes import platform_ops
+from spikes.platform_ops import sync_dir
 from spikes.sqlite_ownership import sqlite_connection
 from spikes.metadata import MAX_FILE, MAX_SNAPSHOT, require, safe_path, validate_snapshot
 
 
 class RecoveryConflict(RuntimeError):
     pass
-
-
-def sync_dir(path):
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
 
 
 def snapshot(root):
@@ -49,6 +42,7 @@ def snapshot(root):
 
 class Journal:
     def __init__(self, root, state, *, blocking=True):
+        platform_ops.require_supported()
         self.blocking = blocking
         self.root = Path(root).resolve(strict=True)
         self.state = Path(state).resolve()
@@ -104,6 +98,7 @@ class Journal:
     @classmethod
     def attach(cls, root, state, *, blocking=True):
         """Attach to a validated existing journal without initializing any state."""
+        platform_ops.require_supported()
         journal = cls.__new__(cls)
         journal.blocking = blocking
         journal.root = Path(root).resolve(strict=True)
@@ -130,8 +125,7 @@ class Journal:
         with os.fdopen(fd, 'a+b') as handle:
             bounded = bounded_project_wait.get()
             try:
-                fcntl.flock(handle, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | (
-                    0 if self.blocking and not bounded else fcntl.LOCK_NB))
+                platform_ops.lock(handle, shared=shared, blocking=self.blocking and not bounded)
             except BlockingIOError as exc:
                 if bounded:
                     raise ProjectBusy('Project journal is busy', resource='project-journal') from exc
@@ -139,7 +133,7 @@ class Journal:
             try:
                 yield
             finally:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+                platform_ops.unlock(handle)
 
     def target(self, relative):
         parts = safe_path(relative)
@@ -216,7 +210,7 @@ class Journal:
                     handle.write(after)
                     handle.flush()
                     os.fsync(handle.fileno())
-                os.replace(temporary, target)
+                platform_ops.replace_file(temporary, target)
                 sync_dir(target.parent)
                 sync_dir(self.state)
             checkpoint(f'file:{index}')

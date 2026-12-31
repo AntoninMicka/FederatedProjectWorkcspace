@@ -4,13 +4,13 @@
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone, timedelta
-import fcntl
 import json
 import os
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from spikes import monitoring_shared as shared
+from spikes import platform_ops
 from spikes.message_pools import MessagePools, entry, revision, stamp
 from spikes.metadata import require, uuid
 from spikes.monitoring_blocks import MonitoringBlocks, dependencies
@@ -71,7 +71,7 @@ class ComposableMonitoring:
         require(lane in {'intake', 'processing','x-intake'}, 'Unknown monitoring lane')
         fd = os.open(self.pools.root / {'processing':'worker.lock','intake':'intake-worker.lock','x-intake':'x-intake-worker.lock'}[lane], os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW, 0o600)
         try:
-            try: fcntl.flock(fd, fcntl.LOCK_EX|fcntl.LOCK_NB)
+            try: platform_ops.lock(fd, blocking=False)
             except BlockingIOError:
                 yield False; return
             yield True

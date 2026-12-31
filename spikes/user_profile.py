@@ -3,11 +3,10 @@
 """Local desktop user's contact profile, outside all project repositories."""
 import json
 import os
-import getpass
-import pwd
-from spikes.sqlite_ownership import sqlite_connection
 from pathlib import Path
 
+from spikes import platform_ops
+from spikes.sqlite_ownership import sqlite_connection
 from spikes.metadata import require
 from spikes.journal import sync_dir
 
@@ -16,12 +15,7 @@ PROFILE_FIELDS = {'name': 100, 'email': 180, 'phone': 80, 'web': 200}
 
 def system_profile():
     """Return only bounded public profile data exposed by the OS account."""
-    try:
-        account = pwd.getpwuid(os.getuid())
-        candidates = [account.pw_gecos.split(',', 1)[0].strip(),
-                      account.pw_name]
-    except (KeyError, OSError):
-        candidates = [getpass.getuser()]
+    candidates = platform_ops.profile_names()
     name = next((value for value in candidates
                  if value and len(value) <= PROFILE_FIELDS['name']
                  and not any(ord(char) < 32 or ord(char) == 127

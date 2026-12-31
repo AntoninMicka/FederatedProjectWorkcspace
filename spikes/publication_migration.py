@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: MPL-2.0
 """Explicit, recoverable legacy-to-project migration. Import never switches authority."""
 from contextlib import contextmanager
-import fcntl
 import json
 import mimetypes
 import os
@@ -12,6 +11,7 @@ import sqlite3
 import stat
 import tempfile
 
+from spikes import platform_ops
 from spikes.metadata import require, uuid
 from spikes.publication_cms import _atomic_write
 from spikes.project_publication import identifier
@@ -33,8 +33,8 @@ class PublicationMigration:
             info=os.fstat(fd)
             require(stat.S_ISREG(info.st_mode) and info.st_uid==os.getuid() and info.st_nlink==1 and not info.st_mode&0o077,
                     'Unsafe migration lock')
-            bounded_flock(fd,fcntl.LOCK_EX,resource='publication migration');yield
-        finally: fcntl.flock(fd,fcntl.LOCK_UN);os.close(fd)
+            bounded_flock(fd, resource='publication migration');yield
+        finally: platform_ops.unlock(fd);os.close(fd)
 
     def _allowed(self,pid):
         self.service._admin();self.service._authorize(pid,manage=True)

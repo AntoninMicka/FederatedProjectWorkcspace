@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Antonín Mička
 # SPDX-License-Identifier: MPL-2.0
 """Explicitly enabled same-node bridge for discovered publication modules."""
+from spikes import platform_ops
 from spikes.request_ownership import bounded_flock
 from contextlib import contextmanager
-import fcntl
 import hashlib
 import json
 import os
@@ -107,10 +107,10 @@ class PublicationCms:
             require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
                     and info.st_nlink == 1 and not info.st_mode & 0o077,
                     'Unsafe CMS writer lock')
-            bounded_flock(fd, fcntl.LOCK_EX, resource='CMS publication')
+            bounded_flock(fd, resource='CMS publication')
             yield
         finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            platform_ops.unlock(fd)
             os.close(fd)
 
     def _load_json(self, path, maximum=MAX_CONFIG):

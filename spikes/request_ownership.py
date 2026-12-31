@@ -4,8 +4,9 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 import threading
-import fcntl
 import time
+
+from spikes import platform_ops
 
 
 bounded_project_wait = ContextVar('bounded_project_wait', default=False)
@@ -42,11 +43,11 @@ class ProjectBusy(Exception):
         self.busy_resource = safe_busy_resource(resource)
 
 
-def bounded_flock(handle, mode, *, resource):
+def bounded_flock(handle, *, resource, shared=False, blocking=True):
     """Keep native locking unchanged; never park an HTTP worker on a flock."""
     bounded = bounded_project_wait.get()
     try:
-        fcntl.flock(handle, mode | (fcntl.LOCK_NB if bounded else 0))
+        platform_ops.lock(handle, shared=shared, blocking=blocking and not bounded)
     except BlockingIOError as exc:
         if bounded:
             raise ProjectBusy(resource + ' is busy', resource=busy_resource_for(resource, 'native-owner')) from exc

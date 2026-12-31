@@ -3,7 +3,6 @@
 """Node-local working sessions; project Git remains the task-state authority (ADR 0088)."""
 from contextlib import contextmanager
 import hashlib
-import fcntl
 import os
 import stat
 import hmac
@@ -114,7 +113,7 @@ class TaskWork:
             info = os.fstat(fd)
             require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
                     and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1, 'Unsafe operation lock')
-            bounded_flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB, resource='Task work operation')
+            bounded_flock(fd, blocking=False, resource='Task work operation')
             yield
         finally:
             os.close(fd)

@@ -2,11 +2,10 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 """Recoverable creation of a new local project, separate from artifact mutations."""
+from spikes import platform_ops
 from spikes.request_ownership import bounded_flock, bounded_project_wait, ProjectBusy
 from contextlib import contextmanager
-import ctypes
 from datetime import datetime, timezone
-import fcntl
 import hashlib
 import json
 import os
@@ -44,34 +43,25 @@ def encoded(value):
 
 
 def default_node_path():
-    base = os.environ.get('XDG_STATE_HOME')
-    if not base or not Path(base).is_absolute():
-        base = Path.home() / '.local' / 'state'
-    return Path(base) / 'federated-workspace' / 'node.json'
+    return platform_ops.state_home() / 'federated-workspace' / 'node.json'
 
 
 def identity(path):
     info = path.lstat()
-    check(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid(), 'Neplatná pracovní složka.')
+    check(stat.S_ISDIR(info.st_mode) and platform_ops.owned_by_user(info), 'Neplatná pracovní složka.')
     return [info.st_dev, info.st_ino]
 
 
 def regular(path, *, private=True):
     info = path.lstat()
     mask = 0o077 if private else 0o022
-    check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.getuid()
+    check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and platform_ops.owned_by_user(info)
           and not info.st_mode & mask, 'Neplatný vlastník, typ nebo práva lokálního souboru.')
 
 
 def rename_new(source, target):
-    """Linux atomic directory publication: never replace even an empty directory."""
-    libc = ctypes.CDLL(None, use_errno=True)
-    rename = libc.renameat2
-    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-    rename.restype = ctypes.c_int
-    if rename(-100, os.fsencode(source), -100, os.fsencode(target), 1):
-        err = ctypes.get_errno()
-        raise OSError(err, os.strerror(err))
+    """Atomic directory publication: never replace even an empty directory."""
+    platform_ops.publish_directory(source, target)
     sync_dir(target.parent)
     if source.parent != target.parent:
         sync_dir(source.parent)
@@ -79,13 +69,7 @@ def rename_new(source, target):
 
 def rename_exchange(source, target):
     """Atomically exchange two owned directories without replacing either one."""
-    libc = ctypes.CDLL(None, use_errno=True)
-    rename = libc.renameat2
-    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-    rename.restype = ctypes.c_int
-    if rename(-100, os.fsencode(source), -100, os.fsencode(target), 2):
-        err = ctypes.get_errno()
-        raise OSError(err, os.strerror(err))
+    platform_ops.exchange_directories(source, target)
     sync_dir(target.parent)
 
 
@@ -186,7 +170,7 @@ class ProjectCreation:
         fd = os.open(self.runtime / 'writer.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, 'a+b') as lock:
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                platform_ops.lock(lock, blocking=False)
             except BlockingIOError as exc:
                 if bounded_project_wait.get():
                     raise ProjectBusy('Node project registry is busy', resource='node-operations') from exc
@@ -748,7 +732,7 @@ class ProjectCreation:
               'Projektový stav je mimo filesystem nového umístění.')
         lock_fd = os.open(state / 'writer.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         with os.fdopen(lock_fd, 'a+b') as lock:
-            bounded_flock(lock, fcntl.LOCK_EX, resource='Project relocation')
+            bounded_flock(lock, resource='Project relocation')
             journal = state / 'journal.sqlite'
             regular(journal)
             with bounded_connect(journal, timeout=2) as project_db:

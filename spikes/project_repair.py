@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: MPL-2.0
 """Read-only registered-project diagnostics for the Check & Repair workflow."""
 from contextlib import closing, contextmanager
-import fcntl
 import hashlib
 import hmac
 import json
 import os
 from pathlib import Path
 import sqlite3
+from spikes import platform_ops
 from spikes.sqlite_ownership import bounded_connect
 import stat
 import subprocess
@@ -182,12 +182,12 @@ class ProjectDiagnostics:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(fd, 'rb') as handle:
             try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                platform_ops.lock(handle, blocking=False)
             except BlockingIOError:
                 return True
             finally:
                 try:
-                    fcntl.flock(handle, fcntl.LOCK_UN)
+                    platform_ops.unlock(handle)
                 except OSError:
                     pass
         return False

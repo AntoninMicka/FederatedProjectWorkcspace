@@ -51,11 +51,11 @@ class UserProfileTests(unittest.TestCase):
         from unittest.mock import patch
         account = SimpleNamespace(pw_gecos='Jana Nováková,Room,Phone',
                                   pw_name='jnovak')
-        with patch('spikes.user_profile.pwd.getpwuid', return_value=account):
+        with patch('spikes.platform_linux.pwd.getpwuid', return_value=account):
             self.assertEqual(system_profile(), {
                 'name': 'Jana Nováková', 'email': '', 'phone': '', 'web': ''})
         account.pw_gecos = 'x' * 101
-        with patch('spikes.user_profile.pwd.getpwuid', return_value=account):
+        with patch('spikes.platform_linux.pwd.getpwuid', return_value=account):
             self.assertEqual(system_profile()['name'], 'jnovak')
 
     def test_validation_precedes_write_and_never_infers_contacts(self):

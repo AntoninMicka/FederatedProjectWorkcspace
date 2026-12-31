@@ -5,7 +5,6 @@ from spikes.request_ownership import bounded_flock
 from contextlib import contextmanager, closing
 import base64
 from datetime import datetime, timezone
-import fcntl
 import hashlib
 import hmac
 import json
@@ -202,7 +201,7 @@ class GoogleDriveImport:
                 'Google Drive stav musí být soukromý adresář bez symlinků.')
         fd = os.open(self.root / 'writer.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, 'a+b') as lock:
-            bounded_flock(lock, fcntl.LOCK_EX, resource='Google Drive import')
+            bounded_flock(lock, resource='Google Drive import')
             fd = os.open(self.database, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
             os.close(fd)
             with closing(bounded_connect(self.database, timeout=2)) as db, db:

@@ -22,8 +22,7 @@ class BusyResourceTests(unittest.TestCase):
             with path.open('a+b') as owner:
                 fcntl.flock(owner, fcntl.LOCK_EX)
                 with path.open('a+b') as contender, bounded_project_requests(), self.assertRaises(ProjectBusy) as caught:
-                    with bounded_flock(contender, fcntl.LOCK_EX, resource='Project journal'):
-                        self.fail('Owner was bypassed')
+                    bounded_flock(contender, resource='Project journal')
                 self.assertEqual(caught.exception.busy_resource, 'project-journal')
             database = Path(directory) / 'journal.sqlite'
             with sqlite3.connect(database) as owner:
