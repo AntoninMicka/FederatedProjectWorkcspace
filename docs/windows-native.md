@@ -1,0 +1,99 @@
+<!--
+SPDX-FileCopyrightText: 2026 Antonín Mička
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# Nativní desktop pro Windows
+
+**Cílem je plnohodnotný lokální uzel přímo ve Windows.** Uživatel aplikaci
+nainstaluje, otevře z nabídky Start a může bez sítě vytvořit projekt, upravit
+dokument a prohlížet historii. Pro běh nepotřebuje WSL, Docker, virtuální stroj,
+externí server ani ruční instalaci Pythonu a Qt. Po připojení má uzel podporovat
+stejné možnosti federace jako linuxový desktop.
+
+**Stav k 31. 12. 2026 — návrh (designed).** [Audit WIN-01](windows-native-audit.md)
+vychází z vývojové větve po PR #185. [Návrh ADR 0094](adr/0094-native-windows.md)
+vymezuje hranice portu. Podpora Windows zatím není ověřená. Podle [ADR 0013](adr/0013-m1-stack.md)
+vyžaduje nová platforma i distribuce vlastní ověření. Prvním navrženým cílem
+je Windows 11 x64 na lokálním NTFS.
+
+## Co znamená nativní desktop
+
+Aplikace poběží jako proces Windows a pro práci se soubory, identitou
+a oprávněními použije služby Windows. Navrhujeme zachovat Python, PySide6,
+stávající nativní editor i sdílené HTML/CSS/JavaScript UI v Qt WebEngine.
+Uživatel nepotřebuje externí prohlížeč. Součástí aplikace však zůstane Chromium
+včetně pomocných procesů. Požadavek na rozhraní zcela bez Chromia by vyžadoval
+samostatné rozhodnutí a posouzení přepisu webových částí do Qt Widgets nebo QML.
+
+## Společné jádro a rozdíly platforem
+
+Desktop i server mají sdílet jedno aplikační jádro a jeden backendový proces
+na uzel. Zachováme Git CLI, SQLite, doménové služby i koordinaci zápisů přes
+`Workspace`. Platformní vrstva oddělí následující operace. Uvedené varianty
+pro Windows jsou kandidáti k ověření.
+
+| Oblast | Dnešní závislost na Linuxu | Co ověřit ve Windows |
+| --- | --- | --- |
+| Serializace zápisů | `fcntl.flock` v [journalu](../spikes/journal.py) a dalších modulech | Zámky Win32 přímo nebo přes knihovnu, souběh procesů a uvolnění po pádu |
+| Identita a soukromá data | UID a režimy 0600/0700 v [administraci](../spikes/administration.py), `geteuid` v [desktopu](../spikes/desktop.py) | SID, vlastnictví, zděděná i explicitní oprávnění NTFS ACL a přístup druhého účtu |
+| Trvanlivost zápisů | Synchronizace adresáře přes `os.O_DIRECTORY` | Náhrada souboru, zápis na disk a bezpečné odmítnutí při otevřeném souboru |
+| Lokální komunikace | Desktop používá HTTP na loopbacku. [Lokální API](../spikes/local_api.py) současně importuje unixový server | Oddělit unixový experiment a ověřit stávající autentizované HTTP na Windows |
+| Stav uzlu | Lokální adresáře s POSIX oprávněními | Oddělit stav uzlu v `%LOCALAPPDATA%` od uživatelských projektů, pro vhodné přihlašovací údaje posoudit Windows Credential Manager |
+
+### Obnova po přerušení zápisu
+
+Na NTFS je potřeba zopakovat všechny scénáře [ADR 0003](adr/0003-coordinated-operation.md).
+Zvlášť důležité jsou tyto hranice.
+
+- Před potvrzením záměru v SQLite journalu se projekt ani HEAD nesmí změnit.
+- Během výměny souborů řídí dokončení journal mimo projektový Git. Při cizí
+  úpravě se obnova zastaví a zachová její obsah.
+- Mezi přípravou commitu a posunem větve je nutné porovnat uložené ID kandidáta,
+  výchozí HEAD a skutečný stav větve. Obnova nesmí vytvořit duplicitní commit
+  ani přepsat cizí posun větve.
+- Po posunu větve lze obnovit projektový SQLite index z validovaného HEAD.
+  Dokud ID nesouhlasí, aplikace nesmí zobrazovat starý index jako aktuální.
+
+Výsledky testů pádu procesu a výpadku napájení se vyhodnotí odděleně.
+Historický kontext ochran obsahuje [V-06 v archivu](../BACKLOG.md).
+
+## Navržené rozdělení práce
+
+Označení WIN-01 až WIN-08 slouží k diskusi o rozsahu jednotlivých feature
+dávek. Prioritu a aktivaci řídí [kanonický Workspace](dev-01-handoff-review.md).
+Každá schválená dávka má mít
+vlastní větev a jeden PR do `develop`.
+
+| ID | Výstup a způsob ověření |
+| --- | --- |
+| WIN-01 | Inventura závislostí v kódu a testech, kontrola existujících řešení a návrh ADR s hranicemi podpory Windows |
+| WIN-02 | Společné rozhraní platformních operací a linuxová implementace ověřená regresními testy |
+| WIN-03 | Windows zámky a úložiště ověřené souběžnými zápisy a přerušením operací na NTFS podle ADR 0003 |
+| WIN-04 | Ochrana stavu uzlu, přihlašovacích údajů a lokální komunikace ověřená i pokusem o přístup z jiného účtu |
+| WIN-05 | Spuštění ze zdrojů přes PowerShell, otevření projektu, editace, uložení a restart desktopu pod běžným účtem |
+| WIN-06 | Obousměrný přenos projektů Linux ↔ Windows a automatizované testy na obou systémech |
+| WIN-07 | Instalační balíček s vyřešenými závislostmi, licencemi, aktualizací a odinstalací |
+| WIN-08 | Akceptace konkrétního balíčku na čistém Windows 11 x64 a zveřejnění ověřeného rozsahu i omezení |
+
+## Distribuce a závěrečná akceptace
+
+Pro zabalení aplikace připadají v úvahu PyInstaller nebo Nuitka, pro instalátor
+Inno Setup nebo WiX. Před výběrem ověřit přibalení Qt WebEngine včetně jeho
+pomocných procesů, zdrojů a překladů. Rozhodnout, zda bude Git for Windows
+součástí instalace, nebo samostatnou závislostí. Pro skutečně distribuovaný
+obsah provést [licenční kontrolu](legal/COMPLIANCE.md).
+
+Podporu Windows deklarovat až po doložení těchto výsledků pro konkrétní verzi.
+
+1. Na čistém systému funguje instalace, spuštění z nabídky Start a lokální práce
+   bez sítě pod běžným účtem. Instalátor srozumitelně řeší chybějící závislosti.
+2. Po restartu i vynuceném ukončení zůstávají data, historie a index konzistentní
+   podle výše uvedených pravidel obnovy.
+3. Projekt lze upravit na obou platformách bez nechtěných změn obsahu či historie.
+   Testy pokryjí LF/CRLF, Unicode, délky cest, kolize velikosti písmen, rezervované
+   názvy, symbolické odkazy a junctions. Nekompatibilní cesty musí aplikace
+   rozpoznat před zápisem a vysvětlit uživateli důvod odmítnutí.
+4. Přenos a federace zachovají projektová data a historii. Identita uzlu,
+   přihlašovací údaje, journal a obnovitelný index zůstávají lokální.
+5. Upgrade zachová projekty i stav uzlu. Odinstalace nesmaže uživatelské projekty.

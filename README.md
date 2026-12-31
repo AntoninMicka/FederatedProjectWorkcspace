@@ -340,6 +340,7 @@ Vyžaduje kontrolovaný repozitář s existujícím commitem na běžné větvi,
 ## Dokumentace
 
 - [Architektura](ARCHITECTURE.md)
+- [Nativní desktop pro Windows — návrh a podmínky ověření](docs/windows-native.md)
 - [Datový model](DATA_MODEL.md)
 - [Federace a konfliktové UI](FEDERATION.md)
 - [Synchronizace projektových chatů](docs/project-chat-sync.md)
