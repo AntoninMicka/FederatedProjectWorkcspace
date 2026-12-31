@@ -61,6 +61,8 @@ def regular(path, *, private=True):
 
 def rename_new(source, target):
     """Atomic directory publication: never replace even an empty directory."""
+    # Refuse before moving anything when the required directory sync is unavailable.
+    platform_ops.require_supported()
     platform_ops.publish_directory(source, target)
     sync_dir(target.parent)
     if source.parent != target.parent:

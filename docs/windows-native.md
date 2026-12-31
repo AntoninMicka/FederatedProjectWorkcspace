@@ -76,8 +76,33 @@ Testy ověřují sdílené čtení, výhradní zápis, uvolnění při zavření
 a převzetí zámku čekajícím procesem po vynuceném ukončení držitele.
 Pro kontrolu kódu obsazeného journalu volají přímo jeho metodu zámku
 bez otevření databáze. Uvolnění zámku nevypovídá o dokončení operace.
-Obnova podle ADR 0003 na NTFS zůstává neověřená. Start desktopu i otevření
+Úplná obnova podle ADR 0003 na NTFS zůstává neověřená. Start desktopu i otevření
 journalu ve Windows nadále odmítá `require_supported()`.
+
+## WIN-03 — náhrada souboru a publikace adresáře
+
+Pro přesun na stejném svazku používáme
+[`MoveFileExW`](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw)
+s `MOVEFILE_WRITE_THROUGH`. Náhrada souboru navíc nastaví
+`MOVEFILE_REPLACE_EXISTING`. Při publikaci adresáře rozhodne o kolizi přímo
+Windows v rámci přesunu. Ani jedna operace nepovoluje přechod na kopírování
+a smazání přes hranici svazku. Výměna dvou existujících adresářů zůstává
+nedostupná. Také `rename_new` při vytváření projektu odmítne přesun předem,
+protože následnou synchronizaci adresářů zatím na Windows neumíme zaručit.
+
+[Testy souborové fáze](../tests/test_windows_storage.py) spustíte na lokálním
+NTFS příkazem `python -m unittest -v tests.test_windows_storage`. V izolovaném
+dočasném projektu nahrazují kontrolu podporované platformy a synchronizaci
+adresářů. Používají skutečný SQLite journal, zámky, `fsync` dočasného souboru
+a přesun Win32. Ověřené scénáře zahrnují tyto hranice.
+
+- Při otevření cíle bez sdílení pro smazání zůstanou původní bajty i záměr.
+  Po zavření cíle lze zápis dokončit.
+- Při ukončení procesu před přesunem nebo hned po něm před synchronizací
+  adresáře obnova dokončí zápis a opakovaná obnova už nemá práci.
+- Při cizí úpravě obnova ponechá její obsah i nevyřízený záměr.
+
+Tento test nepokrývá výpadek napájení, posun větve v Gitu ani obnovu indexu.
 
 ## Společné jádro a rozdíly platforem
 

@@ -13,8 +13,8 @@ def require_supported():
         raise UnsupportedPlatform(f'Unsupported workspace platform: {sys.platform}')
 
 
-def _backend(*, locks=False):
-    if locks and sys.platform == 'win32':
+def _backend(*, windows=False):
+    if windows and sys.platform == 'win32':
         from spikes import platform_windows
         return platform_windows
     require_supported()
@@ -24,11 +24,11 @@ def _backend(*, locks=False):
 
 def lock(handle, *, shared=False, blocking=True):
     """Accept an fd or open file. Nonblocking contention raises BlockingIOError."""
-    _backend(locks=True).lock(handle, shared=shared, blocking=blocking)
+    _backend(windows=True).lock(handle, shared=shared, blocking=blocking)
 
 
 def unlock(handle):
-    _backend(locks=True).unlock(handle)
+    _backend(windows=True).unlock(handle)
 
 
 def sync_dir(path):
@@ -37,12 +37,12 @@ def sync_dir(path):
 
 def replace_file(source, target):
     """Replace atomically. The caller synchronizes the affected directories."""
-    _backend().replace_file(source, target)
+    _backend(windows=True).replace_file(source, target)
 
 
 def publish_directory(source, target):
     """Atomically publish only if the destination does not exist."""
-    _backend().publish_directory(source, target)
+    _backend(windows=True).publish_directory(source, target)
 
 
 def exchange_directories(source, target):

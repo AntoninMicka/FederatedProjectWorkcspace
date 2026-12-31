@@ -1,10 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Antonín Mička
 # SPDX-License-Identifier: MPL-2.0
-"""Win32 locks for synchronous CRT file descriptors owned by the caller."""
+"""Win32 locks on synchronous CRT descriptors and same-volume moves."""
 import ctypes
-from ctypes.wintypes import BOOL, DWORD, HANDLE
+from ctypes.wintypes import BOOL, DWORD, HANDLE, LPCWSTR
 import errno
 import msvcrt
+import os
 
 
 class _Overlapped(ctypes.Structure):
@@ -43,3 +44,27 @@ def lock(handle, *, shared, blocking):
 def unlock(handle):
     if not _unlock(_handle(handle), 0, 1, 0, ctypes.byref(_Overlapped())):
         raise ctypes.WinError(ctypes.get_last_error())
+
+
+_move = _kernel.MoveFileExW
+_move.argtypes = [LPCWSTR, LPCWSTR, DWORD]
+_move.restype = BOOL
+_MOVEFILE_REPLACE_EXISTING = 1
+_MOVEFILE_WRITE_THROUGH = 8
+
+
+def _rename(source, target, flags):
+    source, target = os.fsdecode(source), os.fsdecode(target)
+    if '\0' in source or '\0' in target:
+        raise ValueError('embedded null character')
+    # Never allow COPY_ALLOWED. Write-through does not replace directory sync.
+    if not _move(source, target, flags | _MOVEFILE_WRITE_THROUGH):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
+def replace_file(source, target):
+    _rename(source, target, _MOVEFILE_REPLACE_EXISTING)
+
+
+def publish_directory(source, target):
+    _rename(source, target, 0)

@@ -107,7 +107,7 @@ import spikes.desktop
 
     def test_directory_sync_follows_successful_publication_only(self):
         source, target = Path('a/source'), Path('b/target')
-        with patch.object(platform_ops, '_backend') as backend:
+        with patch.object(platform_ops, 'require_supported'), patch.object(platform_ops, '_backend') as backend:
             native = backend.return_value
             native.publish_directory.side_effect = FileExistsError
             with self.assertRaises(FileExistsError):
