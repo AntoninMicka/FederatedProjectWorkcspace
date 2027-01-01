@@ -56,7 +56,12 @@ def exchange_directories(source, target):
 
 
 def state_home():
-    return _backend().state_home()
+    return _backend(windows=True).state_home()
+
+
+def private_directory(path, *, create=False):
+    """Check a private runtime directory, optionally creating its last component."""
+    return _backend(windows=True).private_directory(path, create=create)
 
 
 def owned_by_user(info):

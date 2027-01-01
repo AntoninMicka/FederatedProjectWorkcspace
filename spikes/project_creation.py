@@ -164,8 +164,7 @@ class ProjectCreation:
         for path in reversed(missing):
             path.mkdir(mode=0o700)
             sync_dir(path.parent)
-        self.runtime.mkdir(mode=0o700, exist_ok=True)
-        directory(self.runtime, private=True)
+        platform_ops.private_directory(self.runtime, create=True)
         sync_dir(self.runtime.parent)
         for path in self.runtime.iterdir():
             regular(path)

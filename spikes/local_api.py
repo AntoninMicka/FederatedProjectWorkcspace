@@ -14,7 +14,6 @@ import secrets
 import socket
 import ssl
 from socketserver import ThreadingMixIn
-import stat
 import tempfile
 import threading
 import time
@@ -25,7 +24,7 @@ from spikes.backend_availability import BackendAvailability
 from spikes.http_admission_policy import LANES, ROUTE_LANES, PROJECT_ROUTES, PROJECT_READ_ROUTES, PEER_ROUTES, EXECUTION_LANES, RESERVED_ROUTES, ACTION_LANES, DIAGNOSTIC_ACTIONS, STREAM_ROUTES, SERVICE_ROUTES, request_lane
 from spikes.request_ownership import BoundedWaitingLane, OwnerLane, ProjectLanes, ProjectBusy, bounded_project_requests
 
-from spikes import bridge_protocol
+from spikes import bridge_protocol, platform_ops
 from spikes.metadata import parse_json, UnsupportedVersion, ValidationError, version_error_scope
 
 
@@ -725,13 +724,7 @@ def _unix_server(endpoint, handler):
 
 def private_directory(path):
     """Validate caller-owned runtime parent; no chmod of somebody else's directory."""
-    path = Path(path)
-    info = path.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
-        raise ValueError('runtime directory must be owned by this user with mode 0700')
-    if path.absolute() != path.resolve():
-        raise ValueError('runtime directory must not contain symlinks')
-    return path
+    return platform_ops.private_directory(path)
 
 
 @contextmanager

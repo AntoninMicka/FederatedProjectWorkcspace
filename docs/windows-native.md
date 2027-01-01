@@ -161,6 +161,52 @@ python -m unittest -v tests.test_workspace tests.test_platform_ops tests.test_wi
 python -m unittest -v tests.test_index_projection.ProjectionTests.test_attach_preserves_legacy_validation_and_current_projection tests.test_storage.StorageSpike.test_recovery_after_commit_before_index_update
 ```
 
+## WIN-04 — soukromý adresář uzlu a lokální HTTP
+
+Výchozí cesta uzlu na Windows je `LocalAppData\federated-workspace\node.json`.
+[Platformní vrstva](../spikes/platform_windows.py) získá `LocalAppData`
+od systému přes `SHGetKnownFolderPath`. Samotné zjištění cesty nic nevytváří.
+Pro volání Windows používáme `pywin32` 311. [Závislosti](../requirements.txt)
+ho instalují pouze na Windows. Zařazení do distribuovaného balíčku a kontrola
+jeho licence zůstávají součástí přípravy instalátoru.
+
+Funkce `platform_ops.private_directory` kontroluje soukromý adresář.
+S `create=True` může vytvořit poslední složku pod existujícím rodičem.
+Používá ji [registr vytváření projektů](../spikes/project_creation.py)
+pro svůj pracovní adresář. [Lokální API](../spikes/local_api.py) žádá jen
+kontrolu existujícího adresáře. Linux dál vyžaduje vlastníka podle UID
+a režim 0700. Na Windows platí pro tuto operaci následující omezení.
+
+- Cesta musí být na pevném místním svazku NTFS. Kontrola odmítne reparse
+  point včetně junction v cestě k adresáři.
+- Při vytvoření předáváme [CreateDirectoryW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createdirectoryw)
+  chráněný DACL s jedinou položkou. Plný přístup dostane SID uživatele
+  procesu. Položku dědí nové soubory i podsložky.
+- U nového i existujícího adresáře kontrolujeme vlastníka a DACL
+  [přes otevřený handle](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-getsecurityinfo).
+  Při odlišných oprávněních operace skončí bez přepisu ACL. Při přerušení
+  po vytvoření složky se při dalším pokusu zopakuje stejná kontrola.
+
+Ověření na Windows s Pythonem 3.12 a lokálním NTFS lze zopakovat z kořene
+repozitáře v aktivním virtuálním prostředí.
+
+```powershell
+python -m pip install -r requirements.txt
+python -m unittest -v tests.test_private_directory tests.test_local_api
+```
+
+[Testy adresáře](../tests/test_private_directory.py) ověřují také dědění
+oprávnění nového souboru, nesoulad SID a odmítnutí širšího přístupu.
+Nesoulad SID je simulovaný. Zkouška přístupu pod druhým účtem zůstává
+otevřená. Kontrola předpokládá stabilní nadřazené složky. Nekryje jejich
+souběžnou výměnu, ACL přesunutých souborů ani celý životní cyklus přihlašovacích
+údajů. Běžný start desktopu a journalu na Windows zůstává vypnutý.
+
+[Testy místního API](../tests/test_local_api.py) na Windows používají skutečné
+HTTP na `127.0.0.1`. Ověřují mimo jiné povinný token, odmítnutí cizího
+Host a Origin a neplatnost starého tokenu po restartu. Na Linuxu zachovávají
+také unixový transport a kontrolu UID protistrany.
+
 ## Společné jádro a rozdíly platforem
 
 Desktop i server mají sdílet jedno aplikační jádro a jeden backendový proces

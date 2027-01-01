@@ -1,12 +1,23 @@
 # SPDX-FileCopyrightText: 2026 Antonín Mička
 # SPDX-License-Identifier: MPL-2.0
-"""Win32 locks, same-volume moves and directory flushing."""
-from contextlib import contextmanager
+"""Win32 locks, same-volume moves and node storage."""
+from contextlib import closing, contextmanager
 import ctypes
 from ctypes.wintypes import BOOL, DWORD, HANDLE, LPCWSTR, LPVOID
 import errno
 import msvcrt
 import os
+from pathlib import Path
+import stat
+
+import ntsecuritycon
+import pywintypes
+import win32api
+import win32con
+import win32file
+import win32security
+import winerror
+from win32com.shell import shell
 
 
 class _Overlapped(ctypes.Structure):
@@ -141,3 +152,78 @@ def sync_dir(path):
     with _checked_handle(path, directory=True) as handle:
         if not _flush(handle):
             raise ctypes.WinError(ctypes.get_last_error())
+
+
+def state_home():
+    """Resolve the current user's local known folder without creating it."""
+    location = shell.SHGetKnownFolderPath(shell.FOLDERID_LocalAppData, 0, None)
+    if not Path(location).is_absolute():
+        raise ValueError('LocalAppData must be an absolute path')
+    return Path(location)
+
+
+def _user_sid():
+    with closing(win32security.OpenProcessToken(win32api.GetCurrentProcess(),
+                                               win32con.TOKEN_QUERY)) as token:
+        return win32security.GetTokenInformation(token, win32security.TokenUser)[0]
+
+
+_INHERIT = win32security.SUB_CONTAINERS_AND_OBJECTS_INHERIT
+
+
+def _private_attributes(owner):
+    # Supply the protected DACL at creation, before any file can be written.
+    acl = win32security.ACL()
+    acl.AddAccessAllowedAceEx(win32security.ACL_REVISION, _INHERIT,
+                              ntsecuritycon.FILE_ALL_ACCESS, owner)
+    attributes = pywintypes.SECURITY_ATTRIBUTES()
+    descriptor = attributes.SECURITY_DESCRIPTOR
+    descriptor.SetSecurityDescriptorOwner(owner, False)
+    descriptor.SetSecurityDescriptorDacl(True, acl, False)
+    protected = win32security.SE_DACL_PROTECTED
+    descriptor.SetSecurityDescriptorControl(protected, protected)
+    attributes.SECURITY_DESCRIPTOR = descriptor
+    return attributes
+
+
+def _check_private_acl(handle, owner):
+    descriptor = win32security.GetSecurityInfo(
+        handle, win32security.SE_FILE_OBJECT,
+        win32security.OWNER_SECURITY_INFORMATION | win32security.DACL_SECURITY_INFORMATION)
+    control, _ = descriptor.GetSecurityDescriptorControl()
+    acl = descriptor.GetSecurityDescriptorDacl()
+    expected = ((win32security.ACCESS_ALLOWED_ACE_TYPE, _INHERIT),
+                ntsecuritycon.FILE_ALL_ACCESS, owner)
+    if (descriptor.GetSecurityDescriptorOwner() != owner
+            or not control & win32security.SE_DACL_PROTECTED
+            or acl is None or acl.GetAceCount() != 1 or acl.GetAce(0) != expected):
+        raise ValueError('Expected a protected runtime directory restricted to this user')
+
+
+def private_directory(path, *, create):
+    """Create or validate a private leaf in an existing local NTFS hierarchy."""
+    path = Path(_path(path))
+    absolute = path.absolute()
+    if (len(absolute.drive) != 2 or not absolute.name
+            or any(part == '..' or ':' in part or part.endswith((' ', '.'))
+                   for part in absolute.parts[1:])):
+        raise ValueError('Expected a local runtime directory')
+    try:
+        if (win32file.GetDriveType(absolute.anchor) != win32file.DRIVE_FIXED
+                or win32api.GetVolumeInformation(absolute.anchor)[-1] != 'NTFS'):
+            raise ValueError('Expected a fixed NTFS volume')
+        for parent in reversed(absolute.parents):
+            if parent.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                raise ValueError('Runtime directory must not traverse a reparse point')
+        owner = _user_sid()
+        if create:
+            try:
+                win32file.CreateDirectory(str(absolute), _private_attributes(owner))
+            except pywintypes.error as exc:
+                if exc.winerror != winerror.ERROR_ALREADY_EXISTS:
+                    raise
+        with _checked_handle(absolute, directory=True) as handle:
+            _check_private_acl(handle, owner)
+    except pywintypes.error as exc:
+        raise ctypes.WinError(exc.winerror) from exc
+    return path

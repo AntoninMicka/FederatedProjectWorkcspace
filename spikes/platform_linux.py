@@ -60,6 +60,20 @@ def state_home():
     return Path(base) if base and Path(base).is_absolute() else Path.home() / '.local' / 'state'
 
 
+def private_directory(path, *, create):
+    path = Path(path)
+    if create:
+        if path.parent.absolute() != path.parent.resolve(strict=True):
+            raise ValueError('runtime directory must not contain symlinks')
+        path.mkdir(mode=0o700, exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or not owned_by_user(info) or stat.S_IMODE(info.st_mode) != 0o700:
+        raise ValueError('runtime directory must be owned by this user with mode 0700')
+    if path.absolute() != path.resolve(strict=True):
+        raise ValueError('runtime directory must not contain symlinks')
+    return path
+
+
 def owned_by_user(info):
     return info.st_uid == os.getuid()
 

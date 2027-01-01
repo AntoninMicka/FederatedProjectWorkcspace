@@ -9,12 +9,14 @@ import secrets
 import tempfile
 import uuid
 
+from spikes import platform_ops
 from spikes.configuration import parse_node, read_config
 from spikes.local_api import private_directory
 from spikes.web_server import secret
 
 
 def initialize(root):
+    platform_ops.require_supported()  # Linux bootstrap uses hard links and O_DIRECTORY.
     root = private_directory(root)
     values = {'access-key': secrets.token_urlsafe(32) + '\n',
               'node.json': json.dumps({'schema_version': 1, 'id': str(uuid.uuid4()),
