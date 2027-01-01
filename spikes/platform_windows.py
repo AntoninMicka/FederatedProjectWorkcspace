@@ -114,10 +114,9 @@ _FILE_ATTRIBUTE_DIRECTORY = 0x10
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 
 
-@contextmanager
-def _checked_handle(path, *, directory, create=False):
+def _open_checked_handle(path, *, directory, create=False, readonly=False):
     flags = _FILE_FLAG_OPEN_REPARSE_POINT
-    access = _GENERIC_WRITE
+    access = 0 if readonly else _GENERIC_WRITE
     if directory:
         flags |= _FILE_FLAG_BACKUP_SEMANTICS
     else:
@@ -136,6 +135,16 @@ def _checked_handle(path, *, directory, create=False):
             raise NotADirectoryError(errno.ENOTDIR, 'Expected a directory', path)
         if not directory and info.FileAttributes & _FILE_ATTRIBUTE_DIRECTORY:
             raise IsADirectoryError(errno.EISDIR, 'Expected a file', path)
+        return handle
+    except BaseException:
+        _close(handle)
+        raise
+
+
+@contextmanager
+def _checked_handle(path, *, directory, create=False):
+    handle = _open_checked_handle(path, directory=directory, create=create)
+    try:
         yield handle
     finally:
         if not _close(handle):
@@ -186,18 +195,48 @@ def _private_attributes(owner):
     return attributes
 
 
-def _check_private_acl(handle, owner):
+def _check_private_acl(handle, owner, *, directory):
     descriptor = win32security.GetSecurityInfo(
         handle, win32security.SE_FILE_OBJECT,
         win32security.OWNER_SECURITY_INFORMATION | win32security.DACL_SECURITY_INFORMATION)
     control, _ = descriptor.GetSecurityDescriptorControl()
     acl = descriptor.GetSecurityDescriptorDacl()
-    expected = ((win32security.ACCESS_ALLOWED_ACE_TYPE, _INHERIT),
+    protected = bool(control & win32security.SE_DACL_PROTECTED)
+    flags = _INHERIT if directory else (0 if protected else win32security.INHERITED_ACE)
+    expected = ((win32security.ACCESS_ALLOWED_ACE_TYPE, flags),
                 ntsecuritycon.FILE_ALL_ACCESS, owner)
     if (descriptor.GetSecurityDescriptorOwner() != owner
-            or not control & win32security.SE_DACL_PROTECTED
+            or (directory and not protected)
             or acl is None or acl.GetAceCount() != 1 or acl.GetAce(0) != expected):
-        raise ValueError('Expected a protected runtime directory restricted to this user')
+        raise ValueError('Expected private storage restricted to this user')
+
+
+def open_nofollow_fd(path, *, create):
+    path = path.absolute()
+    reserved = os.path.isreserved(path.name) if hasattr(os.path, 'isreserved') else path.is_reserved()
+    if (len(path.drive) != 2 or not path.name or ':' in path.name
+            or path.name.endswith((' ', '.')) or reserved):
+        raise ValueError('Invalid local file name')
+    handle = _open_checked_handle(path, directory=False, create=create, readonly=not create)
+    try:
+        # Ownership transfers to the CRT only on success.
+        return msvcrt.open_osfhandle(handle, os.O_BINARY | (os.O_RDWR if create else os.O_RDONLY))
+    except BaseException:
+        _close(handle)
+        raise
+
+
+def check_private_fd(fd):
+    handle = msvcrt.get_osfhandle(fd)
+    try:
+        info = win32file.GetFileInformationByHandle(handle)
+        attributes, links = info[0], info[7]
+        if (win32file.GetFileType(handle) != win32file.FILE_TYPE_DISK or links != 1
+                or attributes & (_FILE_ATTRIBUTE_REPARSE_POINT | _FILE_ATTRIBUTE_DIRECTORY)):
+            raise ValueError('Unsafe private file')
+        _check_private_acl(handle, _user_sid(), directory=False)
+    except pywintypes.error as exc:
+        raise ctypes.WinError(exc.winerror) from exc
 
 
 def private_directory(path, *, create):
@@ -223,7 +262,7 @@ def private_directory(path, *, create):
                 if exc.winerror != winerror.ERROR_ALREADY_EXISTS:
                     raise
         with _checked_handle(absolute, directory=True) as handle:
-            _check_private_acl(handle, owner)
+            _check_private_acl(handle, owner, directory=True)
     except pywintypes.error as exc:
         raise ctypes.WinError(exc.winerror) from exc
     return path

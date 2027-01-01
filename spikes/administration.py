@@ -93,6 +93,19 @@ def label(value):
     return value.strip()
 
 
+@contextmanager
+def _credential_db(path, *, create=False, readonly=False):
+    """Validate local SQLite files under the caller's registry lock."""
+    for suffix in ('-journal', '-wal', '-shm'):
+        sidecar = path.with_name(path.name + suffix)
+        platform_ops.check_private_file(sidecar, missing_ok=True)
+    platform_ops.check_private_file(path, create=create)
+    mode = 'ro' if readonly else 'rw'
+    with closing(bounded_connect(path.as_uri() + '?mode=' + mode, uri=True,
+                                 timeout=2 if readonly else 5)) as db, db:
+        yield db
+
+
 class Administration:
     def __init__(self, node, *, deployment='web'):
         if deployment not in {'web', 'desktop'}:
@@ -714,12 +727,7 @@ class Administration:
     def issue(self, user_id):
         reference, token = str(uuid4()), secrets.token_urlsafe(32)
         path = self.root / 'credentials.sqlite'
-        fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        info = os.fstat(fd)
-        os.close(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise ValueError('Unsafe credential store')
-        with closing(bounded_connect(path)) as db, db:
+        with _credential_db(path, create=True) as db:
             db.execute('PRAGMA synchronous=FULL')
             db.execute('CREATE TABLE IF NOT EXISTS credentials (ref TEXT PRIMARY KEY, user_id TEXT NOT NULL, digest TEXT NOT NULL)')
             db.execute('INSERT INTO credentials VALUES (?, ?, ?)', (reference, user_id, hashlib.sha256(token.encode()).hexdigest()))
@@ -731,12 +739,7 @@ class Administration:
         identifier(peer_id); identifier(local_user_id); identifier(remote_user_id)
         token = secrets.token_urlsafe(32)
         path = self.root / 'node-credentials.sqlite'
-        fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        info = os.fstat(fd); os.close(fd)
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                or info.st_mode & 0o077):
-            raise ValueError('Unsafe node credential store')
-        with closing(bounded_connect(path)) as db, db:
+        with _credential_db(path, create=True) as db:
             db.execute('PRAGMA synchronous=FULL')
             db.execute('CREATE TABLE IF NOT EXISTS node_credentials '
                        '(peer_id TEXT PRIMARY KEY, local_user_id TEXT NOT NULL, '
@@ -754,21 +757,13 @@ class Administration:
     def revoke_node_credential(self, peer_id):
         identifier(peer_id)
         path = self.root / 'node-credentials.sqlite'
-        if path.exists():
-            if path.is_symlink():
-                raise ValueError('Unsafe node credentials')
-            with closing(bounded_connect(path)) as db, db:
+        if os.path.lexists(path):
+            with _credential_db(path) as db:
                 db.execute('DELETE FROM node_credentials WHERE peer_id=?', (peer_id,))
             sync_dir(self.root)
         network_root = self.node.parent / ('.' + self.node.name + '.network')
         token = network_root / (peer_id + '-enrollment.token')
-        if os.path.lexists(token):
-            if network_root != network_root.resolve():
-                raise ValueError('Unsafe network credential directory')
-            info = token.lstat()
-            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                    or info.st_mode & 0o077):
-                raise ValueError('Unsafe client enrollment credential')
+        if platform_ops.check_private_file(token, missing_ok=True):
             token.unlink(); sync_dir(network_root)
 
     def authenticate(self, auth):
@@ -779,11 +774,9 @@ class Administration:
         digest = hashlib.sha256(auth[7:].encode()).hexdigest()
         with self.read_current() as (_, state, _, _):
             path = self.root / 'credentials.sqlite'
-            if not path.exists():
+            if not os.path.lexists(path):
                 return None
-            if path.is_symlink():
-                raise ValueError('Unsafe credentials')
-            with closing(bounded_connect(path)) as db, db:
+            with _credential_db(path) as db:
                 row = db.execute('SELECT ref, user_id FROM credentials WHERE digest=?', (digest,)).fetchone()
             if row:
                 return next((u for u in state['users'] if u['id'] == row[1] and u['credential_ref'] == row[0] and u['active']), None)
@@ -798,16 +791,7 @@ class Administration:
         try:
             with self.read_locked() as state:
                 path = self.root / 'credentials.sqlite'
-                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-                try:
-                    info = os.fstat(fd)
-                finally:
-                    os.close(fd)
-                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                        or info.st_nlink != 1 or info.st_mode & 0o077):
-                    raise ValueError('Unsafe credentials')
-                with closing(bounded_connect(path.as_uri() + '?mode=ro', uri=True,
-                                             timeout=2)) as db:
+                with _credential_db(path, readonly=True) as db:
                     db.execute('PRAGMA query_only=ON')
                     row = db.execute(
                         'SELECT ref, user_id FROM credentials WHERE digest=?',

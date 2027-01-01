@@ -74,6 +74,18 @@ def private_directory(path, *, create):
     return path
 
 
+def open_nofollow_fd(path, *, create):
+    flags = os.O_RDWR | os.O_CREAT if create else os.O_RDONLY
+    return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+
+
+def check_private_fd(fd):
+    info = os.fstat(fd)
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or not owned_by_user(info) or info.st_mode & 0o077):
+        raise ValueError('Unsafe private file')
+
+
 def owned_by_user(info):
     return info.st_uid == os.getuid()
 

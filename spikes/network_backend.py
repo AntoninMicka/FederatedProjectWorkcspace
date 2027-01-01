@@ -5,10 +5,10 @@ import ipaddress
 import json
 import os
 from pathlib import Path
-import stat
 import tempfile
 import threading
 
+from spikes import platform_ops
 from spikes.administration import Administration
 from spikes.configuration import parse_node, read_config, overlap
 from spikes.federation_accounts import openssl
@@ -56,24 +56,32 @@ def private_root(node):
     root = node.parent / ('.' + node.name + '.network')
     if root != root.resolve():
         raise ValueError('Network configuration must not use symlinks')
-    if node.exists():
-        config = parse_node(read_config(node), location=node)
+    try:
+        data = read_config(node)
+    except FileNotFoundError:
+        pass  # The network root may precede node initialization.
+    else:
+        config = parse_node(data, location=node)
         for project in config['projects']:
             if any(overlap(root, Path(project[key])) for key in ('root', 'state_dir')):
                 raise ValueError('Network configuration must remain outside projects and their state')
-    root.mkdir(parents=True, mode=0o700, exist_ok=True)
-    info = root.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise ValueError('Unsafe private network configuration directory')
-    return root
+    return platform_ops.private_directory(root, create=True)
 
 
 def publish(root, path, data):
+    root, path = Path(root), Path(path)
+    if path.parent != root:
+        raise ValueError('Network file must be directly inside the private directory')
+    platform_ops.private_directory(root)
+    platform_ops.check_private_file(path, missing_ok=True)
     fd, temporary = tempfile.mkstemp(prefix='.publish-', dir=root)
     try:
         with os.fdopen(fd, 'wb') as handle:
+            platform_ops.check_private_fd(fd)
             handle.write(data); handle.flush(); os.fsync(handle.fileno())
-        os.replace(temporary, path); sync_dir(root)
+        platform_ops.replace_file(temporary, path)
+        platform_ops.check_private_file(path)
+        sync_dir(root)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -100,11 +108,7 @@ class NetworkBackend:
         if not os.path.lexists(path):
             return None
         private_root(self.node)
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-        with os.fdopen(fd) as handle:
-            info = os.fstat(handle.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-                raise ValueError('Unsafe network settings')
+        with platform_ops.private_file(path) as handle:
             value = json.load(handle)
         self.validate(value)
         return value

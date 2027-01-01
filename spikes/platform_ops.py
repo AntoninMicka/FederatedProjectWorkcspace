@@ -1,6 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Antonín Mička
 # SPDX-License-Identifier: MPL-2.0
 """Native operations. Callers own handles, authorization and recovery order."""
+from contextlib import contextmanager
+import os
+from pathlib import Path
 import sys
 
 
@@ -62,6 +65,38 @@ def state_home():
 def private_directory(path, *, create=False):
     """Check a private runtime directory, optionally creating its last component."""
     return _backend(windows=True).private_directory(path, create=create)
+
+
+def open_nofollow_fd(path, *, create=False):
+    """Caller owns the descriptor. Creation opens without truncation."""
+    return _backend(windows=True).open_nofollow_fd(Path(path), create=create)
+
+
+def check_private_fd(fd):
+    """Validate the actual open file before writing a secret to it."""
+    _backend(windows=True).check_private_fd(fd)
+
+
+@contextmanager
+def private_file(path, *, create=False):
+    """Open a private file without truncation in an existing private directory."""
+    path = Path(path)
+    private_directory(path.parent)
+    fd = open_nofollow_fd(path, create=create)
+    with os.fdopen(fd, 'r+b' if create else 'rb') as handle:
+        check_private_fd(fd)
+        yield handle
+
+
+def check_private_file(path, *, create=False, missing_ok=False):
+    """Preflight a file before replacement, removal or a separate SQLite open."""
+    try:
+        with private_file(path, create=create):
+            return True
+    except FileNotFoundError:
+        if not missing_ok:
+            raise
+        return False
 
 
 def owned_by_user(info):

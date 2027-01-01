@@ -192,20 +192,49 @@ repozitáře v aktivním virtuálním prostředí.
 
 ```powershell
 python -m pip install -r requirements.txt
-python -m unittest -v tests.test_private_directory tests.test_local_api
+python -m unittest -v tests.test_private_directory tests.test_private_credentials tests.test_local_api
 ```
 
 [Testy adresáře](../tests/test_private_directory.py) ověřují také dědění
 oprávnění nového souboru, nesoulad SID a odmítnutí širšího přístupu.
 Nesoulad SID je simulovaný. Zkouška přístupu pod druhým účtem zůstává
-otevřená. Kontrola předpokládá stabilní nadřazené složky. Nekryje jejich
-souběžnou výměnu, ACL přesunutých souborů ani celý životní cyklus přihlašovacích
-údajů. Běžný start desktopu a journalu na Windows zůstává vypnutý.
+otevřená. Kontrola předpokládá stabilní nadřazené složky. Běžný start
+desktopu a journalu na Windows zůstává vypnutý.
 
 [Testy místního API](../tests/test_local_api.py) na Windows používají skutečné
 HTTP na `127.0.0.1`. Ověřují mimo jiné povinný token, odmítnutí cizího
 Host a Origin a neplatnost starého tokenu po restartu. Na Linuxu zachovávají
 také unixový transport a kontrolu UID protistrany.
+
+### Uložení a výměna přihlašovacích údajů
+
+[Administrace](../spikes/administration.py) zachovává postup podle
+[ADR 0039](adr/0039-federation-relationship-modes.md#persistentní-hranice-enrollmentu-a-recovery).
+Databáze `credentials.sqlite` a `node-credentials.sqlite` uchovávají otisky
+tokenů. Před otevřením SQLite kontrolujeme vlastníka, oprávnění a počet
+pevných odkazů databáze i případných souborů `-journal`, `-wal` a `-shm`.
+SQLite poté soubory otevírá znovu podle cesty. Aplikační zámek registru
+koordinuje spolupracující procesy. Nechrání proti cizí souběžné výměně cesty.
+
+Klient potřebuje pro registraci samotný token. [Síťová služba](../spikes/network_backend.py)
+ho ukládá mimo Git do soukromé složky vedle konfigurace uzlu. Nadřazená
+složka musí existovat. Na NTFS přijímá soubor s jediným oprávněním pro
+vlastníka podle SID, zděděným ze soukromé složky nebo výslovně chráněným.
+Při výměně kontroluje původní cíl, otevřený dočasný soubor před zápisem
+a nový cíl po přesunu. Stejnou cestou publikuje síťové nastavení a certifikát CA.
+
+- Při chybě před přesunem zůstává původní token. Při běžné výjimce se
+  dočasný soubor odstraní. Po pádu procesu může v soukromé složce zůstat.
+- Při chybě po přesunu může být nový token už viditelný. Chyba se propaguje
+  před schválením místní vazby. Opakování registrace vydá další token.
+- Odvolání kontroluje lokální soubor před jeho odstraněním. Soubor s dalším
+  pevným odkazem nebo příliš širokým přístupem odmítne.
+
+[Testy úložiště](../tests/test_private_credentials.py) používají dočasné
+adresáře a skutečné databáze SQLite. Na Windows ověřují jednotlivé operace
+bez spuštění celého registru a TLS serveru. Integrovaný průchod registrací
+a obnovu po ztrátě odpovědi pokrývají na Linuxu
+[testy federace](../tests/test_federation_enrollment.py).
 
 ## Společné jádro a rozdíly platforem
 
