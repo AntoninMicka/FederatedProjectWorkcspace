@@ -236,6 +236,39 @@ bez spuštění celého registru a TLS serveru. Integrovaný průchod registrac�
 a obnovu po ztrátě odpovědi pokrývají na Linuxu
 [testy federace](../tests/test_federation_enrollment.py).
 
+### Registr a podpisová identita existujícího uzlu
+
+[Integrační testy administrace](../tests/test_node_administration.py) vyžadují
+Git a OpenSSL s podporou Ed25519 v `PATH`. Na Windows byly ověřeny s Git for
+Windows 2.56.1 a OpenSSL 4.1.0. Testy používají dočasný `node.json` bez projektů.
+
+```powershell
+python -m unittest -v tests.test_node_administration
+```
+
+Administrace používá stejnou kontrolu soukromých adresářů pro stav uzlu
+i pro `registry.git`. Čtení v režimu omezeného čekání používá sdílený
+zámek a chybějící registr nezakládá. Git dostává obsah registru v UTF-8
+a položku stromu s koncem řádku LF přes binární vstup. Při zápisu objektů
+i reference žádáme Git o `core.fsync=all` a `core.fsyncMethod=fsync`.
+Na Windows tak zápis objektu synchronizuje Git, dokud má otevřený soubor
+pro zápis. Na Linuxu zachováváme také explicitní `fsync` souborů.
+
+- Před úspěšným `update-ref` platí původní registr. Samotný otisk tokenu
+  v SQLite nového uživatele neopravňuje k přístupu. Po změně reference
+  může být uživatel zapsaný i při chybě závěrečné synchronizace adresáře.
+  Po restartu načteme aktuální registr. Pokud se token nedoručil, správce
+  může vydat nový.
+- [Podpisová identita](../spikes/federation_accounts.py) zůstává mimo Git.
+  Klíč a následně veřejný klíč pro kontrolu identity publikujeme přes
+  synchronizované dočasné soubory přesunem bez přepsání cíle. Po přerušení
+  mezi přesuny doplní start veřejnou část z existujícího klíče.
+  Při nesouladu nebo chybějícím klíči s uloženou veřejnou částí je nutné
+  obnovit původní identitu. Po pádu může zůstat soukromý dočasný soubor.
+
+Testy simulují chyby zápisu za běhu procesu. Výpadek napájení ani přístup
+z dalšího účtu tím ověřený není.
+
 ## Společné jádro a rozdíly platforem
 
 Desktop i server mají sdílet jedno aplikační jádro a jeden backendový proces

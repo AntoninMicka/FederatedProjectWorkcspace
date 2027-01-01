@@ -13,7 +13,6 @@ import re
 import secrets
 import sqlite3
 from spikes.sqlite_ownership import bounded_connect
-import stat
 import subprocess
 from urllib.parse import urlsplit
 from uuid import uuid4, UUID
@@ -106,6 +105,21 @@ def _credential_db(path, *, create=False, readonly=False):
         yield db
 
 
+# Git must flush immutable objects while it still has writable handles on NTFS.
+_REGISTRY_WRITE = ('-c', 'core.fsync=all', '-c', 'core.fsyncMethod=fsync')
+
+
+def _write_object(git, *args, data, env_extra=None):
+    # Text pipes on Windows would add a CR to the filename read by mktree.
+    result = git.run(*_REGISTRY_WRITE, *args, input=data.encode('utf-8'),
+                     binary=True, env_extra=env_extra)
+    return result.stdout.decode('ascii').strip()
+
+
+def _raise_walk_error(error):
+    raise error
+
+
 class Administration:
     def __init__(self, node, *, deployment='web'):
         if deployment not in {'web', 'desktop'}:
@@ -123,24 +137,17 @@ class Administration:
         for project in node['projects']:
             if any(overlap(self.root, Path(project[key])) for key in ('root', 'state_dir')):
                 raise ValueError('Administration must be outside projects and their state')
-        self.root.mkdir(mode=0o700, exist_ok=True)
-        info = self.root.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise ValueError('Unsafe administration directory')
-        fd = os.open(self.root / 'lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, 'a+b') as handle:
+        platform_ops.private_directory(self.root, create=True)
+        with platform_ops.private_file(self.root / 'lock', create=True) as handle:
             from spikes.request_ownership import bounded_project_wait, ProjectBusy
             try:
                 platform_ops.lock(handle, blocking=not bounded_project_wait.get())
             except BlockingIOError as exc:
                 raise ProjectBusy('Node registry is busy', resource='node-registry') from exc
             git = Git(self.repo)
-            if not self.repo.exists():
-                self.repo.mkdir(mode=0o700)
-            if self.repo.is_symlink():
-                raise ValueError('Registry must not be a symlink')
+            platform_ops.private_directory(self.repo, create=True)
             # init is safely repeatable after interruption during bootstrap.
-            git.run('init', '--bare', '--template=', '--initial-branch=main')
+            git.run(*_REGISTRY_WRITE, 'init', '--bare', '--template=', '--initial-branch=main')
             head = git.run('rev-parse', '--verify', 'refs/heads/main', check=False)
             if head.returncode:
                 state = {'schema_version': 6, 'node_id': node['id'], 'users': [],
@@ -149,7 +156,7 @@ class Administration:
                 commit = self.publish(git, state, None)
             else:
                 commit = head.stdout.strip()
-                state = json.loads(git.run('show', commit + ':registry.json').stdout)
+                state = json.loads(git.run('show', commit + ':registry.json', binary=True).stdout)
             # Validate the source with its own schema before deriving a new
             # commit.  Older schemas do not carry the v6 sharing policy yet.
             self.validate(state, node['id'])
@@ -187,17 +194,12 @@ class Administration:
         for project in node['projects']:
             if any(overlap(self.root, Path(project[key])) for key in ('root', 'state_dir')):
                 raise ValueError('Administration must be outside projects and their state')
-        info = self.root.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise ValueError('Unsafe administration directory')
-        fd = os.open(self.root / 'lock', os.O_RDONLY | os.O_NOFOLLOW)
-        with os.fdopen(fd, 'rb') as handle:
+        with platform_ops.private_file(self.root / 'lock') as handle:
             bounded_flock(handle, shared=True, resource='Node registry')
-            if not self.repo.is_dir() or self.repo.is_symlink():
-                raise ValueError('Registry is unavailable')
+            platform_ops.private_directory(self.repo)
             git = Git(self.repo)
             head = git.run('rev-parse', '--verify', 'refs/heads/main').stdout.strip()
-            state = json.loads(git.run('show', head + ':registry.json').stdout)
+            state = json.loads(git.run('show', head + ':registry.json', binary=True).stdout)
             self.validate(state, node['id'])
             if state['schema_version'] != 6:
                 raise ValueError('Registry requires startup migration')
@@ -700,26 +702,30 @@ class Administration:
 
     def publish(self, git, state, parent, *, message='Update administration registry\n'):
         self.validate(state, state['node_id'])
-        blob = git.run('hash-object', '-w', '--stdin', input=json.dumps(state, ensure_ascii=False, sort_keys=True) + '\n').stdout.strip()
-        tree = git.run('mktree', input='100644 blob ' + blob + '\tregistry.json\n').stdout.strip()
+        data = json.dumps(state, ensure_ascii=False, sort_keys=True) + '\n'
+        blob = _write_object(git, 'hash-object', '-w', '--stdin', data=data)
+        tree = _write_object(git, 'mktree', data=f'100644 blob {blob}\tregistry.json\n')
         args = ['commit-tree', tree]
         if parent:
             args += ['-p', parent]
-        commit = git.run(*args, input=message, env_extra={
+        commit = _write_object(git, *args, data=message, env_extra={
             'GIT_AUTHOR_NAME': 'Workspace administration', 'GIT_COMMITTER_NAME': 'Workspace administration',
             'GIT_AUTHOR_EMAIL': state['node_id'] + '@local.invalid',
-            'GIT_COMMITTER_EMAIL': state['node_id'] + '@local.invalid'}).stdout.strip()
+            'GIT_COMMITTER_EMAIL': state['node_id'] + '@local.invalid'})
         # Objects and ref are flushed before reporting success. No working-tree
         # publication or derived index is needed for this single-file registry.
-        for directory, _, files in os.walk(self.repo):
+        for directory, _, files in os.walk(self.repo, topdown=False, onerror=_raise_walk_error):
             for name in files:
-                fd = os.open(Path(directory) / name, os.O_RDONLY | os.O_NOFOLLOW)
+                fd = platform_ops.open_nofollow_fd(Path(directory) / name)
                 try:
-                    os.fsync(fd)
+                    if os.name == 'nt':
+                        platform_ops.check_private_fd(fd)
+                    else:
+                        os.fsync(fd)
                 finally:
                     os.close(fd)
             sync_dir(directory)
-        git.run('-c', 'core.fsync=all', 'update-ref', 'refs/heads/main', commit, parent or '0' * 40)
+        git.run(*_REGISTRY_WRITE, 'update-ref', 'refs/heads/main', commit, parent or '0' * 40)
         sync_dir(self.repo / 'refs' / 'heads')
         sync_dir(self.root)
         return commit

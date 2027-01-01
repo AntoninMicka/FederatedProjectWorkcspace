@@ -48,6 +48,11 @@ def replace_file(source, target):
     _backend(windows=True).replace_file(source, target)
 
 
+def publish_new_file(source, target):
+    # Both native no-replace renames also accept regular files.
+    _backend(windows=True).publish_directory(source, target)
+
+
 def publish_directory(source, target):
     """Atomically publish only if the destination does not exist."""
     _backend(windows=True).publish_directory(source, target)
