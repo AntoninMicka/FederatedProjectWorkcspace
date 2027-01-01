@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Antonín Mička
 # SPDX-License-Identifier: MPL-2.0
 #
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
 from pathlib import Path
-import select
 import sqlite3
 import subprocess
 import sys
@@ -14,12 +14,20 @@ from unittest.mock import patch
 
 from spikes.journal import RecoveryConflict, snapshot
 from spikes.metadata import ValidationError
-from spikes.storage import Git
+from spikes.storage import Git, Index, StaleIndex
 from spikes.workspace import PendingOperation, Workspace
 from tests.fixtures import ENTITY, OTHER, markdown, source, registry
 
 
 IDENTITY = dict(author_name='Alice Example', author_email='alice@example.invalid', message='Import source')
+
+
+def isolated_workspace(root, state, *, blocking=True):
+    """Exercise native storage only in these disposable test repositories."""
+    if sys.platform == 'win32':
+        with patch('spikes.platform_ops.require_supported'):
+            return Workspace(root, state, blocking=blocking)
+    return Workspace(root, state, blocking=blocking)
 
 
 class WorkspaceTests(unittest.TestCase):
@@ -34,7 +42,7 @@ class WorkspaceTests(unittest.TestCase):
         self.git.run('init', '--initial-branch=main')
         self.git.run('commit', '--allow-empty', '-m', 'Initial project')
         self.initial = self.git.head()
-        self.workspace = Workspace(self.root, self.state)
+        self.workspace = isolated_workspace(self.root, self.state)
 
     def active(self):
         with closing(sqlite3.connect(self.workspace.journal.database)) as db, db:
@@ -44,9 +52,9 @@ class WorkspaceTests(unittest.TestCase):
     def crash(self, stage, *, recovery=False, changes=None):
         script = '''
 import json, os, sys
-from spikes.workspace import Workspace
+from tests.test_workspace import isolated_workspace
 from tests.fixtures import source
-workspace = Workspace(sys.argv[1], sys.argv[2])
+workspace = isolated_workspace(sys.argv[1], sys.argv[2])
 def checkpoint(stage):
     if stage == sys.argv[3]:
         os._exit(73)
@@ -88,12 +96,20 @@ else:
 
     def test_process_crashes_at_every_persistent_boundary(self):
         stages = ['prepared', 'file:0', 'file:1', 'applied', 'files-applied', 'commit-created',
-                  'commit-ready', 'ref-updated', 'committed', 'git-indexed', 'indexed', 'completed']
+                  'commit-ready', 'before-ref', 'ref-updated', 'committed', 'git-indexed',
+                  'index-cleared', 'index-entities', 'index-relations', 'index-state',
+                  'index-published', 'indexed', 'completed']
         for stage in stages:
             with self.subTest(stage=stage):
+                self.workspace.index.rebuild(self.git)
                 self.crash(stage)
                 pending = self.active()
                 candidate = pending['commit_id'] if pending else self.git.head()
+                if stage in ('ref-updated', 'committed', 'git-indexed', 'index-cleared',
+                             'index-entities', 'index-relations', 'index-state'):
+                    self.assertEqual(self.git.head(), candidate)
+                    with self.assertRaises(StaleIndex):
+                        self.workspace.index.read(self.git)
                 if pending:
                     with self.assertRaises(PendingOperation):
                         self.workspace.read()
@@ -101,7 +117,7 @@ else:
                         self.workspace.apply(source(), **IDENTITY)
                     with self.assertRaises(ValidationError):
                         self.workspace.journal.recover()
-                reopened = Workspace(self.root, self.state)
+                reopened = isolated_workspace(self.root, self.state)
                 receipt = reopened.recover()
                 commit = self.git.head()
                 if candidate:
@@ -116,6 +132,7 @@ else:
                 self.assertEqual(self.git.snapshot(commit), source())
                 self.assertEqual(snapshot(self.root), source())
                 self.assertEqual(reopened.read(), [(ENTITY, 'Test')])
+                self.assertEqual(Index.attach(reopened.index.path).read(self.git), [(ENTITY, 'Test')])
                 self.assertEqual(self.git.run('status', '--porcelain').stdout, '')
                 self.git.run('reset', '--hard', self.initial)
 
@@ -229,7 +246,7 @@ else:
                     git = Git(root)
                     git.run('init', '--initial-branch=main')
                     git.run('commit', '--allow-empty', '-m', 'Initial')
-                    workspace = Workspace(root, Path(directory) / 'state')
+                    workspace = isolated_workspace(root, Path(directory) / 'state')
                     def stop(current):
                         if current == stage:
                             raise RuntimeError('Simulated interruption')
@@ -267,7 +284,7 @@ else:
         self.workspace.recover()
         self.assertEqual(self.git.head(), commit)
         self.workspace.index.path.unlink()
-        reopened = Workspace(self.root, self.state)
+        reopened = isolated_workspace(self.root, self.state)
         self.assertEqual(reopened.read(), [(ENTITY, 'Test')])
 
     def test_foreign_staging_after_ref_update_is_not_overwritten(self):
@@ -302,13 +319,44 @@ else:
         self.assertEqual(self.git.head(), self.initial)
         self.assertIsNotNone(self.active())
 
+    def test_concurrent_reader_cannot_serve_projection_during_publication(self):
+        from spikes.request_ownership import ProjectBusy, bounded_project_requests
+
+        reader = isolated_workspace(self.root, self.state)
+        self.assertEqual(reader.read(), [])
+        stages = ('prepared', 'ref-updated', 'index-state', 'index-published')
+        observed = []
+
+        def read():
+            with bounded_project_requests():
+                return reader.read()
+
+        def checkpoint(stage):
+            if stage in stages:
+                with self.assertRaises(ProjectBusy) as caught:
+                    pool.submit(read).result(timeout=5)
+                self.assertEqual(caught.exception.busy_resource, 'project-journal')
+                observed.append(stage)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            receipt = self.workspace.apply(source(), **IDENTITY, checkpoint=checkpoint)
+            self.assertEqual(tuple(observed), stages)
+            self.assertEqual(pool.submit(read).result(timeout=5), [(ENTITY, 'Test')])
+        self.assertEqual(reader.read_projection()['commit_id'], receipt['commit_id'])
+
     def test_two_writers_share_lock_and_second_observes_first_commit(self):
         script = '''
 import sys
-from spikes.workspace import Workspace
+from tests.test_workspace import isolated_workspace
 from tests.fixtures import OTHER, registry, source
-print('starting', flush=True)
-w = Workspace(sys.argv[1], sys.argv[2])
+if sys.argv[3] == 'second':
+    try:
+        isolated_workspace(sys.argv[1], sys.argv[2], blocking=False)
+    except BlockingIOError:
+        print('busy', flush=True)
+    else:
+        raise AssertionError('Second writer bypassed the journal lock')
+w = isolated_workspace(sys.argv[1], sys.argv[2])
 def checkpoint(stage):
     if stage == 'prepared' and sys.argv[3] == 'first':
         print('locked', flush=True)
@@ -321,12 +369,10 @@ print(r['commit_id'], flush=True)
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         second = None
         try:
-            self.assertEqual(first.stdout.readline().strip(), 'starting')
             self.assertEqual(first.stdout.readline().strip(), 'locked')
             second = subprocess.Popen([sys.executable, '-c', script, str(self.root), str(self.state), 'second'],
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            self.assertEqual(second.stdout.readline().strip(), 'starting')
-            self.assertEqual(select.select([second.stdout], [], [], 0.15)[0], [])
+            self.assertEqual(second.stdout.readline().strip(), 'busy')
             out1, err1 = first.communicate('\n', timeout=15)
             out2, err2 = second.communicate(timeout=15)
             self.assertEqual(first.returncode, 0, err1)

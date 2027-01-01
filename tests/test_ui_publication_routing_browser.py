@@ -77,14 +77,22 @@ class PageRoutingBrowserTests(unittest.TestCase):
                 with self.subTest(web=web,width=width,height=height,compact=compact):
                     page._call('Emulation.setDeviceMetricsOverride',dict(width=width,height=height,deviceScaleFactor=1,mobile=False),session=page._session)
                     page.evaluate('document.querySelector("aside").classList.toggle("sidebar-compact",'+json.dumps(compact)+');document.querySelector("aside").classList.add("sidebar-menu-open")')
-                    if width<850:page.evaluate('openMobileSidebar()')
+                    if width == 390:
+                        # The viewport change handler closes the menu before the user opens it.
+                        page.wait_js("document.querySelector('#workspace-sidebar').inert", 'mobile layout')
+                        page.click('#mobile-sidebar-toggle')
+                        page.wait_js("""(() => {
+                            const sidebar = document.querySelector('#workspace-sidebar');
+                            return !sidebar.inert && sidebar.getBoundingClientRect().left >= 0;
+                        })()""", 'mobile sidebar slide-in')
                     page.evaluate("document.querySelector('.publication-domain-sidebar').scrollTop=0")
-                    page.settle()
                     self.assertEqual(page.evaluate("document.querySelectorAll('#publication-domain-tree [data-page-id]').length"),36)
                     box=page.evaluate('''(()=>{const el=document.querySelector('.publication-domain-sidebar'),r=el.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,height:el.clientHeight,content:el.scrollHeight,bottom:r.bottom};})()''')
                     self.assertGreater(box['height'],0)
                     self.assertGreater(box['content'],box['height'])
                     self.assertLessEqual(box['bottom'],height)
+                    self.assertTrue(page.evaluate(
+                        f"!!document.elementFromPoint({box['x']},{box['y']})?.closest('.publication-domain-sidebar')"))
                     page._call('Input.dispatchMouseEvent',dict(type='mouseWheel',x=box['x'],y=box['y'],deltaX=0,deltaY=100000),session=page._session)
                     page.wait_js("document.querySelector('.publication-domain-sidebar').scrollTop>0",'tree wheel scroll')
                     page.settle()

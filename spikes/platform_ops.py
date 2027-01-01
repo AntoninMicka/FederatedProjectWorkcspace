@@ -13,7 +13,10 @@ def require_supported():
         raise UnsupportedPlatform(f'Unsupported workspace platform: {sys.platform}')
 
 
-def _backend():
+def _backend(*, windows=False):
+    if windows and sys.platform == 'win32':
+        from spikes import platform_windows
+        return platform_windows
     require_supported()
     from spikes import platform_linux
     return platform_linux
@@ -21,25 +24,30 @@ def _backend():
 
 def lock(handle, *, shared=False, blocking=True):
     """Accept an fd or open file. Nonblocking contention raises BlockingIOError."""
-    _backend().lock(handle, shared=shared, blocking=blocking)
+    _backend(windows=True).lock(handle, shared=shared, blocking=blocking)
 
 
 def unlock(handle):
-    _backend().unlock(handle)
+    _backend(windows=True).unlock(handle)
 
 
 def sync_dir(path):
-    _backend().sync_dir(path)
+    _backend(windows=True).sync_dir(path)
+
+
+def prepare_index_file(path, *, create):
+    """Check the final component before SQLite opens the local projection."""
+    _backend(windows=True).prepare_index_file(path, create=create)
 
 
 def replace_file(source, target):
     """Replace atomically. The caller synchronizes the affected directories."""
-    _backend().replace_file(source, target)
+    _backend(windows=True).replace_file(source, target)
 
 
 def publish_directory(source, target):
     """Atomically publish only if the destination does not exist."""
-    _backend().publish_directory(source, target)
+    _backend(windows=True).publish_directory(source, target)
 
 
 def exchange_directories(source, target):

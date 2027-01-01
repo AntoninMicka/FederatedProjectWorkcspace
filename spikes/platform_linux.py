@@ -19,6 +19,12 @@ def unlock(handle):
     fcntl.flock(handle, fcntl.LOCK_UN)
 
 
+def prepare_index_file(path, *, create):
+    flags = os.O_RDWR | os.O_NOFOLLOW
+    fd = os.open(path, flags | os.O_CREAT if create else flags, 0o600)
+    os.close(fd)
+
+
 def sync_dir(path):
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
     try:
