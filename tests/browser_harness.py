@@ -168,7 +168,8 @@ class BrowserPage:
         self.timeout = timeout
         self.console = []
         self.exceptions = []
-        self.inflight = set()      # network request ids not finished yet
+        self.inflight = {}         # network request id -> document loader id
+        self._main_loader = None
         self._statuses = {}        # network request id -> HTTP status
         self._last_activity = time.monotonic()
         self.dialogs = []          # (type, message) of every alert/confirm/prompt
@@ -275,13 +276,22 @@ class BrowserPage:
             details = params.get('exceptionDetails', {})
             self.exceptions.append(details.get('exception', {}).get('description')
                                    or details.get('text'))
+        elif method == 'Page.frameNavigated':
+            frame = params['frame']
+            if not frame.get('parentId') and frame.get('loaderId'):
+                previous, self._main_loader = self._main_loader, frame['loaderId']
+                if previous and previous != self._main_loader:
+                    # A reload can abandon an intercepted fetch without a terminal
+                    # event. The new document request may already be in flight.
+                    self.inflight = {key: loader for key, loader in self.inflight.items()
+                                     if loader != previous}
         elif method == 'Network.requestWillBeSent':
-            self.inflight.add(params['requestId'])
+            self.inflight[params['requestId']] = params.get('loaderId')
             self._last_activity = time.monotonic()
         elif method == 'Network.responseReceived':
             self._statuses[params['requestId']] = params['response']['status']
         elif method in ('Network.loadingFinished', 'Network.loadingFailed'):
-            self.inflight.discard(params['requestId'])
+            self.inflight.pop(params['requestId'], None)
             self._last_activity = time.monotonic()
         elif method == 'Page.loadEventFired':
             self._loaded = True
