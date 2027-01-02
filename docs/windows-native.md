@@ -197,8 +197,10 @@ python -m unittest -v tests.test_private_directory tests.test_private_credential
 
 [Testy adresáře](../tests/test_private_directory.py) ověřují také dědění
 oprávnění nového souboru, nesoulad SID a odmítnutí širšího přístupu.
-Nesoulad SID je simulovaný. Zkouška přístupu pod druhým účtem zůstává
-otevřená. Kontrola předpokládá stabilní nadřazené složky. Běžný start
+Nesoulad SID je v automatických testech simulovaný. Při samostatné
+[zkoušce pod druhým účtem](#zkouška-pod-druhým-účtem-windows) uživatel
+2. ledna 2027 potvrdil, že Windows odmítl čtení i zápis ukázkového souboru.
+Kontrola předpokládá stabilní nadřazené složky. Běžný start
 desktopu a journalu na Windows zůstává vypnutý.
 
 [Testy místního API](../tests/test_local_api.py) na Windows používají skutečné
@@ -236,6 +238,56 @@ bez spuštění celého registru a TLS serveru. Integrovaný průchod registrac�
 a obnovu po ztrátě odpovědi pokrývají na Linuxu
 [testy federace](../tests/test_federation_enrollment.py).
 
+### Zkouška pod druhým účtem Windows
+
+1. V prvním účtu spusť z kořene projektu v aktivním prostředí
+   `python -m scripts.windows_private_probe`. [Pomocný program](../scripts/windows_private_probe.py)
+   ve veřejných dokumentech vytvoří kontrolní soubor s ID běhu a SID vlastníka
+   a soukromou složku se stejnými ukázkovými daty. Používá přímo
+   `platform_ops.private_directory`, takže testuje stejná oprávnění jako uzel.
+   Poznamenej si ID běhu. Okno nech otevřené.
+2. Přepni uživatele bez odhlášení. V jiném běžném účtu na stejném počítači
+   otevři PowerShell bez zvýšených oprávnění. Vlož celý následující blok
+   a na výzvu zadej ID běhu. Druhý účet nepotřebuje Python ani zdrojový kód.
+
+<!-- WIN04-PROBE -->
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    $run = Read-Host 'WIN-04 run'
+    if ($run -cnotmatch '^[a-f0-9]{32}$') { throw 'Invalid run' }
+    $base = Join-Path $env:PUBLIC "Documents\fpw-$run"
+    $control = [IO.File]::ReadAllText("$base.txt")
+    if ($control -cnotmatch "^$run (S-1-[0-9-]+)$") { throw 'Invalid control' }
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    if ($identity.User.Value -eq $Matches[1]) { throw 'Same account' }
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'Use a non-elevated session'
+    }
+    foreach ($access in 'Read', 'Write') {
+        try {
+            $file = [IO.File]::Open("$base\sample.txt", 'Open', $access, 'ReadWrite')
+            $file.Dispose()
+            throw "Unexpected access $access"
+        } catch {
+            if ($_.Exception.GetBaseException().HResult -ne -2147024891) { throw }
+            "DENIED $access"
+        }
+    }
+    "PASS WIN-04 $run"
+}
+```
+
+3. Zaznamenej výstup druhého účtu a vrať se k prvnímu. Stiskni Enter.
+   Program ověří obsah a oprávnění soukromého souboru a odstraní testovací data.
+   K potvrzení jsou potřeba oba výsledky, tedy `DENIED Read`, `DENIED Write`
+   a `PASS` pro dané ID i úspěšná závěrečná kontrola vlastníka. Otevření pro
+   zápis nemění obsah. Počítá se pouze chyba přístupu `0x80070005`.
+   Chybějící soubor nebo nepřístupný kontrolní soubor znamená neplatný pokus.
+   Po násilném ukončení mohou zůstat `fpw-<ID>.txt` a `fpw-<ID>\sample.txt`
+   ve veřejných dokumentech.
+
 ### Registr a podpisová identita existujícího uzlu
 
 [Integrační testy administrace](../tests/test_node_administration.py) vyžadují
@@ -266,8 +318,9 @@ pro zápis. Na Linuxu zachováváme také explicitní `fsync` souborů.
   Při nesouladu nebo chybějícím klíči s uloženou veřejnou částí je nutné
   obnovit původní identitu. Po pádu může zůstat soukromý dočasný soubor.
 
-Testy simulují chyby zápisu za běhu procesu. Výpadek napájení ani přístup
-z dalšího účtu tím ověřený není.
+Testy registru simulují chyby zápisu za běhu procesu. Výpadek napájení
+zůstává neověřený. Ruční zkouška pod druhým účtem se týká oprávnění
+ukázkového souboru v soukromé složce.
 
 ## Společné jádro a rozdíly platforem
 
