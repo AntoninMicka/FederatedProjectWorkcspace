@@ -3,3 +3,4 @@
 
 PyYAML==6.0.3
 segno==1.6.6
+pywin32==311; sys_platform == "win32"

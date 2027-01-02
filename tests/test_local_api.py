@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 """Real loopback and Unix sockets; no internet, credentials, Git or LLM calls."""
-from contextlib import contextmanager, redirect_stderr
+from contextlib import ExitStack, contextmanager, redirect_stderr
 import errno
 import io
 import json
 import os
 from pathlib import Path
 import socket
+import sys
 import tempfile
 import threading
 import time
@@ -19,6 +20,7 @@ from spikes.local_api import Handler, MAX_BODY, private_directory, running_api
 
 from tests.fixtures import short_owner_wait
 setUpModule, tearDownModule = short_owner_wait()
+TRANSPORTS = ('unix', 'http') if sys.platform == 'linux' else ('http',)
 
 
 class LocalAPITests(unittest.TestCase):
@@ -61,9 +63,9 @@ class LocalAPITests(unittest.TestCase):
 
     @contextmanager
     def servers(self):
-        with tempfile.TemporaryDirectory() as runtime:
-            with running_api('unix', runtime) as unix, running_api('http') as http:
-                yield unix, http
+        with tempfile.TemporaryDirectory() as runtime, ExitStack() as stack:
+            yield tuple(stack.enter_context(running_api(transport, runtime))
+                        for transport in TRANSPORTS)
 
     def connect(self, server):
         if isinstance(server.server_address, str):
@@ -380,19 +382,21 @@ class LocalAPITests(unittest.TestCase):
 
     def test_same_contract_and_bind_permissions(self):
         with self.servers() as servers:
-            unix, http = servers
-            self.assertEqual(http.server_address[0], '127.0.0.1')
-            self.assertEqual(Path(unix.server_address).stat().st_mode & 0o777, 0o600)
-            self.assertEqual(Path(unix.server_address).parent.stat().st_mode & 0o777, 0o700)
-            for server in servers:
+            for transport, server in zip(TRANSPORTS, servers, strict=True):
+                if transport == 'http':
+                    self.assertEqual(server.server_address[0], '127.0.0.1')
+                else:
+                    socket_path = Path(server.server_address)
+                    self.assertEqual(socket_path.stat().st_mode & 0o777, 0o600)
+                    self.assertEqual(socket_path.parent.stat().st_mode & 0o777, 0o700)
                 for value, headers in [(1, {}), (2, {'Origin': server.origin, 'Sec-Fetch-Site': 'same-origin'})]:
                     response = self.request(server, headers=headers)
                     head, body = response.split(b'\r\n\r\n', 1)
                     self.assertIn(b' 200 ', head)
                     self.assertIn(b'Cache-Control: no-store', head)
                     self.assertEqual(json.loads(body), {'value': value})
-            socket_path = Path(unix.server_address)
-        self.assertFalse(socket_path.exists())
+        if 'unix' in TRANSPORTS:
+            self.assertFalse(socket_path.exists())
 
     def test_authentication_cannot_be_replaced_by_origin_cookie_or_query(self):
         with self.servers() as servers:
@@ -438,7 +442,7 @@ class LocalAPITests(unittest.TestCase):
 
     def test_restart_rotates_token_and_resets_only_volatile_state(self):
         with tempfile.TemporaryDirectory() as runtime:
-            for transport in ('unix', 'http'):
+            for transport in TRANSPORTS:
                 with running_api(transport, runtime) as server:
                     old_token = server.token
                     self.assertIn(b' 200 ', self.request(server))
@@ -448,6 +452,7 @@ class LocalAPITests(unittest.TestCase):
                     self.assertEqual(server.counter, 0)
                     self.assertIn(b' 200 ', self.request(server))
 
+    @unittest.skipUnless('unix' in TRANSPORTS, 'Linux peer credentials')
     def test_unix_peer_uid_and_runtime_validation(self):
         with tempfile.TemporaryDirectory() as runtime:
             root = Path(runtime)

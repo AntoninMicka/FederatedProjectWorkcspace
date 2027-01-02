@@ -161,6 +161,167 @@ python -m unittest -v tests.test_workspace tests.test_platform_ops tests.test_wi
 python -m unittest -v tests.test_index_projection.ProjectionTests.test_attach_preserves_legacy_validation_and_current_projection tests.test_storage.StorageSpike.test_recovery_after_commit_before_index_update
 ```
 
+## WIN-04 — soukromý adresář uzlu a lokální HTTP
+
+Výchozí cesta uzlu na Windows je `LocalAppData\federated-workspace\node.json`.
+[Platformní vrstva](../spikes/platform_windows.py) získá `LocalAppData`
+od systému přes `SHGetKnownFolderPath`. Samotné zjištění cesty nic nevytváří.
+Pro volání Windows používáme `pywin32` 311. [Závislosti](../requirements.txt)
+ho instalují pouze na Windows. Zařazení do distribuovaného balíčku a kontrola
+jeho licence zůstávají součástí přípravy instalátoru.
+
+Funkce `platform_ops.private_directory` kontroluje soukromý adresář.
+S `create=True` může vytvořit poslední složku pod existujícím rodičem.
+Používá ji [registr vytváření projektů](../spikes/project_creation.py)
+pro svůj pracovní adresář. [Lokální API](../spikes/local_api.py) žádá jen
+kontrolu existujícího adresáře. Linux dál vyžaduje vlastníka podle UID
+a režim 0700. Na Windows platí pro tuto operaci následující omezení.
+
+- Cesta musí být na pevném místním svazku NTFS. Kontrola odmítne reparse
+  point včetně junction v cestě k adresáři.
+- Při vytvoření předáváme [CreateDirectoryW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createdirectoryw)
+  chráněný DACL s jedinou položkou. Plný přístup dostane SID uživatele
+  procesu. Položku dědí nové soubory i podsložky.
+- U nového i existujícího adresáře kontrolujeme vlastníka a DACL
+  [přes otevřený handle](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-getsecurityinfo).
+  Při odlišných oprávněních operace skončí bez přepisu ACL. Při přerušení
+  po vytvoření složky se při dalším pokusu zopakuje stejná kontrola.
+
+Ověření na Windows s Pythonem 3.12 a lokálním NTFS lze zopakovat z kořene
+repozitáře v aktivním virtuálním prostředí.
+
+```powershell
+python -m pip install -r requirements.txt
+python -m unittest -v tests.test_private_directory tests.test_private_credentials tests.test_local_api
+```
+
+[Testy adresáře](../tests/test_private_directory.py) ověřují také dědění
+oprávnění nového souboru, nesoulad SID a odmítnutí širšího přístupu.
+Nesoulad SID je v automatických testech simulovaný. Při samostatné
+[zkoušce pod druhým účtem](#zkouška-pod-druhým-účtem-windows) uživatel
+2. ledna 2027 potvrdil, že Windows odmítl čtení i zápis ukázkového souboru.
+Kontrola předpokládá stabilní nadřazené složky. Běžný start
+desktopu a journalu na Windows zůstává vypnutý.
+
+[Testy místního API](../tests/test_local_api.py) na Windows používají skutečné
+HTTP na `127.0.0.1`. Ověřují mimo jiné povinný token, odmítnutí cizího
+Host a Origin a neplatnost starého tokenu po restartu. Na Linuxu zachovávají
+také unixový transport a kontrolu UID protistrany.
+
+### Uložení a výměna přihlašovacích údajů
+
+[Administrace](../spikes/administration.py) zachovává postup podle
+[ADR 0039](adr/0039-federation-relationship-modes.md#persistentní-hranice-enrollmentu-a-recovery).
+Databáze `credentials.sqlite` a `node-credentials.sqlite` uchovávají otisky
+tokenů. Před otevřením SQLite kontrolujeme vlastníka, oprávnění a počet
+pevných odkazů databáze i případných souborů `-journal`, `-wal` a `-shm`.
+SQLite poté soubory otevírá znovu podle cesty. Aplikační zámek registru
+koordinuje spolupracující procesy. Nechrání proti cizí souběžné výměně cesty.
+
+Klient potřebuje pro registraci samotný token. [Síťová služba](../spikes/network_backend.py)
+ho ukládá mimo Git do soukromé složky vedle konfigurace uzlu. Nadřazená
+složka musí existovat. Na NTFS přijímá soubor s jediným oprávněním pro
+vlastníka podle SID, zděděným ze soukromé složky nebo výslovně chráněným.
+Při výměně kontroluje původní cíl, otevřený dočasný soubor před zápisem
+a nový cíl po přesunu. Stejnou cestou publikuje síťové nastavení a certifikát CA.
+
+- Při chybě před přesunem zůstává původní token. Při běžné výjimce se
+  dočasný soubor odstraní. Po pádu procesu může v soukromé složce zůstat.
+- Při chybě po přesunu může být nový token už viditelný. Chyba se propaguje
+  před schválením místní vazby. Opakování registrace vydá další token.
+- Odvolání kontroluje lokální soubor před jeho odstraněním. Soubor s dalším
+  pevným odkazem nebo příliš širokým přístupem odmítne.
+
+[Testy úložiště](../tests/test_private_credentials.py) používají dočasné
+adresáře a skutečné databáze SQLite. Na Windows ověřují jednotlivé operace
+bez spuštění celého registru a TLS serveru. Integrovaný průchod registrací
+a obnovu po ztrátě odpovědi pokrývají na Linuxu
+[testy federace](../tests/test_federation_enrollment.py).
+
+### Zkouška pod druhým účtem Windows
+
+1. V prvním účtu spusť z kořene projektu v aktivním prostředí
+   `python -m scripts.windows_private_probe`. [Pomocný program](../scripts/windows_private_probe.py)
+   ve veřejných dokumentech vytvoří kontrolní soubor s ID běhu a SID vlastníka
+   a soukromou složku se stejnými ukázkovými daty. Používá přímo
+   `platform_ops.private_directory`, takže testuje stejná oprávnění jako uzel.
+   Poznamenej si ID běhu. Okno nech otevřené.
+2. Přepni uživatele bez odhlášení. V jiném běžném účtu na stejném počítači
+   otevři PowerShell bez zvýšených oprávnění. Vlož celý následující blok
+   a na výzvu zadej ID běhu. Druhý účet nepotřebuje Python ani zdrojový kód.
+
+<!-- WIN04-PROBE -->
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    $run = Read-Host 'WIN-04 run'
+    if ($run -cnotmatch '^[a-f0-9]{32}$') { throw 'Invalid run' }
+    $base = Join-Path $env:PUBLIC "Documents\fpw-$run"
+    $control = [IO.File]::ReadAllText("$base.txt")
+    if ($control -cnotmatch "^$run (S-1-[0-9-]+)$") { throw 'Invalid control' }
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    if ($identity.User.Value -eq $Matches[1]) { throw 'Same account' }
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'Use a non-elevated session'
+    }
+    foreach ($access in 'Read', 'Write') {
+        try {
+            $file = [IO.File]::Open("$base\sample.txt", 'Open', $access, 'ReadWrite')
+            $file.Dispose()
+            throw "Unexpected access $access"
+        } catch {
+            if ($_.Exception.GetBaseException().HResult -ne -2147024891) { throw }
+            "DENIED $access"
+        }
+    }
+    "PASS WIN-04 $run"
+}
+```
+
+3. Zaznamenej výstup druhého účtu a vrať se k prvnímu. Stiskni Enter.
+   Program ověří obsah a oprávnění soukromého souboru a odstraní testovací data.
+   K potvrzení jsou potřeba oba výsledky, tedy `DENIED Read`, `DENIED Write`
+   a `PASS` pro dané ID i úspěšná závěrečná kontrola vlastníka. Otevření pro
+   zápis nemění obsah. Počítá se pouze chyba přístupu `0x80070005`.
+   Chybějící soubor nebo nepřístupný kontrolní soubor znamená neplatný pokus.
+   Po násilném ukončení mohou zůstat `fpw-<ID>.txt` a `fpw-<ID>\sample.txt`
+   ve veřejných dokumentech.
+
+### Registr a podpisová identita existujícího uzlu
+
+[Integrační testy administrace](../tests/test_node_administration.py) vyžadují
+Git a OpenSSL s podporou Ed25519 v `PATH`. Na Windows byly ověřeny s Git for
+Windows 2.56.1 a OpenSSL 4.1.0. Testy používají dočasný `node.json` bez projektů.
+
+```powershell
+python -m unittest -v tests.test_node_administration
+```
+
+Administrace používá stejnou kontrolu soukromých adresářů pro stav uzlu
+i pro `registry.git`. Čtení v režimu omezeného čekání používá sdílený
+zámek a chybějící registr nezakládá. Git dostává obsah registru v UTF-8
+a položku stromu s koncem řádku LF přes binární vstup. Při zápisu objektů
+i reference žádáme Git o `core.fsync=all` a `core.fsyncMethod=fsync`.
+Na Windows tak zápis objektu synchronizuje Git, dokud má otevřený soubor
+pro zápis. Na Linuxu zachováváme také explicitní `fsync` souborů.
+
+- Před úspěšným `update-ref` platí původní registr. Samotný otisk tokenu
+  v SQLite nového uživatele neopravňuje k přístupu. Po změně reference
+  může být uživatel zapsaný i při chybě závěrečné synchronizace adresáře.
+  Po restartu načteme aktuální registr. Pokud se token nedoručil, správce
+  může vydat nový.
+- [Podpisová identita](../spikes/federation_accounts.py) zůstává mimo Git.
+  Klíč a následně veřejný klíč pro kontrolu identity publikujeme přes
+  synchronizované dočasné soubory přesunem bez přepsání cíle. Po přerušení
+  mezi přesuny doplní start veřejnou část z existujícího klíče.
+  Při nesouladu nebo chybějícím klíči s uloženou veřejnou částí je nutné
+  obnovit původní identitu. Po pádu může zůstat soukromý dočasný soubor.
+
+Testy registru simulují chyby zápisu za běhu procesu. Výpadek napájení
+zůstává neověřený. Ruční zkouška pod druhým účtem se týká oprávnění
+ukázkového souboru v soukromé složce.
+
 ## Společné jádro a rozdíly platforem
 
 Desktop i server mají sdílet jedno aplikační jádro a jeden backendový proces

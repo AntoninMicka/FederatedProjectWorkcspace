@@ -60,6 +60,32 @@ def state_home():
     return Path(base) if base and Path(base).is_absolute() else Path.home() / '.local' / 'state'
 
 
+def private_directory(path, *, create):
+    path = Path(path)
+    if create:
+        if path.parent.absolute() != path.parent.resolve(strict=True):
+            raise ValueError('runtime directory must not contain symlinks')
+        path.mkdir(mode=0o700, exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or not owned_by_user(info) or stat.S_IMODE(info.st_mode) != 0o700:
+        raise ValueError('runtime directory must be owned by this user with mode 0700')
+    if path.absolute() != path.resolve(strict=True):
+        raise ValueError('runtime directory must not contain symlinks')
+    return path
+
+
+def open_nofollow_fd(path, *, create):
+    flags = os.O_RDWR | os.O_CREAT if create else os.O_RDONLY
+    return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+
+
+def check_private_fd(fd):
+    info = os.fstat(fd)
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or not owned_by_user(info) or info.st_mode & 0o077):
+        raise ValueError('Unsafe private file')
+
+
 def owned_by_user(info):
     return info.st_uid == os.getuid()
 

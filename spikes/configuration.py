@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import stat
 
+from spikes import platform_ops
 from spikes.metadata import MAX_METADATA, ValidationError, parse_json, require, timestamp, uuid
 
 
@@ -87,8 +88,8 @@ def parse_node(data, *, location):
 
 
 def read_config(path):
-    """Bound the read itself; refuse symlink files and non-regular inputs on Linux."""
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    """Bound the read itself and refuse symlink files and non-regular inputs."""
+    fd = platform_ops.open_nofollow_fd(path)
     with os.fdopen(fd, 'rb') as handle:
         require(stat.S_ISREG(os.fstat(handle.fileno()).st_mode), 'Configuration must be a regular file')
         data = handle.read(MAX_METADATA + 1)

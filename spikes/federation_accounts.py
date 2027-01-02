@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 from uuid import UUID
 
-from spikes.journal import sync_dir
+from spikes import platform_ops
 
 
 def uid(value):
@@ -98,44 +98,47 @@ class MappingSignatures:
         self.root = Path(root)
         self.key = self.root / 'federation-key.pem'
 
+    def _publish(self, target, data):
+        fd, temporary = tempfile.mkstemp(prefix='.federation-', dir=self.root)
+        try:
+            with os.fdopen(fd, 'wb') as handle:
+                platform_ops.check_private_fd(fd)
+                handle.write(data)
+                handle.flush()
+                os.fsync(fd)
+            platform_ops.publish_new_file(temporary, target)
+            platform_ops.sync_dir(self.root)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+
+    @staticmethod
+    def _check_mode(handle):
+        if os.name == 'posix' and stat.S_IMODE(os.fstat(handle.fileno()).st_mode) != 0o600:
+            raise ValueError('Unsafe federation identity permissions')
+
     def public_key(self, *, initialize=True):
+        platform_ops.private_directory(self.root)
         marker = self.root / 'federation-key.identity'
         if not os.path.lexists(self.key):
             if not initialize:
                 raise ValueError('Federation identity requires startup initialization')
             if os.path.lexists(marker):
                 raise ValueError('Federation private key is missing; restore the original key')
-            fd, temporary = tempfile.mkstemp(prefix='.federation-key-', dir=self.root)
-            os.close(fd)
             try:
-                openssl('genpkey', '-algorithm', 'ED25519', '-out', temporary)
-                with open(temporary, 'rb') as handle:
-                    os.fsync(handle.fileno())
-                try:
-                    os.link(temporary, self.key)
-                except FileExistsError:
-                    pass
-                sync_dir(self.root)
-            finally:
-                os.unlink(temporary)
-        info = self.key.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
-            raise ValueError('Unsafe federation private key')
-        public = openssl('pkey', '-in', str(self.key), '-pubout', '-outform', 'DER')
-        if os.path.lexists(marker):
-            info = marker.lstat()
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600 or marker.read_bytes() != public:
-                raise ValueError('Federation identity changed; restore original identity')
-        else:
+                self._publish(self.key, openssl('genpkey', '-algorithm', 'ED25519'))
+            except FileExistsError:
+                pass  # Another initializer published first. Validate its key below.
+        with platform_ops.private_file(self.key) as handle:
+            self._check_mode(handle)
+            public = openssl('pkey', '-in', str(self.key), '-pubout', '-outform', 'DER')
+        if not os.path.lexists(marker):
             if not initialize:
                 raise ValueError('Federation identity requires startup initialization')
-            fd, temporary = tempfile.mkstemp(prefix='.federation-identity-', dir=self.root)
-            try:
-                with os.fdopen(fd, 'wb') as handle:
-                    handle.write(public); handle.flush(); os.fsync(handle.fileno())
-                os.link(temporary, marker); sync_dir(self.root)
-            finally:
-                os.unlink(temporary)
+            self._publish(marker, public)
+        with platform_ops.private_file(marker) as handle:
+            self._check_mode(handle)
+            if handle.read(len(public) + 1) != public:
+                raise ValueError('Federation identity changed; restore original identity')
         return public
 
     def identity(self, *, initialize=True):
